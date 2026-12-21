@@ -1,0 +1,119 @@
+{
+  "lexicon": 1,
+  "id": "org.samsin.alpha.conversation.part",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "One piece of a conversation: a message, a thought, a tool call, or a tool result. A part is written once and never changed.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["conversation", "by", "model", "kind", "createdAt"],
+        "properties": {
+          "conversation": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "The conversation this part belongs to: the address of its org.samsin.alpha.conversation.meta record."
+          },
+          "parent": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "The part before this one. Absent on the first part of a conversation. A part whose parent already has another part after it starts a branch."
+          },
+          "by": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "The participant this part is by: the address of an org.samsin.alpha.assistant record or of an org.samsin.alpha.persona record."
+          },
+          "model": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "What produced this part: an org.samsin.alpha.model record. A tool call and its result name the model that made the call."
+          },
+          "kind": {
+            "type": "union",
+            "description": "What this part is.",
+            "refs": ["#message", "#thought", "#toolCall", "#toolResult"]
+          },
+          "clearContent": {
+            "type": "union",
+            "description": "What anyone with access can read: what was said or handed over, the thought, the arguments of a tool call as JSON, or the output of a tool. A part has clear content, opaque content, or both.",
+            "refs": ["#text", "#blob"]
+          },
+          "opaqueContent": {
+            "type": "union",
+            "description": "Data that only the provider of this part's model can read. It is kept exactly as received and sent back only to that provider.",
+            "refs": ["#text", "#blob"]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the part was written. The order of a conversation comes from the chain of parents, not from this."
+          }
+        }
+      }
+    },
+    "message": {
+      "type": "object",
+      "description": "Something a participant said or handed over.",
+      "properties": {}
+    },
+    "thought": {
+      "type": "object",
+      "description": "The model's reasoning.",
+      "properties": {}
+    },
+    "toolCall": {
+      "type": "object",
+      "description": "The assistant asking for a tool to be run. The arguments are the part's clear content, as JSON.",
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name of the tool.",
+          "maxLength": 256
+        }
+      }
+    },
+    "toolResult": {
+      "type": "object",
+      "description": "What a tool returned. The output is the part's clear content.",
+      "required": ["call"],
+      "properties": {
+        "call": {
+          "type": "ref",
+          "ref": "com.atproto.repo.strongRef",
+          "description": "The tool call part this is the result of."
+        },
+        "failed": {
+          "type": "boolean",
+          "description": "True if the result given to the model is a failure. The clear content then says what went wrong. An attempt that was retried without the model seeing it is not written."
+        }
+      }
+    },
+    "text": {
+      "type": "object",
+      "description": "Text held in the record.",
+      "required": ["text"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The text.",
+          "maxLength": 20480
+        }
+      }
+    },
+    "blob": {
+      "type": "object",
+      "description": "A blob beside the record: longer text, an image, audio, video, or any other file. Its MIME type says what it is.",
+      "required": ["blob"],
+      "properties": {
+        "blob": {
+          "type": "blob",
+          "description": "The blob.",
+          "accept": ["*/*"]
+        }
+      }
+    }
+  }
+}

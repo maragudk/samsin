@@ -626,3 +626,67 @@ How the kind sits in the record (an object with its own fields, or a word with f
 The caching experiments, which need API keys, before the part's design is final.
 
 The decisions from the test suite's findings in `/docs/TODO.md`.
+
+## Step 9: The part file, section by section, and the persona
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** "1" (the kind as an object), "Could we take the spec one section at a time?", "Yes, but maybe call it parent? What did we call it in the ../s4ql commit log?", "No, something is odd here. The empty person object is weird. Could we have a ref to either the assistant or the profile?", "Yes, but would it be worth it having a .person record instead, for one or multiple people?", "What if we collapsed it to an .actor that is either an assistant or a person? Just exploring options here.", "Separate, and back to assistant and person, one of each (self for each?). Keeps it simpler. If we decide we need multiple, we can change it later. Note, both in the same space. This means a space can have a different perspective of the person than in another space, and it's different from the profile. I think having a per-assistant human persona is nice. Actually, maybe even call it persona?", "Make a note for later to check whether the max length is enough. Otherwise yes.", "I was wondering whether we should model it as a .toolCalls part instead, with one tool call being just one case.", "Keep one call per part", "failed. Should we make it clear that it's for non-transient errors? The harness would probably retry a failed tool call if it's a blip, and not write that as a record. But it depends.", "Why not just inline these and save a wrapper object?", "Two fields with wrappers", and "Yes. Mark for later if we can figure out a way to have parent required. in s4ql I did that with a sentinel first commit, but I don't think that's possible here."
+**Interpretation:** Agree the part file one section at a time, and write it only when every section is agreed.
+**Inferred intent:** A file of twelve decisions is too much to accept in one go. Each one should get its own look.
+
+### What I did
+
+Showed the whole part file once, then took it apart at Markus's request and went through twelve sections, one per message. Wrote `/lexicons/org/samsin/alpha/conversation/part.json` when the last was agreed.
+
+Three things changed on the way. The link to the part before is called `parent`, as in s4ql's commit log. `by` is a plain link to an assistant's record or to a persona's, and no longer a choice between two objects. And a new record, `org.samsin.alpha.persona`, says who a person is to one assistant: `/lexicons/org/samsin/alpha/persona.json`, with the key `self` and a required name. The spec got an entry for the persona and its name in the list of records, both agreed word for word, and the assistant Space type now lists it.
+
+Added five items to `/docs/TODO.md`: whether 256 bytes is enough for a tool's name, how a tool call refers to a file as its input, whether `parent` can be required, and, raised by me, which branch of a conversation is the current one.
+
+### Why
+
+Markus takes part in all Lexicon design, and the part is the record everything else hangs on.
+
+### What worked
+
+Trying the draft in a scratch copy before showing it. It linted and validated there, so the proposal was known to be sound, and `goat` turned out to resolve `com.atproto.repo.strongRef` and to accept `at:space/` addresses in both plain and strong links.
+
+One section per message. Markus changed or questioned five of the twelve, and each change was small enough to settle at once.
+
+### What didn't work
+
+Showing the whole file and asking for agreement to it. Markus answered with a remark about something else, and then: "Could we take the spec one section at a time?"
+
+I bundled two questions ("does this settle the tool call and the tool result, or would you rather...") and took his "Ah, right. Yes." as agreement to the tool result. It was not: "I haven't agreed to the tool result yet". I withdrew the section I had moved on to and went back.
+
+I described where a tool call's arguments live several times without showing them. Markus: "But you haven't shown the call args?" A whole example record settled it at once.
+
+`make test` fails now, as the suite was built to: `org.samsin.alpha.conversation.part exists now, so take it out of notYetWritten`, and `add an example under ../examples/org.samsin.alpha.conversation.part with only the fields [$type by conversation createdAt kind model]`. The next builder extends the suite.
+
+### What I learned
+
+A field that is one of several things can only choose between objects, because each choice carries a `$type`. That is why the two forms of content are wrapped, and why the person was first an empty object. Markus kept the wrappers for content, where the schema then enforces one form, and removed the need for them on `by` by making it a link.
+
+Parallel tool calls cannot be siblings under one parent, because that is how a branch is written. They are consecutive parts in the one chain, and each result's `call` link does the pairing.
+
+A tool result is what was given back to the model. That settles which failures are written without the schema having to say what a transient error is.
+
+### What was tricky
+
+What `by` points at went through four shapes: two objects, a link to the profile in another Space, a person record, and a single actor record for both. Each fixed something and cost something. The persona won because every link stays inside the Space, and because Markus saw a use for it: a person can be someone different to each assistant.
+
+One fixed key per person works for several people too, since each person's record sits under their own account in the Space.
+
+### What warrants review
+
+The two new files against the sections as agreed, and the assistant Space type. The spec's new entry on the persona.
+
+The rules the schema cannot express and an app must check: a part has clear content, opaque content, or both; `by` points at an assistant or a persona; a tool call's clear content is JSON.
+
+### Future work
+
+Tests for the part and the persona, by a fresh builder. The Go validator needs atproto's definition of a strong link available offline.
+
+Which branch of a conversation is current. The caching experiments. The decisions waiting before the prototype's builder starts: a Node script to start a local PDS for the automated checks, and how the prototype reaches the models.

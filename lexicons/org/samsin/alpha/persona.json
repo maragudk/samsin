@@ -1,0 +1,28 @@
+{
+  "lexicon": 1,
+  "id": "org.samsin.alpha.persona",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "Who a person is to one assistant. There is one for each person in an assistant Space, apart from their profile, and it can be updated.",
+      "key": "literal:self",
+      "record": {
+        "type": "object",
+        "required": ["name", "createdAt"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The person's name, as this assistant knows them.",
+            "maxGraphemes": 64,
+            "maxLength": 640
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the persona was created."
+          }
+        }
+      }
+    }
+  }
+}
