@@ -1,0 +1,628 @@
+# Diary: first samsin Lexicons and a command-line prototype
+
+samsin (from Danish "sam", together, and "sind", mind; domain samsin.org) is to become an AI assistant whose conversations belong to the user and live in their atproto account. This first task produces an experimental set of Lexicons and a command-line prototype that proves them. The goal and verification below were agreed with Markus on 2026-12-20 and are what builders work from.
+
+## Goal
+
+A simple interactive command-line prototype that holds a conversation with an AI agent, one turn at a time, and writes each turn as it happens into a private Space in the person's own atproto account, using a first experimental set of samsin Lexicons.
+
+The records carry the whole session: what the person and the AI said, the AI's tool calls and their results, its thought parts, and images in both directions (the person sends one, the AI produces one). They are the only state. The prototype keeps nothing that can't be rebuilt from the records, so a conversation can be continued later, from another machine, with a different model, from the records alone.
+
+Out of scope:
+
+- The assistant product: no UI beyond the terminal, no server.
+- The rest of the second brain: notes, memory, knowledge.
+- Shared Spaces and public conversations. One person, one private Space.
+- Stability. The Lexicons are experimental and may be thrown away.
+- The live network. The prototype runs against a real PDS run locally, and real accounts are the step after.
+
+Accepted consequence: encrypted thought parts are readable only by the provider that made them, so a different model continuing a conversation gets everything except the previous model's thoughts. The records keep them.
+
+## Verification
+
+Checks 1 to 5 run against a real PDS run locally, with a scripted stand-in for the model so they are repeatable and need no API keys. The PDS is never faked.
+
+1. **The Lexicons are valid, and the records obey them.** The Lexicons pass the atproto linter, and every record the prototype wrote into the Space validates against them. Fails on any invalid Lexicon or record.
+2. **The records are the only state.** Run a scripted conversation twice: once in a single sitting, once with the prototype restarted between every turn from an empty home directory, holding only the account's credentials. What gets sent to the model at each turn must be identical in both runs. Fails if anything lives outside the records.
+3. **The whole session is in there.** One scripted conversation uses text both ways, a tool call with its result, thought parts, an image from the person, and an image from the AI. Each shows up in the records, and both images come back from the PDS intact. Fails on any missing kind.
+4. **It is private.** Without the owner's access, the records and images cannot be fetched, and none of it appears in the account's public repo or on the PDS's public event stream. Fails on any leak.
+5. **Another app can read it.** A fresh agent gets the Lexicons and access to the Space, and nothing else: not the prototype's code, not the defining conversation. It writes its own small reader and reproduces the conversation. Fails if the Lexicons only make sense to the program that wrote them.
+6. **A different model continues.** With real models: start a conversation with one provider's model, including a tool call. Resume it with another provider's model and ask about something from the first half, including what the tool returned. Fails on an API error or a wrong answer.
+7. **It's usable.** Run by Markus: start the prototype, talk for a few turns, have it use a tool, send it an image, and get one back. Quit, resume with another model, and carry on. Then look at the raw records in the Space. Fails if any step doesn't work, or if the records look wrong to him.
+
+A check that each turn survives a kill mid-conversation was proposed and dropped by Markus as not important right now. The system prompt was part of the goal and of check 3 until 2026-12-21, when Markus took it out; whether it belongs in the design is an open question in `/docs/TODO.md`.
+
+## Step 1: Define the task
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** I'd like to start a project for AI and human conversations on ATproto. Use your ATproto and define-task skills and let's go!
+**Interpretation:** Start a new project in an empty repository. Interview Markus, agree on a goal and on how to verify it, before anything is built.
+**Inferred intent:** Get the purpose and the first step of samsin right before any Lexicon exists, because published Lexicons cannot change their constraints.
+
+### What I did
+
+Interviewed Markus one question at a time, then agreed the goal and verification above. Along the way I started `/docs/spec.md` (the opening rule only, no entries, at his request), set up agent memory in `/AGENTS.md`, turned off Claude Code's built-in memory in `/.claude/settings.json`, and made the initial commit on `main` (`cf561ea`). A `CLAUDE.md` symlink was created and then removed at his request.
+
+What he told me, in the order it came out:
+
+- The project is Lexicons first, then a full assistant app with everything stored in atproto.
+- Private conversations belong in the user's own Space. Shared Spaces and public conversations also make sense later; the project's own conversations should be public.
+- The AI's messages must not live in a separate assistant account on another PDS. "The conversations belong to the user or their space." So the AI's output is written into the repo of the person whose app produced it, marked as AI. An AI that has its own account simply writes to its own repo like any member.
+- Values: conversations belong to users, who can switch devices and apps and carry on, "much like what ATproto does to the social web". Together means humans and AIs: a second brain with AIs, and those AIs are agents. Product first: "I don't believe in building standards before actually using them." Others can consume and remix if it succeeds. The name deliberately leaves the protocol out: "nerds focus too much on the protocol, I want to build something for everyone." Never lock-in: "It's the alternative agent that keeps you because it's better and gives you freedom to choose", and that freedom includes any model from any provider, switchable mid-conversation.
+- First user is Markus, then people in the atproto ecosystem.
+- Lexicons are part of the spec, so he takes part in all Lexicon design.
+
+I also had a sub-agent check, by reading current sources (not by running anything), whether a Go program can use a one-person private Space on a local PDS. Findings, against atproto `c359beb` (2026-12-18) and indigo `1d18feb`:
+
+- Spaces arrived in `@atproto/pds` 0.6.0 with no feature flag; the distribution image `ghcr.io/bluesky-social/pds:0.4` pins pds 0.7.1.
+- The simplest local PDS is the atproto monorepo dev environment (`make run-dev-env`): in-memory PLC on :2582, PDS at `http://localhost:2583`, seeded users such as `alice.test` / `hunter2`. It also starts an AppView, Ozone, Postgres, and Redis, and its data is disposable. Running the PDS image alone needs a PLC, and the reference PLC needs Postgres; pointing at the live `plc.directory` would publish real DIDs.
+- A full-password session (`com.atproto.server.createSession`) is accepted by every `com.atproto.space.*` handler the prototype needs, and scope checks are skipped for such a session. App passwords are rejected. In Go: `atclient.LoginWithPasswordHost`.
+- OAuth from indigo against a plain-HTTP localhost PDS fails: `atproto/auth/oauth/resolver.go` requires `https` and no port, and the default transport is public-only.
+- indigo's `api/atproto` has generated calls for `SpaceCreateSpace`, `SpaceCreateRecord`, `SpacePutRecord`, `SpaceDeleteRecord`, `SpaceApplyWrites`, `SpaceGetRecord`, `SpaceListRecords`, `SpaceListSpaces`, and `SpaceGetBlob`. For our own record types use the `api/agnostic` variants, because the typed decoder fails on unregistered `$type`s. The personal policy is `&SpaceCreateSpace_Input_Policy{PersonalspacePolicy: &PersonalspacePolicy{}}`.
+- The space type Lexicon does not need to be published for a password session. The PDS validates only its compiled-in schemas; an unknown `$type` gets `validationStatus: 'unknown'` and is rejected only with `validate: true`.
+- Blobs are uploaded with `com.atproto.repo.uploadBlob` and referenced from a Space record; `com.atproto.space.getBlob` serves them only if referenced in that Space. `SpaceGetBlob` drops the Content-Type. `PDS_BLOB_UPLOAD_LIMIT` defaults to 5 MB.
+- `listRecords` in a Space sorts by URI descending with no reverse option, so newest first within one collection with TID keys. Records are at most 1 MiB. Rate limits apply only when enabled.
+
+### Why
+
+The repository was empty, so nothing could be read in place of asking. The feasibility check was started when Markus moved private Spaces from "designed for" into scope, since Spaces had been in public beta for three weeks and Go has no finished client.
+
+### What worked
+
+Asking about values before design. Once "yours", "together", "product first", and "never lock-in" were on the table, the goal followed almost directly, and "from the records alone" became the single phrase that each value cashes out to.
+
+Asking what samsin must never become produced the sharpest answer of the interview.
+
+### What didn't work
+
+I opened with design options (who authors an AI message, how much of a session the records carry) before understanding what the project was for. Markus stopped it: "You're getting a bit too concrete already. Let's talk about goals and values first." Saved as a memory in `/AGENTS.md`.
+
+`EnterWorktree` failed in the empty repository with `Failed to resolve base branch "HEAD": git rev-parse returned no commit for HEAD`. The first files were therefore written in the main checkout and committed to `main` with Markus's go-ahead; this worktree was created afterwards.
+
+My first two goal drafts kept private Spaces and multi-modal content as "designed for, not exercised", arguing that mixing two unknowns would make a failed trial ambiguous. Markus put both in scope. The feasibility check then showed the one-person case avoids the hard parts of Spaces (credentials, sync), so the caution was larger than the risk.
+
+### What I learned
+
+"Together" in the name means a human and AIs as one mind, not people with people. Multi-human conversations are something the protocol allows, not the point.
+
+For a one-person Space the prototype only touches the user's own repo on their own PDS, so no Space credential exchange or sync is involved.
+
+The PDS will not validate our records against our Lexicons. Verification check 1 is the only guard.
+
+### What was tricky
+
+"The conversations belong to the user or their space" meets a protocol fact: in a shared Space every member's writes land in their own space repo on their own PDS. A conversation can belong to a Space logically while being held physically by its members. This does not bite for a one-person Space, and will when shared Spaces come into scope.
+
+The password route that keeps sign-in out of scope now is marked for deprecation, and OAuth cannot be rehearsed against a plain local PDS with indigo as it stands. The step to the live network inherits both problems.
+
+### What warrants review
+
+The feasibility findings come from reading source, not from a running PDS. The first builder should prove them end to end before building on them: create a personal Space on a local PDS with a password session, write and list a record of an unknown type, and round-trip an image blob.
+
+The dev environment's data is disposable, which is fine for the automated checks but means Markus's own trial (check 7) only resumes conversations while that environment stays up.
+
+### Future work
+
+Lexicon design with Markus, one decision at a time, before a builder implements against it. The live network and real sign-in, shared Spaces, and public conversations are the steps after this task.
+
+## Step 2: Research before Lexicon design
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** 3. I think good design starts with the data layer at the very centre, so I want to be involved in that.
+**Interpretation:** Markus chose to be asked about both layers of Lexicon design: the design rules in prose in `/docs/spec.md`, and every field, name, required flag, and limit in the Lexicon files under `/lexicons/`. No builder designs a Lexicon.
+**Inferred intent:** The records in people's accounts are the one part of samsin that cannot be rewritten later, so he wants each decision about them to be his.
+
+### What I did
+
+Wrote the two-layer rule into `/AGENTS.md`. Then, so that proposals to Markus would rest on current sources and not on memory, ran two research sub-agents and relayed their findings to him.
+
+Provider formats and `gai` (docs checked 2026-12-20; "from memory" items were marked as such by the sub-agent):
+
+- Anthropic Messages and Gemini `generateContent` use messages holding parts. OpenAI Responses is a flat list of typed items (`message`, `reasoning`, `function_call`, `function_call_output`, `image_generation_call`). Google calls `generateContent` legacy since June 2026; its default Interactions API is built from flat `steps`.
+- Every provider requires opaque data returned verbatim and in order: Anthropic `thinking.signature` and `redacted_thinking.data`, OpenAI `reasoning.encrypted_content` with item ids and message `phase`, Gemini `thoughtSignature` on the part it arrived in. A missing Gemini signature on the first function call of a step is a 400.
+- Anthropic "preserved thinking" models fingerprint `system`, `tools`, and all earlier messages into each signature. Changing any of them gives a 400 or a silently dropped block. So the system prompt and tool definitions have to be stored verbatim per conversation, with changes appended as new entries.
+- Some Anthropic thinking blocks are bound to one API account and are dropped silently in another.
+- Opaque reasoning cannot cross providers. Built-in tool calls (search, code execution, OpenAI image generation) cannot be replayed to another provider and must be flattened. Tool call ids differ per provider (`toolu_`, `call_`, optional in Gemini).
+- Image output: Anthropic has none natively; OpenAI returns an `image_generation_call` item with base64 `result`; Gemini image models return an `inlineData` part.
+- Neutral formats: the Vercel AI SDK `ModelMessage` is the closest existing shape (parts for text, file, tool-call, tool-result, reasoning, with provider data riding along). OpenTelemetry GenAI has parts but no signature field, since it is for telemetry, not replay.
+- `gai` on `main` (`a495533`): `Message{Role, Parts}` with roles `user` and `model`; part types `text`, `data`, `thought`, `tool_call`, `tool_result`. It drops thought signatures and errors on a thought passed back (`errThoughtRoundTripUnsupported`), has no image output, tool results are text only, the response carries no model or response id, and the OpenAI client uses Chat Completions. An unmerged branch `worktree-thought-signature-roundtrip` adds an opaque `Part.Metadata` envelope and plumbs Anthropic and Google signatures through.
+
+Prior art on atproto and Spaces (from Lexicon Garden summary pages and the reference PDS source):
+
+- gel.chat, `chat.gel.assistant.*`, already ships something very close to our goal: `conversation` is a space type with key `tid`, one Space per chat; an `info` record (key `literal:self`) holds title and system prompt; `message` records hold role, a `parts` union (text, reasoning, image, file, toolCall, toolResult, toolApproval, source), `parent` as the rkey of the previous message with siblings as edits or regenerations, `model {id, provider}`, usage, and `providerData` sent back unchanged. A reply's rkey is the user message's rkey plus `.r{attempt}`, which does not sort numerically. A separate `settings` Space holds a `conversationRef` per chat as the index of all conversations.
+- `network.sharedcomputer.chat.*` is nearly the same design. Languid (`ai.languid.conversation.*`) uses one private Space per agent, `thread` and `message` records, thinking parts with `signature`, and tool calls as separate records. `click.aligned.chat.*` and Tiles publish chats publicly.
+- `createSpace` has no rate limit of its own and no cap on Spaces per account was found. An empty personal Space costs two rows.
+- `listSpaces` filters by type and authority only, pages oldest first, and returns no name or created time, so conversation metadata must live in a record, and a list of conversations with titles needs an index.
+- `listRecords` in a Space lists by collection only, newest first with TID keys, with no key range or reverse option. The reference PDS happens to accept a constructed URI as cursor; this is undocumented.
+- `updateSpace` can change a `personalspace` into a `memberspace` without moving records or changing their URIs. A record cannot move between Spaces without being copied.
+- A renamed space type means new Spaces and copied records, because the type is part of the Space URI.
+- The style guide recommends a `.temp.` or `.unspecced.` segment for unstable Lexicons.
+
+A third sub-agent is fetching the raw Lexicon JSON of gel.chat, sharedcomputer, and Languid into the session scratchpad for field-by-field study.
+
+### Why
+
+Published Lexicons cannot change their constraints, and Markus decides every one of them. A proposal that turns out to be wrong about what a provider demands back, or about what a PDS can list, would cost him a decision he has to remake.
+
+### What worked
+
+Splitting the research in two let both run while the interview continued. Asking each sub-agent to mark claims as verified or from memory made the reports usable without re-checking everything.
+
+### What didn't work
+
+Nothing failed outright. The prior-art report rests on Lexicon Garden summary pages, not the raw JSON, so its field lists are second-hand until the fetch completes.
+
+### What I learned
+
+"Read a conversation back from the PDS with no index" is the constraint that shapes the model most. A PDS can list a collection but cannot filter by a field, so a conversation that is not its own Space can only be read by scanning every message the user has. Both existing designs that use one Space per chat arrived at the same answer, and both then needed a separate index of conversations.
+
+The session is larger than the goal lists: tool definitions belong in it next to the system prompt, because one provider binds thoughts to both.
+
+The prototype's needs exceed `gai` on `main`. That is a build-planning decision for Markus, since `gai` is his library.
+
+### What was tricky
+
+The providers disagree on shape: two use messages with parts, and the two newest APIs are flat lists. Either converts to the other, so the choice is about what reads naturally and what is written as one record.
+
+The existence of gel.chat raises a question the goal did not anticipate: whether to adopt its Lexicons, which would give "switch apps" a second app from the start, or to design our own as agreed.
+
+### What warrants review
+
+The claims about gel.chat should be checked against its raw Lexicon JSON before anything is modelled on them. The Interactions API field schema was not verified in full.
+
+### Future work
+
+Decide with Markus whether prior art changes the plan, then design the Lexicons one rule at a time. Decide how the prototype reaches the models, given the `gai` gaps.
+
+## Step 3: Own Lexicons, Markus's picture of the data, and Grok Bot
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** My initial thinking was:
+- A conversation holds metadata: system prompt, tool definitions, maybe title, etc.
+- A turn is one uninterrupted (?) flow of either conversation participant
+- A part is a piece of text, an image, audio, video, a file etc. as part of a turn
+- Every turn is by a persistent participant
+I think this mirrors what I designed in GAI as well? Is there any place where the mapping breaks down re. the newest provider APIs?
+
+Additionaly, re. Spaces: I think it makes sense to have a space follow an agent/assistant, but the space belongs to the user DID. So the agent doesn't have a DID on its own, but every conversation with a particular agent happens in one space.
+Alternatively, there's a private space for just the user, then one space for collaboration, and one public. Not sure yet.
+Have a look at how Grokbot models things (subagent-research), I think they have the right approach with named, long-living assistants, or "bots" I guess. I also want these named long-lived assistants, although their use can obviously change over time.
+**Interpretation:** Markus stated his own model of the data (conversation, turn, part, persistent participant), asked where it strains against current provider APIs, floated two ways to use Spaces, and asked for research into Grok Bot's model of named, long-lived assistants.
+**Inferred intent:** Shape the Lexicons from his own taste, tested against how the providers and one admired product actually work.
+
+### What I did
+
+Before this prompt, Markus decided against adopting gel.chat's Lexicons: "I want to design my own Lexicons. I'm not surprised there are similar efforts underway, I think that just speaks to that it's a good idea. But I have my own taste and opinions that I want to shape the design with."
+
+I had read gel's raw Lexicon JSON (fetched into the session scratchpad by a sub-agent, from `did:plc:k2csuyvih44bjf2lex73x56v` on `https://pds.sharedcomputer.network`) and found that they cannot meet our goal as they stand: no tool definitions in the records (tools are named and live in the app's settings), a `generation` request on user messages and a `pending` status on replies that form a work queue for gel's server, and one record per whole reply with tool calls and results inside it, filled in when generation ends. Worth borrowing: one Space per conversation with an `info` record, a separate index of conversations, `parent` keys so edits and regenerations become branches, opaque `providerData` on parts, and optional client-side encryption of content. `network.sharedcomputer.chat.*` is published from the same PDS with the same nine file names, so it is the same team's earlier name.
+
+I confirmed against `/Users/maragubot/Developer/gai/chat_complete.go` (outside this project) that gai has two roles, `user` and `model`, and puts tool results in user messages (`NewUserToolResultMessage`).
+
+I told Markus his model mirrors gai closely and strains in four places: whose turn a tool result is (providers disagree; his "uninterrupted flow" suggests inside the AI's turn); one AI turn spans many model calls, each with its own model, response id, usage, stop reason, and boundaries that Anthropic needs reproduced; a turn has no upper bound while a record holds 1 MiB and is replaced whole on update, so a turn need not be one record; and instructions, tool definitions, and compaction summaries are in the flow without being said by a participant, and must be appended, not edited.
+
+On Spaces I gave two constraints and held my view: a Space is the unit of reading together and sharing together, and public is the ordinary repo, not a Space.
+
+A sub-agent researched Grok Bot (xAI, early beta since 2026-08-11, docs at docs.grok.com, closed source, no public API or schema; findings are from help pages and reviews):
+
+- The Bot is the primary object: a durable teammate with a name, label, picture, memory, routines, and enabled skills. It has no identity of its own, no handle or address, and is owned by one user or a team.
+- One ongoing conversation per Bot, with threads only for side feedback. For a different long-lived job the docs say to start a thread or a new Bot. Group chats hold two to six Bots.
+- No model picker; the product chooses the model.
+- Instructions are not a field. The job is given in chat and the Bot saves lasting rules into its own memory.
+- Memory in three layers: facts about the user shared by every Bot, rules per Bot, a dated work log per Bot. Resetting a conversation keeps memory.
+- Sharing: a template copies the definition without memory or history; a Team Bot is one shared Bot with roles, where each member's chats stay private.
+- Criticized for no export, opaque and unversioned memory (one update wiped memories), and a shared computer that makes Bots look more separate than they are.
+
+### Why
+
+Markus designs the data layer himself, so the useful work is to test his picture against facts and to bring him the evidence he asked for.
+
+### What worked
+
+Reading gel's raw files instead of relying on the directory's summaries changed the conclusion from "very close to our goal" to "cannot meet it", which made the adopt-or-design question easier to put to him.
+
+### What didn't work
+
+I asked Markus to choose between my two candidate sets of nouns twice before asking for his own picture. His own model was more specific than either.
+
+### What I learned
+
+Markus wants named, long-lived assistants whose use can change over time, with no DID of their own, and is considering a Space per assistant owned by the user. That brings the assistant into the data model, where I had proposed leaving it out of this task.
+
+Grok Bot's single ongoing conversation per Bot fits what a PDS can do without an index: `listRecords` in a Space returns one collection newest first, which is exactly an endless chat with one assistant.
+
+### What was tricky
+
+His turn is "one uninterrupted flow" of a participant, which is cleaner than any provider's model, but it hides the per-model-call layer and collides with the record size limit. What is a thing and what is written as one record have to be decided separately.
+
+### What warrants review
+
+The Grok Bot findings are from documentation and third-party reviews, not from a schema. The claim that Grok Bot has no model picker is contradicted by one third-party article.
+
+### Future work
+
+Open with Markus: whether the AI's turn contains its tool calls and results; whether an assistant has one ongoing conversation or many; what a Space is the unit of.
+
+## Step 4: First design rules in the spec
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** Hmm, not entirely. Maybe we don't need the turn after all. Each part is a record, so we have org.samsin.conversation for the metadata and something to point to, and org.samsin.conversation.part for the individual texts/images/audios etc. And then maybe org.samsin.agent (assistant?) for a named agent, a record that can be updated.
+**Interpretation:** Markus replaced the stored turn with flat part records, a conversation record for metadata, and an updatable agent record.
+**Inferred intent:** A data model with fewer layers, where each piece is written once as it happens.
+
+### What I did
+
+Agreed eight design rules with Markus, one at a time, each written verbatim into `/docs/spec.md` under **Data** after his explicit yes: the agent and its Space; a conversation made of part records, written once, with no stored turn; each part naming the part before it, so rewinding, editing, and regenerating are branches; deleting a conversation with all its parts; every part by a participant (the person or one of their agents), with tool results in the agent's turn and the model recorded per part; an agent being its name, conversations, and memory, with instructions in user-editable memory and no tie to a model; a private profile for the person in a Space of their own; and a conversation record holding the working setup (instructions and tool definitions as last sent), updated in place, with summaries as parts by the agent.
+
+The goal at the top of this diary was amended with his agreement: "The prototype keeps nothing that can't be rebuilt from the records."
+
+Decisions on the way, in his words where he gave them:
+
+- Many conversations per agent, not one ongoing: "That's how I use AI. Otherwise it gets too crowded in one conversation."
+- One Space per agent, not per conversation: "I'm not too concerned with the sharing conversations aspect."
+- What makes an agent that agent: "Its name, conversations, and memory."
+- Instructions "live in its memory, but memory is user-editable. Kind of like we do it here in AGENTS.md and the fabrik:memory skill."
+- One profile per person: "One could just have multiple atproto DIDs instead."
+
+A sub-agent checked my claim that a PDS cannot filter inside a Space, against atproto `c359beb` and the Spaces proposal `9624615`:
+
+- `com.atproto.space.listRecords` takes `space`, `repo`, `collection`, `limit` (1 to 1000), `cursor`, `excludeValues`. No key range, prefix, reverse, or field filter. Order is record key descending within one repo and collection.
+- The intended read path for a large Space is to sync it into the app's own copy: `getRepo` (a STAR archive) or paged `listRecords` to fill, then `getLatestCommit` and `listRepoOps?since=` to stay current. For 50,000 small records a full fetch is roughly 15 to 25 MB (the sub-agent's estimate).
+- The reference PDS accepts a hand-made URI as cursor, which allows seeking to a key; the spec does not guarantee it.
+- Old versions of a record cannot be fetched, in Spaces (`getRecord` takes no `cid`) or in public repos on the reference PDS (`cid` acts only as a precondition).
+- Records can link across Spaces with `at:space/` URIs and the `space-ref` format; the reader needs access to both ends.
+- Write rate limits are per DID across all Spaces where the operator enables them: 5,000 points an hour and 35,000 a day, create costing 3, so about 1,600 creates an hour and 11,600 a day. `applyWrites` takes at most 200 writes.
+
+### Why
+
+Markus decides every rule, so each was proposed as exact wording and written only after his yes, as the `spec` skill requires.
+
+### What worked
+
+Proposing one entry at a time and flagging which words went beyond what he had said ("written once and never changed", "private") let him confirm or correct exactly those.
+
+His idea of each part naming the part before it settled ordering, rewinding, editing, and regenerating in one rule.
+
+### What didn't work
+
+I pushed "one Space per conversation plus a home Space" on the strength of "a PDS cannot filter inside a Space". Markus found that odd, "A Space is designed to hold a whole Facebook Groups-ish thing", and the research showed the claim was accurate about the API but misleading about how a Space is meant to be read. The awkwardness came from our own rule that the prototype keeps nothing, which we then amended.
+
+I argued that tool definitions must be recorded as parts in the chain because one provider binds thoughts to them. That was wrong: tool definitions and instructions are request settings, not history items, so changing them unsettles earlier thoughts however the change is stored. Markus's suggestion to keep them in the mutable conversation record was simpler and cost only the history of earlier setups.
+
+### What I learned
+
+Markus's model is flatter than any I proposed: agent, conversation record, part records. The turn is derived, not stored.
+
+The agent record is little more than a name. The agent is its Space and what accumulates there.
+
+With one Space per agent and many conversations in it, the prototype needs a local copy that is rebuilt from the records, since a PDS can only list a collection.
+
+### What was tricky
+
+The spec's second entry lists what a part can be, and the eighth adds summaries as parts, so that list is now one short. It is to be amended once the full list of kinds is known.
+
+Memory and the profile are agreed as rules but lie outside this task's build. In the prototype the instructions are whatever the app sends, held in the conversation record.
+
+The style guide advises against `org.samsin.conversation` as a record together with `org.samsin.conversation.part` under it as a group. Names are not settled.
+
+### What warrants review
+
+`/docs/spec.md`: every entry should match what Markus agreed, word for word.
+
+### Future work
+
+Still to agree: sealed provider data on parts, large tool results and media as blobs, the kinds of part, per-part facts about a model call, names and the experimental marker, and then the Lexicon files field by field. The feasibility spike on a local PDS can go to a builder independently of the Lexicons.
+
+## Step 5: Names, the assistant, research notes, and a PDS without Docker
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** Also, when we subagent-research, that should be kept in docs/research/ like we do in ../s4ql
+**Interpretation:** Research done by sub-agents is to be saved as notes in `/docs/research/`, one per topic, in the form the s4ql project uses.
+**Inferred intent:** The evidence behind the design should be in the repository, not only in a conversation.
+
+### What I did
+
+Agreed further spec changes with Markus, each written after his explicit yes:
+
+- Two more entries under **Data**: a part can carry sealed data from the provider of the model that produced it, and changing model or provider continues the same conversation and is not a branch. On the second he said: "not every provider gets every part when continuing a conversation. Either that, or switching providers is a conversation fork. I lean the former."
+- The list of kinds of part gained "a summary" and "More kinds can be added later."
+- The word "agent" became "assistant" throughout the spec. His reason: "Assistant reads friendlier." Mine, which he accepted: "agent" already means the client object in atproto SDKs.
+- A new heading **Lexicons** with one entry: the names under `org.samsin.alpha`, with Space types `org.samsin.alpha.space.assistant` and `org.samsin.alpha.space.person`, and records `org.samsin.alpha.assistant`, `org.samsin.alpha.conversation.meta`, `org.samsin.alpha.conversation.part`, and `org.samsin.alpha.profile`. He chose `alpha` over the style guide's example `temp`, nesting under `conversation` over siblings, and `meta` over `info`.
+
+He set three working rules, saved as memories in `/AGENTS.md`: nothing is published to atproto repos or directories until he explicitly accepts (GitHub is fine, and the design process is public on purpose); his email address is public; and other projects' Lexicon designs are not to guide ours or be shown to him. He also said the spec may change as we learn.
+
+Research, now saved under `/docs/research/`:
+
+- A sub-agent wrote up the six earlier research reports as notes from the sub-agents' transcripts, keeping findings, sources, and confidence markers.
+- `pds-rip-2026-12-21.md`: https://pds.rip is a sandbox PDS on the live network, with accounts issued from a dashboard and deleted after 7 to 28 days, running a pre-release PDS that says it has Spaces. Nothing was logged into.
+- `lexicon-naming-2026-12-21.md`: Bluesky and most others name a container and its items as siblings in a topical group; no Bluesky name is both a record and a prefix of others; atproto's own Space Lexicons use a group as the container with a record inside.
+- `local-pds-without-docker-2026-12-21.md`: Markus has not installed Docker and would rather not. The sub-agent ran the reference PDS as a plain Node process: the published `@atproto/dev-env` 0.10.2 has `TestNetworkNoAppView`, which starts an in-memory PLC and one PDS (`@atproto/pds` 0.7.2) with no AppView, Postgres, or Redis. It needs Node 24 or later, which is not installed on this machine; an official Node tarball unpacked locally worked. With curl it created an account, logged in with a password, created a Space with `com.atproto.personalspace.policy`, wrote a record of a made-up type (`validationStatus: "unknown"`), and listed records and Spaces. Both servers listen on all interfaces. Cocoon, a Go PDS, has Spaces since October but still needs a PLC.
+
+Markus asked whether we may copy other projects' Lexicons. No license is attached to a published Lexicon record, so verbatim copies in a public repository would be redistribution without one. The copies of gel.chat's and Languid's Lexicons, which had been placed in `/docs/research/prior-art/` and never committed, were removed. Then, at his request, the descriptions of other projects' designs were cut from the prior-art and naming notes, which keep the protocol facts and name the similar efforts.
+
+### Why
+
+The spec is the agreed design and every word of it is Markus's to decide. The research notes hold the evidence, and he wants the design shaped by samsin's values and protocol facts, not by what others built.
+
+### What worked
+
+Running the PDS for real, instead of reading more source, settled most of what a separate setup-proving builder would have done.
+
+Asking about copying before committing meant nothing had to be removed from history.
+
+### What didn't work
+
+My first commit of the exported conversation left it in `/docs/conversations/drafts/`: `git mv -k` on an untracked file does nothing and exits 0, so the fallback `mv` never ran. A second commit moved it.
+
+I recommended `conversation.info` over Markus's `meta` by citing another project's design. Once he said other designs should not guide ours, I raised it, and he changed it back to `meta`.
+
+### What I learned
+
+"Needs Docker" was true of the full dev environment and false of the PDS. The PDS is a Node program with SQLite, and Docker only served the AppView's Postgres and Redis.
+
+Markus is not hiding other projects' work: "I'm not trying to hide anything, I just want to not let it guide us." The diary and the exported conversation keep what was said.
+
+### What was tricky
+
+Deciding what counts as another project's design and what counts as protocol fact. Bluesky's naming conventions and atproto's own Space Lexicons were kept as convention and protocol; community projects' record shapes were cut.
+
+### What warrants review
+
+`/docs/spec.md` against what Markus agreed. The trimmed notes `/docs/research/atproto-conversation-prior-art-2026-12-20.md` and `/docs/research/lexicon-naming-2026-12-21.md`, for anything left that describes another project's design.
+
+The Node-based PDS was exercised with curl only. Images in a Space, and all of it from Go, remain unproven.
+
+### Future work
+
+The four Lexicon files needed for the prototype, field by field with Markus: `org.samsin.alpha.space.assistant`, `org.samsin.alpha.assistant`, `org.samsin.alpha.conversation.meta`, and `org.samsin.alpha.conversation.part`. Then the builder's brief. The prototype would bring a small Node script and dependency for starting the test PDS, which Markus has not yet accepted. How the prototype reaches the models, given the gaps in gai, is also undecided.
+
+## Step 6: The first Lexicon files, the model record, and the shape of a part
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** "Yes. Are there different kinds of IDs to choose from, or is it always a tid?", and then one decision per message, among them: "Yes. Also set up a Makefile that lints lexicons.", "Remove the field for now.", "I'm unsure whether keeping the system prompt out of the design would be a better idea. Make a docs/TODO.md and put it there for consideration, but remove from the goal, spec, and lexicons.", "Take out the tool definitions too, I'm not sure about that part", "Yes, a strong ref for previous part, and plain ref (or whatever it's called) for the conversation, so we can update title etc.", "Leave out summary for now", "I think an embed (something that's to be shown) is different from what's handed to a model. I lean "blob" with MIME type.", "Then text -> message, and the content is either text or blob?", "Keep thought", "No. I think it makes more sense to use refs/links for this. We could model the human as a "provider" too, maybe rename it "source" or something?", "I think bringing in the tools is a step too far. I think tool calls and tool results are effectively from the model.", "Maybe the model is actually "brain" and the provider is "human"?", "model, with the joke intact", "We could also do `name` and `displayName`?", "I don't want that fireworks string in there.", "Add "local" to knownValues?", and "Should we set up a small test suite (Go?) for testing our lexicons? With proper unit testing, maybe also fuzz-testing and property-based testing? (Your Hegel skill, but use it in a builder.)"
+**Interpretation:** Write the Lexicon files one at a time, each field agreed with Markus before it is written, and change the spec first wherever a file would go beyond it.
+**Inferred intent:** Get the data layer right by hand, slowly, since it is the part that is expensive to change, and have checks that run on every change instead of by hand.
+
+### What I did
+
+Wrote four Lexicon files, each shown whole to Markus and agreed before writing: `/lexicons/org/samsin/alpha/space/assistant.json`, `/lexicons/org/samsin/alpha/assistant.json`, `/lexicons/org/samsin/alpha/conversation/meta.json`, and `/lexicons/org/samsin/alpha/model.json`. Added a `/Makefile` with a `lint-lexicons` target that runs `goat lex lint --lint-level info`.
+
+Removed the system prompt and the tool definitions from the goal, from check 3, from the spec, and from `conversation.meta`, and recorded both as open questions in a new `/docs/TODO.md`. The summary kind is listed there as agreed but not built.
+
+Changed `/docs/spec.md` three times, each with Markus's agreement on the exact wording: a part is one of four kinds (a message, a thought, a tool call, a tool result) whose content is text in the record or a blob beside it; every part names its model, a record of its own, where a person's model is named `brain` from the provider `human`; and `org.samsin.alpha.model` joined the list of records. With the second of these, the long-text question in `/docs/TODO.md` was settled, and I removed it.
+
+Agreed in conversation, for the part file that is not yet written: a plain link to the conversation's `meta` record, a strong link to the part before it, an explicit and required participant, and a strong link to the model.
+
+Moved the trace that fabrik saved before a compaction to `/docs/conversations/2026-12-20-kickoff-and-lexicon-design.txt`, where it replaced the earlier export it fully covers (the earlier one is its first 1,604 lines), and committed that file alone.
+
+### Why
+
+Markus takes part in all Lexicon design, and a published Lexicon cannot change its constraints. So each field, required flag, and limit is his decision, taken one at a time.
+
+### What worked
+
+Showing a whole file and asking for agreement to it as written. Markus changed something in most of them, and the changes were better than what I showed.
+
+Checking the linter and the validator by hand after each file, with records that should pass and records that should fail. `goat lex validate -c lexicons <file>` accepted a model named `brain` from `human` and a model from a provider outside the suggested list, and rejected one without a name with "required field missing: name".
+
+Reading Markus's earlier schema when he pointed at it (`sql/migrations/1727342892-conversations.up.sql` in his goat project). It explained in a minute what several messages of questions had not: models with a name and a type, the human among them, and speakers that use a model.
+
+### What didn't work
+
+`goat lex lint` failed on an `instructions` field with `maxLength: 300000`: `[large-string]: large max length`. By trial, 20,480 bytes passes and 20,481 is flagged. Markus had the field removed, and then the system prompt with it.
+
+`goat lex validate` without `-c lexicons` tries to resolve the Lexicon over the network and fails with "NSID not associated with a DID", since nothing is published.
+
+My names for a long-text pair of kinds (`text` and `textBlob`) implied that `image` and `audio` were misnamed, which Markus saw at once: "Then we would have audioBlob etc. as well?" The pairs went away when he separated what a part means from the form its content takes.
+
+I proposed recording the provider and the model's identifier as two text fields on each part. Markus said no and wanted links. I then stretched his idea to make tools a third sort of source, and he cut that back: "I think tool calls and tool results are effectively from the model."
+
+I proposed `utterance` for the kind that became `message`. It does not fit a photo, as Markus pointed out.
+
+### What I learned
+
+Bluesky's Lexicons have no general attachment kind. They name each medium an app displays (`app.bsky.embed.images`, `app.bsky.embed.video`), each with fields for display such as alt text and aspect ratio. Markus's answer was that something shown is different from something handed to a model, which is why samsin has one blob form with a MIME type and no kinds per medium.
+
+OpenAI's Responses API is a flat list of items of four types, `message`, `reasoning`, `function_call`, and `function_call_output`, which match the four kinds one for one. In the older container style (Anthropic's Messages API, gai) a message is a whole turn.
+
+A strong link suits a target that never changes and breaks on one that does. Parts and model records are written once, so links to them are strong. Conversation and assistant records can be renamed, so links to them are plain.
+
+A model's name as its provider knows it can contain a slash, which a record key cannot hold, so model records have generated keys and duplicates in one Space are possible.
+
+### What was tricky
+
+Telling a kind from a form. For a while the list of kinds mixed what a part means (a thought, a tool call) with what it is made of (text, an image, a file). Once the two were apart, long text, images in both directions, and tools that return files all needed nothing of their own.
+
+Keeping the model apart from the participant. The assistant is who speaks, and the model is what produced the words. Calling the model a "speaker" would have made an assistant a different speaker each time it changed model, against two entries of the spec.
+
+Every assistant's Space holds its own `brain` record for the person, because all links stay inside the Space. There is no single record that is the person's brain across assistants.
+
+### What warrants review
+
+The four files under `/lexicons/` against what Markus agreed, and the three changed entries in `/docs/spec.md`.
+
+Names have two limits, 64 graphemes and 640 bytes (128 and 1,280 for a conversation's title). I set the ratio by the style guide's rule of thumb and have not tested where it rejects a name a person would count as short.
+
+### Future work
+
+The part file: the sealed provider data (an optional `sealed` field in the same two forms as content is proposed and not yet answered), what a tool call and a tool result hold besides content, and the creation time. How two apps would read each other's sealed data is unsolved.
+
+A Go test suite for the Lexicons, which Markus asked for and a builder starts on next: unit tests with example records, and a property-based test of the name limits. Fuzzing waits until the project has its own code that reads records.
+
+The uncommitted work in the worktree (the Lexicon files, `/Makefile`, `/docs/TODO.md`, and the spec and diary changes) is committed when Markus says so.
+
+## Step 7: A Go test suite for the Lexicons
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-lexicon-tests/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Build a Go module with a small package that embeds the Lexicons and validates a record against them with indigo, unit tests with example records for the three record types, set-level checks, a Hegel property for the name limits, a `make test` target, and proof that loosening any required flag, limit, or format makes a test fail. Change no Lexicon and not the spec.
+**Inferred intent:** Turn the checks the lead ran by hand after each Lexicon change into checks that run on every change, and give the prototype the validation code it will call before it writes a record.
+
+### What I did
+
+Created the module `maragu.dev/samsin` (`/go.mod`, `/go.sum`) with indigo, `hegel.dev/go/hegel` v0.11.3, `maragu.dev/is`, and `github.com/clipperhouse/uax29/v2` v2.7.0 as an independent grapheme counter.
+
+Wrote `/lexicons/lexicons.go`, package `lexicons`, beside the JSON files. It embeds `org/` with `//go:embed`, and has `NewValidator()`, `NewValidatorFromDir(path)` for a changed copy, and `(*Validator).Validate(nsid, recordJSON)`. `Validate` checks the NSID's syntax, checks that the input is strict JSON with `encoding/json/jsontext` (valid UTF-8 and escapes, no name given twice), parses with `atdata.UnmarshalJSON`, and calls `lexicon.ValidateRecord`.
+
+Put the accepted examples in `/examples/<nsid>/`, outside `/lexicons/` because goat and indigo would both read any JSON there as a Lexicon: `org.samsin.alpha.assistant/assistant.json`, `org.samsin.alpha.model/brain.json` (the minimal record: a person's model `brain` from `human`) and `local-model.json` (every field), and `org.samsin.alpha.conversation.meta/untitled.json` and `titled.json`.
+
+Wrote `/lexicons/lexicons_test.go`:
+
+- 66 record cases as data, built from the examples: each required field missing, each field as a number, three accepted and six malformed `createdAt` values per record type, each two-limit field at both limits, one grapheme over, one byte over in the most graphemes allowed, and one byte over in a single grapheme, the identifier fields at and one byte over their limit, and every known provider plus one that is not on the list. The required fields and limits are written out in the test, not read from the Lexicons.
+- Malformed input (invalid UTF-8, a lone surrogate escape, a name given twice, not JSON, not an object), a `$type` that is missing or another Lexicon's, an NSID with `#main`, an unknown NSID, and the Space type's NSID.
+- `NewValidator` run from a temporary directory without any Lexicon files, and `NewValidatorFromDir` giving the same verdict as the embedded Lexicons on every record case.
+- Set-level checks: every file loads on its own and its id matches its path, every `ref` and union ref resolves (shown to catch a dangling one in a temporary directory, since the Lexicons have no refs yet), every collection in a Space type is a record Lexicon, every record Lexicon is in a Space type, and every record Lexicon has an example with only the required fields and one with every field.
+- An automated planted-fault test. It walks each Lexicon's JSON, and for every `required` entry, every `max*` and `min*` number, and every `format`, `enum`, and `const`, writes a copy of all the Lexicons with that one constraint loosened, loads it, and requires that some case that must be rejected is now accepted and that every case that must be accepted still is. It finds 17 faults today, and every one is caught.
+- Hegel properties, 2,000 cases each: a person's text in `name`, `displayName`, and `title` is accepted exactly when within both its grapheme and byte limit, and the model's `name` and `provider` exactly when within their byte limit, whatever the characters.
+
+Added a `test` target to `/Makefile` (`go test -coverprofile cover.out -shuffle on ./...`) and a `/.gitignore` for `cover.out` and Hegel's `.hegel/` directory, which a failing run leaves in `/lexicons/`. Saved the grapheme findings to `/docs/research/grapheme-counting-2026-12-21.md`.
+
+### Why
+
+The tests are the second record of what Markus agreed, so a limit or required flag changed in a Lexicon file without his agreement fails a test. The planted-fault test is automated so that the part Lexicon gets the same check when its builder adds it, without anyone listing its constraints by hand.
+
+### What worked
+
+Hegel embeds its native library in the Go module, so the property tests need no install, runtime, or network. The whole suite runs in about two and a half seconds.
+
+Writing the record cases as data. The same list drives the unit tests, the planted-fault test, the directory-against-embedded check, and a comparison with goat: dumping all 66 cases to files and running `goat lex validate -c lexicons` on each gave the same verdict for every one.
+
+Hegel's labelled events showed that the first generator was useless on one side: "over the grapheme limit only" was 0% of cases and "over both limits" 80%, because the pieces were too heavy on average. Splitting the generator into light and mixed values brought the four classes to about 40%, 13%, 9%, and 38%.
+
+Checking that the properties have teeth on their own, apart from the unit cases: in a scratch copy of the module pointed at Lexicons with each limit raised by one, every property failed, and Hegel shrank each to the boundary, such as "aaa…a" (65 graphemes, 65 bytes) and "é" with 320 more combining accents (1 grapheme, 641 bytes).
+
+### What didn't work
+
+The first planted-fault restore was wrong: after `delete(n, key)` it put back `n[key]`, which is nil. Caught while writing it, before a run.
+
+`go vet` failed on `is.Equal(t, d.Name(), readJSON(t, path)["$type"], path)` with "type any of readJSON(t, path)["$type"] does not match inferred type string for T", fixed with `any(d.Name())`. golangci-lint flagged `!(withinBytes && withinGraphemes)` with "QF1001: could apply De Morgan's law"; a `within` variable reads better anyway.
+
+A first scratch run of the raised-limit check passed every property against faults that were never planted: `cp -R lexicons/org m` put the files directly in `m/`, the Python mutator failed with `FileNotFoundError: [Errno 2] No such file or directory: 'm/org/samsin/alpha/assistant.json'`, and the script went on to test the unchanged copy. Rerun with `mkdir m; cp -R lexicons/org m/`.
+
+I tried to narrow the property's skip to strings containing the six Indic viramas that Unicode 15.1 joins into conjuncts, as two reviewers suggested. A check of each virama between two consonants showed the Myanmar virama, U+1039, joining too under Unicode 17.0 (uax29 counts "ခ္ခ" as 1, uniseg as 2), so a hand-written list would already be incomplete. The skip stays on any disagreement between the two Unicode versions.
+
+### What I learned
+
+indigo counts graphemes with `rivo/uniseg` v0.4.7, which follows Unicode 15.0 and has no Indic conjunct rule (GB9c, from Unicode 15.1). So indigo and goat count "क्ष" as two graphemes where current Unicode counts one, and reject 22 copies of "स्त्री" (22 graphemes, 396 bytes) as an assistant name. Go 1.27's `unicode` tables are at 17.0.0, and uax29 v2.7.0 follows 17.0.0.
+
+The byte limits bite first only for long emoji sequences, or for one letter stacked with combining marks: 19 copies of 👩🏻‍❤️‍💋‍👨🏼 (35 bytes each) are rejected as a name or display name, and 37 as a title.
+
+`atdata.UnmarshalJSON` accepts invalid UTF-8 and lone surrogate escapes (they become U+FFFD) and lets the last of two duplicate names win; goat accepts both kinds of record. It also accepts `1.0000000000000001` as an integer, since it parses to the float 1 first. indigo accepts a `createdAt` offset of `+24:00`, accepts `#main` on the NSID when `$type` carries it too, and accepts fields the Lexicon does not name, which is atproto's rule.
+
+`encoding/json/jsontext` is in the standard library in Go 1.27, without an experiment flag, and `jsontext.Value.IsValid` checks UTF-8, escapes, and duplicate names in one call.
+
+### What was tricky
+
+The brief asks that every collection in the Space type names a record Lexicon that exists, but `org.samsin.alpha.conversation.part` is listed and not yet written. The test keeps a `notYetWritten` list holding only that NSID, and fails if it ever resolves, so the exception has to be removed when the part arrives.
+
+Choosing what the property may skip. Where the Unicode 15.0 and 17.0 counts disagree about a limit, either verdict is defensible, because the Lexicon does not say which version to count by. Skipping those cases makes the property blind to a bug in uniseg that happens to look like a version difference; a separate test pins the conjunct behaviour for all three fields, so the day indigo upgrades, a test fails and says so.
+
+Strings with exact byte and grapheme counts. A test helper builds them from "a" and an "e" carrying two-byte combining accents, plus one three-byte enclosing circle when the count is odd, and asserts both counts with both counters.
+
+### What warrants review
+
+`/lexicons/lexicons.go`: the extra strictness in `Validate` (NSID syntax and strict JSON) goes beyond what goat checks, on purpose.
+
+The planted-fault walker in `/lexicons/lexicons_test.go` (`plantFaults`): it loosens only the constraint kinds listed in its comment. Integer bounds and array lengths are covered by the `max*` and `min*` rule, but `nullable`, `closed` unions, and blob `accept` lists are not planted.
+
+The examples' content, which is made up and is documentation for other apps: the assistant "Pip", the local model "clockwork-7b-q4" ("Clockwork 7B"), and the conversation "Planning the allotment for spring".
+
+Run `make test` and `make lint-lexicons`; both pass, with 125 passing tests and subtests.
+
+### Future work
+
+The part Lexicon's builder adds its examples under `/examples/org.samsin.alpha.conversation.part/` (the set-level test says which fields each needs), adds its cases to `recordCases`, takes it out of `notYetWritten`, and checks that `plantFaults` knows every constraint kind it uses. If the part refers to `com.atproto.repo.strongRef`, the catalog needs that Lexicon offline as well, since nothing under `/lexicons/` provides it.
+
+The findings about the Lexicons (empty strings accepted, grapheme counting by Unicode 15.0, the byte limits for emoji) wait on Markus.
+
+## Step 8: Clear and opaque content, tool calls, a teaser site, and caching
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** "Hmm, so we would have text, blob, and sealed?", "content -> plain?", "Maybe openContent and sealedContent?", "Where does the term "sealed" come from? I would normally say "encrypted" or opaque.", "clearContent and opaqueContent?", "Could you add a small teaser website on Github Pages in the same repo in a new builder? Use codex/Astra 6.3", "I guess arguments could also not fit in content in a record? Depending on what it is.", "Why the provider's ID?", "But there's an interesting wrinkle re. provider tool ID: it may have an impact on caching on the conversation on the provider side. We need to check that fairly early, because it has a large impact on cost/token usage.", "Merge teaser-site into main and push", "Add the results from the tests to TODO.md", and "Merge into main when you like at this stage".
+**Interpretation:** Keep designing the part one decision at a time while two builders and a research sub-agent work, and land what is finished.
+**Inferred intent:** Let the design conversation go on without waiting for the building, and get the project visible early.
+
+### What I did
+
+Settled more of the part with Markus. Its readable content is the field `clearContent` and the provider's data is the optional field `opaqueContent`, each either text in the record or a blob. `/docs/spec.md` now says "opaque data" where it said "sealed data", with his agreement on the wording. A tool call holds the tool's name, with its arguments as clear content, kept as JSON text. A tool result holds a strong link to its call and a failure flag, with its output as clear content. The provider's own ID for a call is left out for now.
+
+Started a builder (Claude, in a Rex tab) on the Lexicon test suite; its work is Step 7. I ran `make test` and `make lint-lexicons` myself afterwards, and both pass. Its findings went into `/docs/TODO.md` at Markus's request: empty strings, the name limits and how graphemes are counted, where the strong-link Lexicon comes from offline, and what validation does not catch.
+
+Started a second builder (codex, GPT-6.3-Astra) in its own worktree on a branch `teaser-site` made from `main`, for a one-page teaser site. Showed Markus the copy and screenshots, and on his instruction pushed the branch to `main` as a fast-forward. The workflow run passed and https://www.samsin.org serves the page. That work has its own diary, `/docs/diary/2026-12-21-teaser-site.md`. Removed the builder's tab, worktree, and branch.
+
+Had a sub-agent research prompt caching and made-up tool call IDs from the providers' documentation; the note is `/docs/research/prompt-caching-and-tool-call-ids-2026-12-21.md`.
+
+Recorded in `/AGENTS.md` that merging into `main` is at my discretion at this stage.
+
+### Why
+
+The names of the two content fields and the tool fields are permanent once published, so each was Markus's decision. The site and the tests were independent of the design conversation, so they could run beside it.
+
+### What worked
+
+Running builders in tabs while the design conversation went on. Neither needed an answer from me, because each brief listed what it must ask about and both found nothing on that list.
+
+Asking the test builder to plant each fault in a copy of the Lexicons. It automated that as a test: 17 faults, all caught.
+
+Giving the site builder a closed list of facts it could use. The copy claims nothing that is not true.
+
+### What didn't work
+
+`git -C /Users/maragubot/Developer/samsin ...` is refused in this session: "a worktree-isolated session's git commands must stay in its own worktree". So I could not merge on the local `main`. I pushed `teaser-site:main` from my own worktree instead, which is the same fast-forward, and the local `main` in the main checkout stays behind until someone pulls there.
+
+codex opened with a "Trust this folder?" dialog for the new worktree, which the delegation skill does not mention for codex. I accepted it.
+
+I proposed keeping the provider's tool call ID as insurance against a problem nobody had seen, and withdrew it when Markus asked why. His next thought, that IDs may affect caching, turned out to point at something real, though not at the cache.
+
+`sealed` was my word, and I had put it in the spec without saying so. Markus asked where it came from.
+
+### What I learned
+
+From the caching note, documentation only and not yet tested: all three providers key their cache on the request as the client sends it, so a made-up ID that is the same every time should hit. The larger risk is that Anthropic's and OpenAI's newest models check the earlier history when their own reasoning comes back. A changed ID then gets the request rejected or the reasoning dropped. So every app would have to derive the same ID from the same record, and OpenAI may need its item IDs stored as opaque data.
+
+Caching also requires rebuilding the request byte for byte, which is a second reason to keep tool arguments as the JSON text that was received.
+
+GitHub Pages was already set up by Markus with the domain `www.samsin.org`; `gh api repos/maragudk/samsin/pages` showed it.
+
+### What was tricky
+
+The two content fields went through `content`, `plain`, `openContent` with `sealedContent`, and `content` with `opaqueContent` before `clearContent` and `opaqueContent`. Each candidate fixed one fault and brought another: `plain` echoes plain text, `open` reads like a flag, `openContent` looks like `opaqueContent`. `clearContent` can be read as an instruction, which Markus accepted.
+
+Opaque data cannot be a third form of content beside text and blob, because a part often has both: a thought with a readable summary and a signature, or a tool call with a signature attached.
+
+### What warrants review
+
+`/docs/spec.md`, the entry on opaque data. `/docs/TODO.md`, which now holds nine open questions. The caching note's claims about the newest models, which come from documentation and need the experiments it lists.
+
+On the site: `http://www.samsin.org` does not redirect to HTTPS, and `https://samsin.org` without `www` does not answer. Both are settings of Markus's.
+
+### Future work
+
+How the kind sits in the record (an object with its own fields, or a word with flat fields) is asked and not yet answered. Then the creation time, and the part file itself.
+
+The caching experiments, which need API keys, before the part's design is final.
+
+The decisions from the test suite's findings in `/docs/TODO.md`.

@@ -1,0 +1,28 @@
+{
+  "lexicon": 1,
+  "id": "org.samsin.alpha.assistant",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A named, long-lived assistant that belongs to a person. There is one in each assistant Space, and it can be updated.",
+      "key": "literal:self",
+      "record": {
+        "type": "object",
+        "required": ["name", "createdAt"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The assistant's name, as the person chose it.",
+            "maxGraphemes": 64,
+            "maxLength": 640
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the assistant was created."
+          }
+        }
+      }
+    }
+  }
+}

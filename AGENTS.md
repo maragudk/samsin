@@ -2,6 +2,10 @@
 
 Read `docs/spec.md` at the start of work. It holds only what Markus and maragubot have explicitly agreed, so use the `spec` skill before proposing or making any change to it.
 
+Lexicons are part of the spec, in two layers, and Markus takes part in all Lexicon design. The design rules are entries in `docs/spec.md`. The Lexicon files under `lexicons/` are treated the same way as the spec: no field, name, required flag, or limit is added or changed without his explicit agreement, reached the way the `spec` skill describes. A rule is agreed in prose before the files that follow from it. A builder or other sub-agent that needs a Lexicon to change says so in its report, with a proposal, and does not change it.
+
+Research goes in `docs/research/`, one note per topic, named `<topic>-<YYYY-MM-DD>.md`. When a sub-agent does research, its findings are saved there with their sources and confidence markers, not left in the conversation. Markus asked for this on 2026-12-21, as in his s4ql project.
+
 ## Memory
 
 Agent memory for this project. Use the `memory` skill before adding, changing, or removing entries.
@@ -9,3 +13,23 @@ Agent memory for this project. Use the `memory` skill before adding, changing, o
 ### Goals and values before design detail
 
 When defining work with Markus, settle goals and values first, and only then move to schemas, record shapes, or other design choices. On 2026-12-20, three questions into defining the first task, he said "You're getting a bit too concrete already. Let's talk about goals and values first", after being offered design options for the Lexicons. The reach beyond task definition is maragubot's inference, not something he said.
+
+### The spec is expected to change as we learn
+
+Treat spec entries as the current agreement, not as frozen. When work or research shows an entry is wrong or in the way, propose a change to Markus through the `spec` skill instead of working around it. On 2026-12-21, after eight design rules had gone in, he said "I'd like to note that we may change the spec as we learn things." The Lexicons are experimental for the same reason.
+
+### Do not publish Lexicons until Markus explicitly accepts
+
+Never publish samsin Lexicons to the network or to any directory: no `goat lex publish`, no `_lexicon` DNS records, no `com.atproto.lexicon.schema` records in a public atproto repo, no submission to Lexicon directories. On 2026-12-21, when agreeing to the `temp` marker in the names, Markus said "let's make sure we don't publish anything to public repos or directories until I explicitly accept." He confirmed this means atproto repos and directories only: committing Lexicon files to the public GitHub repository is fine, and the whole design process is public on purpose. A published Lexicon cannot change its constraints, so this is irreversible. Keep this entry until he says publishing is accepted; a general go-ahead for other work does not count.
+
+### Markus's email address is public
+
+Do not scrub Markus's email address from conversation exports, diary entries, research notes, or anything else committed here, and do not check for it before pushing. On 2026-12-21, after maragubot reported checking a trace for it before pushing to the public repository, he said "My email address is public, make a memory note of that." This is about files in this repository; it is not a statement about sending the address to outside services.
+
+### Other projects' Lexicon designs stay out of ours
+
+Do not copy other projects' Lexicons into this repository, do not show their designs to Markus, and do not model samsin's Lexicons on them. On 2026-12-21, after research had turned up similar efforts (gel.chat, Languid) and their Lexicon files had been fetched, he had the copies removed and said "I don't want their designs to guide ours, and I don't want to see them." Earlier the same day: "I have my own taste and opinions that I want to shape the design with." Facts about the protocol, the PDS, and provider APIs are still fair research. maragubot's reading: when a design question comes up, argue from samsin's values and those facts, not from what another project did.
+
+### Merging into main is at maragubot's discretion for now
+
+Commit, merge into `main`, and push when the work is in a good state, without asking first and without a pull request. On 2026-12-21, asked whether to commit and push the prototype branch, Markus said "Merge into main when you like at this stage." Earlier that day he had the teaser site merged straight into `main`. maragubot's reading: "this stage" is the early one, with design work and a prototype and nobody depending on `main`; when that changes, ask again. It does not cover publishing Lexicons, which has its own entry above.
