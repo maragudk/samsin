@@ -1,4 +1,4 @@
-Conversation trace saved by fabrik on request, 2026-12-21 12:08 UTC. Session d1c2c4aa-8c4e-49b6-bf57-1697a1b0fd0e.
+Conversation trace saved by fabrik before a auto compaction, 2026-12-21 13:45 UTC. Session d1c2c4aa-8c4e-49b6-bf57-1697a1b0fd0e.
 
 ❯ /model
 
@@ -1602,3 +1602,1414 @@ Conversation trace saved by fabrik on request, 2026-12-21 12:08 UTC. Session d1c
   The next step is the first of the four files, the Space type `org.samsin.alpha.space.assistant`. It has three fields, and one of them is a real decision: how an assistant's Space is keyed, which decides how many assistants a person can have and how they're told apart.
   
   Shall we start there?
+
+❯ yes
+
+  (used Bash ×2)
+
+⏺ The new trace is saved and pushed as `49376ce`. It starts from the beginning and contains everything in the first export plus what came after, so it replaced the earlier file at `docs/conversations/2026-12-20-kickoff-and-lexicon-design.txt` instead of sitting beside it.
+  
+  Taking your yes for the Space type as well, here's the first file.
+  
+  A Space type has three fields: a **key**, a **title**, and the list of **collections** expected in it. The key is the real decision, so that one first.
+  
+  **What the key is**
+  
+  Every assistant gets its own Space, and the key is what tells your Spaces of this type apart. It becomes part of the address of every record in that Space, permanently. A Space can't be re-keyed, only copied into a new one.
+  
+  **The options**
+  
+  - **A generated ID** (`tid`). The address has no meaning, something like `3mfx2k7abc22a`. The assistant's name lives in its record and can change freely.
+  - **A name you choose** (`any`), such as `maragubot`. The address is readable. But the key is fixed forever, so renaming the assistant leaves the old name in every address, or forces a copy of everything it has ever said.
+  - **A fixed word** (`literal:self`). Exactly one assistant per person. That contradicts what you've described, so I'm listing it only to rule it out.
+  
+  **My lean: a generated ID.**
+  
+  You said an assistant's use "can obviously change over time". A name is the most likely thing to change with it, and the key is the one thing that never can. Keeping them apart means a rename is an edit to one record. The cost is that the address tells a human nothing, which only matters to someone reading raw records, and they can read the name from the assistant record in the same Space.
+  
+  Do you agree that an assistant's Space is keyed by a generated ID?
+
+❯ Yes. Are there different kinds of IDs to choose from, or is it always a tid?
+
+⏺ There's little to choose from. A Lexicon can declare one of four key types:
+  
+  - **`tid`**: a generated, timestamp-based ID. Thirteen characters, such as `3mfx2k7abc22a`.
+  - **`nsid`**: the key must itself be a name like `org.samsin.alpha.assistant`. For records about schemas.
+  - **`literal:<word>`**: one fixed key, usually `self`.
+  - **`any`**: any string within the allowed characters, up to 512 bytes.
+  
+  So `tid` is the only generated ID the schema language knows by name. If you wanted a different kind, a UUID for instance, you'd declare `any` and generate it yourself, and the schema would then no longer say what the key is supposed to look like.
+  
+  Two properties of a TID worth knowing:
+  
+  - **It sorts by creation time.** Your assistants list in the order you made them, with no extra field.
+  - **It reveals roughly when it was made.** For a private Space that only you can see, I don't think that matters.
+  
+  It's also what the PDS generates by itself when a Space is created without a key, so it's the path of least resistance in the tooling.
+  
+  I'd stay with `tid`, and I'll take your yes as covering that unless you say otherwise.
+  
+  The second field is the **title**: a short name for this kind of Space, at most 64 characters. It's what a person sees on the permission screen when an app asks for access, in place of the raw name `org.samsin.alpha.space.assistant`. So it should make sense to someone who has never heard of a Space: "This app wants access to your …".
+  
+  My proposal is `Assistant`. One word, and it's the word we just chose for the thing itself.
+  
+  Do you agree to `Assistant` as the title?
+
+❯ Yes
+
+⏺ Then the third field, **collections**: the record types expected in this kind of Space. It's the default an app is allowed to write when a person grants it access. Other types can still be written, but need to be asked for explicitly.
+  
+  What the spec puts in an assistant's Space today is the assistant itself and its conversations, so three types. Memory will join them when we design it. Adding a type later is allowed, with one effect to know about: apps that were already granted access get the new type too, without asking again. For memory that seems right, since an app that can read an assistant's conversations and not its memory would be an odd thing.
+  
+  That completes the file. Here it is whole, with a description, which the style guide asks for on every main definition:
+  
+  ```json
+  {
+    "lexicon": 1,
+    "id": "org.samsin.alpha.space.assistant",
+    "defs": {
+      "main": {
+        "type": "space",
+        "description": "The private Space of one assistant. It holds the assistant's own record and every conversation with it.",
+        "key": "tid",
+        "title": "Assistant",
+        "collections": [
+          "org.samsin.alpha.assistant",
+          "org.samsin.alpha.conversation.meta",
+          "org.samsin.alpha.conversation.part"
+        ]
+      }
+    }
+  }
+  ```
+  
+  It would be written to `lexicons/org/samsin/alpha/space/assistant.json`, the path the tools expect.
+  
+  Agree to this file as written?
+
+❯ Yes
+
+  (used Write)
+
+⏺ Written to `lexicons/org/samsin/alpha/space/assistant.json`, exactly as shown. The first Lexicon file exists.
+  
+  Second file: the **assistant record**. The spec says an assistant is its name, its conversations, and its memory. Conversations and memory live beside the record in the Space, so the record itself holds the name and little else.
+  
+  ```json
+  {
+    "lexicon": 1,
+    "id": "org.samsin.alpha.assistant",
+    "defs": {
+      "main": {
+        "type": "record",
+        "description": "A named, long-lived assistant that belongs to a person. There is one in each assistant Space, and it can be updated.",
+        "key": "literal:self",
+        "record": {
+          "type": "object",
+          "required": ["name", "createdAt"],
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The assistant's name, as the person chose it.",
+              "maxGraphemes": 64,
+              "maxLength": 640
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "datetime",
+              "description": "When the assistant was created."
+            }
+          }
+        }
+      }
+    }
+  }
+  ```
+  
+  Four decisions are in there. All but the first are the kind that can't be changed once a Lexicon is published, though while we're in `alpha` and unpublished, nothing is locked.
+  
+  - **Key `literal:self`.** One assistant record per Space, at a fixed, known address. An app opening the Space finds the assistant without searching.
+  - **`name` is required.** The spec's first words about an assistant are that it's named.
+  - **Name length: 64 characters as a person counts them,** with a byte ceiling of ten times that, which is the style guide's ratio for text in any script. Long enough for "Research assistant for the atproto book", short enough to fit in a list.
+  - **`createdAt` is required.** I could go either way on this one. The guide says to require a field only when something depends on it, and nothing does yet. But it's cheap, every app will want it for sorting, and the Space's key already reveals the creation time anyway.
+  
+  Left out on purpose, to be added later as optional fields when we know what we want: a picture, a description, and anything about memory.
+  
+  Agree to this file as written?
+
+❯ Yes. Can you validate and lint it somehow? I think we did it in ../audioadastra?
+
+  (used Write, Bash ×4)
+
+⏺ The assistant file is written to `lexicons/org/samsin/alpha/assistant.json`, and yes: `goat` is installed here, and audioadastra's notes point at it for Lexicon work. I've run both kinds of check.
+  
+  **Lint: both files pass.** `goat lex lint` checks syntax, best practices, and style. Both files come back clean, also at its strictest level, where it reports mere suggestions too.
+  
+  **Validation: the assistant schema accepts what it should and rejects what it shouldn't.** I checked three made-up records against the local files:
+  
+  | Record | Result |
+  |---|---|
+  | A name and a proper creation time | valid |
+  | No name, and "yesterday" as the time | rejected: "required field missing: name" |
+  | A name of 65 characters | rejected: "string length (graphemes) outside specified range: 65" |
+  
+  So the limits we wrote are being enforced, not just accepted as text. One thing to know: by default the validator tries to look the Lexicon up on the network and fails, since ours isn't published. It has to be pointed at the local `lexicons/` folder, which is the behavior we want anyway.
+  
+  This is the same tooling as check 1 in our verification, "the Lexicons pass the linter and every record validates against them", so we now know that check is runnable. From here on I'll lint each file as we agree it, and tell you if anything is flagged.
+  
+  The two files are uncommitted for now. I'd let them travel with the next two.
+  
+  Third file: `org.samsin.alpha.conversation.meta`. The spec says it holds the conversation's working setup, the instructions and tool definitions as last sent to the model, and that it's updated when they change. Before I draft it, one thing needs deciding that the spec doesn't yet answer.
+  
+  An assistant's Space holds many conversations, and every part has to say which one it belongs to. So each conversation needs an identity, and the `meta` record is the natural thing to carry it: its key is the conversation's ID, and parts point at it.
+  
+  Do you agree that a conversation is identified by the key of its `meta` record, with a generated ID as for the assistant's Space?
+
+❯ Yes. Also set up a Makefile that lints lexicons.
+
+  (used Bash ×2)
+
+⏺ The Makefile is in, with one target:
+  
+  ```make
+  # Check the Lexicons in lexicons/ for syntax, best practices, and style.
+  .PHONY: lint-lexicons
+  lint-lexicons:
+  	goat lex lint --lint-level info
+  ```
+  
+  `make lint-lexicons` passes on both files. I also fed the linter a deliberately bad Lexicon from a scratch directory, to make sure the target can fail: it flagged an invalid name, a missing description, and a string with no length limit, and exited with an error. So a broken file will stop the target, and CI later. It runs at the strictest level, so suggestions count as failures too.
+  
+  And noted on the conversation's identity: the key of its `meta` record, a generated ID.
+  
+  So, the third file. The spec gives it two jobs: hold the instructions and the tool definitions as last sent to the model, and be updated when they change. I'd add a title, which you mentioned in your first sketch of a conversation, and a creation time.
+  
+  Before I show a draft, the one field in it that isn't obvious is the **tool definitions**, and I'd like your view first.
+  
+  A tool definition, as every provider takes it, is three things: a name, a description, and a schema for its arguments. The schema is arbitrary JSON of any depth, and it can contain decimal numbers, which atproto records can't hold at all. So it can't be stored as structured data inside a record. There are two honest ways to keep it:
+  
+  - **As text.** The schema is stored as a string containing the JSON, exactly as it was sent to the model. Simple, exact, and unreadable to anything that doesn't parse it. A size limit applies, and a long tool list could approach the 1 MiB ceiling of a record.
+  - **As a blob.** The whole tool list is stored as a file beside the record, like an image, and the record refers to it. No size worry, and exact. But reading the conversation's setup then takes a second fetch, and the tool list isn't visible in the record at all.
+  
+  My lean is text, with each tool as its own entry: name and description as ordinary readable fields, and only the argument schema as a JSON string. A person or another app can then see which tools a conversation had, and what each is for, without parsing anything, and exactness is kept where it matters.
+  
+  Do you agree with storing each tool as a name, a description, and its argument schema as JSON text?
+
+❯ I think we should defer the tool definitions until later.
+
+⏺ Deferred. Since new optional fields can always be added later, leaving it out costs nothing and closes no door.
+  
+  Two consequences, so the deferral is a decision and not a gap someone discovers later:
+  
+  - **The spec is one step ahead of the file.** The entry on the working setup still says it holds "the instructions and tool definitions". I'd leave the entry as it is, since it's still what we intend, and record in the diary that the tool definitions are agreed and not yet in the Lexicon.
+  - **The prototype's tools will live in its code for now.** Tool calls and results still go through the records, as the goal says. But another app continuing a conversation would have to bring its own tools, because the records won't yet say which ones the first app offered. That's a fair limit for a first version.
+  
+  Here's the file without them:
+  
+  ```json
+  {
+    "lexicon": 1,
+    "id": "org.samsin.alpha.conversation.meta",
+    "defs": {
+      "main": {
+        "type": "record",
+        "description": "One conversation with an assistant, and its working setup. The record's key identifies the conversation, and the conversation's parts refer to it. It is updated when the setup changes.",
+        "key": "tid",
+        "record": {
+          "type": "object",
+          "required": ["createdAt"],
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "A short title for the conversation.",
+              "maxGraphemes": 128,
+              "maxLength": 1280
+            },
+            "instructions": {
+              "type": "string",
+              "description": "The instructions as last sent to the model, also known as the system prompt.",
+              "maxLength": 300000
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "datetime",
+              "description": "When the conversation was started."
+            }
+          }
+        }
+      }
+    }
+  }
+  ```
+  
+  The decisions in it:
+  
+  - **Only `createdAt` is required.** A conversation can exist before it has a title, and can run with no instructions at all.
+  - **Title: 128 characters.** Twice the assistant's name, since titles are often generated and run longer.
+  - **Instructions: 300,000 bytes, as plain text in the record.** System prompts are long these days, tens of thousands of characters with examples and documents in them. This leaves ample room, and stays well inside the 1 MiB a record may hold. There's no character limit beside the byte limit, because this text is written for a model, not shown in a layout.
+  
+  One thing I'm less sure of than the rest: 300,000 is a guess at "more than anyone needs", not a measured number. If you have a feel for how large your own system prompts get, that would be a better basis.
+  
+  Agree to this file as written?
+
+❯ Yes
+
+  (used Write, Bash ×3)
+
+⏺ The file is written, but the linter objects to it, and the objection is about something you just agreed to. So this is yours to decide, not mine to wave through.
+  
+  **What it says**
+  
+  ```
+  lexicons/org/samsin/alpha/conversation/meta.json
+      [large-string]: large max length
+  ```
+  
+  The linter counts any string limit above 20,480 bytes (20 KiB) as large. I found the threshold by trying values. Our instructions field allows 300,000. This is the style guide's rule showing through: strings are for small, constrained data, and longer text belongs in a blob. I knew the rule and proposed a large string anyway, on the grounds that instructions should be readable in the record. The linter disagrees with me.
+  
+  **The options**
+  
+  1. **Lower the limit to 20,480.** The linter passes. That's roughly 20,000 characters of English, or about 5,000 tokens. Plenty for a prototype's instructions. It would be too tight for the long system prompts some products use, and it's a number we could never raise after publishing.
+  2. **Store the instructions as a blob.** A file beside the record, with the record pointing to it. No size worry, and it's what the convention asks for. The cost is the same as with tool definitions: a second fetch, and the instructions aren't visible in the record.
+  3. **Keep 300,000 and tell the linter to skip this one rule.** The rule is a style suggestion, not a validity error, and the linter has a switch for exactly this. But then the rule is off for every file, and `conversation.part` will have text fields where the same question comes up.
+  
+  **My lean: option 2, a blob.**
+  
+  The text of a part will face this same choice, and there a model's long answer can easily pass 20 KiB, so we can't dodge it with a low limit forever. Instructions come from the assistant's memory in the end, which will likely be documents anyway. And I'd rather follow the convention than start our first Lexicons by switching a rule off.
+  
+  The second fetch is a real cost, though, and you may feel differently about instructions being invisible in the record.
+  
+  Which do you want: lower the limit, a blob, or keep the size and skip the rule?
+
+❯ Remove the field for now.
+
+  (used Bash)
+
+⏺ Removed, and all three files pass the linter. The `meta` record now holds a title and a creation time.
+  
+  That removal reaches further than the file, so I have to bring two things back to you.
+  
+  **1. It collides with the goal and with check 3.**
+  
+  The agreed goal says the records carry "the system prompt", and check 3 says a scripted conversation "uses a system prompt" and that it "shows up in the records". With no field for instructions, and tool definitions deferred as well, the prototype has nowhere to put either. As things stand, check 3 can't pass.
+  
+  Two ways to make it consistent again:
+  
+  - **Defer the system prompt along with the tool definitions.** The prototype sends instructions from its own code or a flag, and the records don't hold them yet. The goal and check 3 lose the words about the system prompt, and "from the records alone" gets an honest footnote: what was said and done is all there, and the setup isn't yet.
+  - **Keep it in the goal, and treat the field as an open design question** we settle before the builder starts, once we've seen how the same size question plays out for the text in a part.
+  
+  I lean toward the second. The instructions shape everything an assistant says, and a conversation that can't tell you what the assistant was told is missing the first thing you'd ask of it. But the first is the smaller prototype, and deferring is a legitimate choice.
+  
+  **2. The file's description now promises something it doesn't hold.**
+  
+  It says the record is the conversation "and its working setup", and that "it is updated when the setup changes". With no setup fields, I'd reduce it to: "One conversation with an assistant. The record's key identifies the conversation, and the conversation's parts refer to it." I'll propose that properly once the first point is settled, since the answer changes what the description should say.
+  
+  Which do you want: defer the system prompt from this first task, or keep it in the goal and settle the field before the builder starts?
+
+❯ I'm unsure whether keeping the system prompt out of the design would be a better idea. Make a docs/TODO.md and put it there for consideration, but remove from the goal, spec, and lexicons.
+
+  (used Bash)
+
+⏺ Done for the parts that are yours by instruction alone, and I need your word on the two that involve exact wording.
+  
+  **Done**
+  
+  - **`docs/TODO.md` exists,** with three open design questions:
+    - Whether the system prompt belongs in the design at all, in your words, with the case for and against.
+    - Where tool definitions live, deferred.
+    - Long text as a string or as a blob, which the linter raised and which will come back for the text of a part.
+  - **The goal** no longer names the system prompt. It now reads: "The records carry the whole session: what the person and the AI said, the AI's tool calls and their results, its thought parts, and images in both directions."
+  - **Check 3** no longer requires one. The diary notes when it was taken out and points to the to-do.
+  - **The Lexicon** lost the field in the previous step.
+  
+  **Needs your agreement on wording**
+  
+  The spec's entry on the conversation record is built around the working setup, so removing the system prompt leaves little of it standing. And since tool definitions are deferred too, I'd take both out and let the to-do carry them, instead of leaving half a sentence.
+  
+  > In **Data**, replace the eighth entry:
+  >
+  > > **A conversation has a record of its own that holds its working setup: the instructions and tool definitions as last sent to the model.** It is updated when they change. A summary that stands in for earlier history is a part by the assistant.
+  >
+  > with:
+  >
+  > > **A conversation has a record of its own.** Its key identifies the conversation, and the conversation's parts refer to it. A summary that stands in for earlier history is a part by the assistant.
+  
+  This also writes down the decision you made two steps ago, that a conversation is identified by the key of that record.
+  
+  I've left the sixth entry alone. It says an assistant's "instructions are part of its memory", which is about the assistant and not about a conversation's system prompt, and it's one of the arguments in the to-do.
+  
+  Agree to that replacement? The matching one-line change to the Lexicon file's description comes next.
+
+❯ Take out the tool definitions too, I'm not sure about that part
+
+  (used Bash)
+
+⏺ Written. The replacement I proposed already removed both, so I've taken your message as agreement to it as it stood. The eighth entry now reads:
+  
+  > **A conversation has a record of its own.** Its key identifies the conversation, and the conversation's parts refer to it. A summary that stands in for earlier history is a part by the assistant.
+  
+  No mention of tool definitions is left anywhere in the spec. In the to-do I changed their entry from "deferred" to an open question of whether they belong in the design at all, with your words. If you meant something more than that, such as tool calls and their results coming out of the goal as well, say so, because I haven't touched those.
+  
+  Now the matching change in the Lexicon file. Its description still describes a working setup that the record no longer holds.
+  
+  > In `lexicons/org/samsin/alpha/conversation/meta.json`, replace the description of the main definition:
+  >
+  > > One conversation with an assistant, and its working setup. The record's key identifies the conversation, and the conversation's parts refer to it. It is updated when the setup changes.
+  >
+  > with:
+  >
+  > > One conversation with an assistant. The record's key identifies the conversation, and the conversation's parts refer to it.
+  
+  The record would then hold just a title and a creation time, under a description that says no more than that.
+  
+  Agree to that change?
+
+❯ Yes
+
+  (used Bash)
+
+⏺ Changed, and all three files pass the linter. `conversation.meta` is now a title and a creation time under a description that claims nothing more. Three of the four files are done.
+  
+  The fourth is `org.samsin.alpha.conversation.part`, and it holds most of the design. I'll take it one decision at a time and only show a whole file once the pieces are agreed. From the spec, a part has to say five things:
+  
+  1. Which conversation it belongs to.
+  2. Which part came before it.
+  3. Who it's by.
+  4. What it is: text, an image, a tool call, and so on.
+  5. Which model produced it, with any sealed provider data.
+  
+  The first one, since everything else hangs on it: **how does a part name its conversation?**
+  
+  - **By key.** The part holds just the conversation's ID, the thirteen characters that are the key of its `meta` record. Both records are in the same assistant's Space, so the key is enough to find it.
+  - **By full address.** The part holds the complete address of the `meta` record: the person's DID, the Space type's name, the Space's key, the record type's name, and the record's key. Around 150 characters, repeated on every part.
+  
+  My lean is by key.
+  
+  - A conversation never leaves its assistant's Space, so the rest of the address adds nothing a reader doesn't already know from where it found the part.
+  - The full address contains the Lexicon names. When `alpha` is dropped, every stored address would be wrong, on every part. A bare key survives the rename.
+  - It's a tenth of the size, on the most numerous record we have.
+  
+  The cost is that a part isn't self-describing outside its Space. If one is ever copied elsewhere on its own, the key alone doesn't say where its conversation lives. I think that's acceptable, since a part without its conversation isn't much use anyway.
+  
+  Do you agree that a part names its conversation by key?
+
+❯ How are refs usually handled?
+
+⏺ By full address, almost always. My proposal went against the convention, and thinking it through again, I'd withdraw it.
+  
+  **The convention**
+  
+  - **A plain reference is the full address** of the record, as a string in the `at-uri` format. A list item names its list this way, and a like names the post it likes.
+  - **A versioned reference is a "strong reference"**: the full address plus the hash of the record's exact content. Replies in Bluesky name their parent and their thread's root this way. The style guide recommends it wherever the exact version matters.
+  - **A bare key is rare.** I know of one established use: a record that extends another by sharing its key, like the reply settings attached to a post. That's two records at the same key, not one pointing at the other.
+  
+  This comes from the style guide and from Bluesky's own Lexicons, which I know well. I haven't re-checked it today.
+  
+  **Why the convention is right for us too**
+  
+  I gave two arguments for a bare key, and both are weaker than I made them sound.
+  
+  - **"It survives the rename."** Dropping `alpha` means copying every record into a new Space anyway, since the Space type's name is part of the Space's address. The addresses get rewritten during that copy either way.
+  - **"The rest of the address adds nothing."** True only while one person is alone in the Space. In a shared Space, each member's parts live in their own repo. A bare key then doesn't say whose repo the conversation's record is in. Shared Spaces are out of scope for now, but this is exactly the kind of thing that can't be changed later.
+  
+  And there's a benefit I skipped: general atproto tools understand addresses. Anything that follows links between records, for indexing or for browsing, works on `at-uri` fields and not on project-specific keys.
+  
+  **One refinement: plain for the conversation, strong for the previous part**
+  
+  - The conversation's record can be updated, for example when it gets a title. A strong reference to it would go stale on every edit. So a plain address.
+  - A part is written once and never changed. A strong reference to the previous part pins its exact content, which makes the chain tamper-evident: if an earlier part were altered, the link from the next one would no longer match. That fits "written once and never changed" well, though it's the second decision and you may see it differently.
+  
+  So, revised: do you agree that a part names its conversation by the full address of the conversation's record?
+
+❯ Yes, a strong ref for previous part, and plain ref (or whatever it's called) for the conversation, so we can update title etc.
+
+⏺ Both noted:
+  
+  - **The conversation:** a plain reference, the address of its `meta` record, so the title and anything else in it can change freely.
+  - **The previous part:** a strong reference, address plus content hash. It's absent on the first part of a conversation.
+  
+  The third decision: **how does a part say who it's by?** The spec says every part is by a participant, the person or one of their assistants, and that a part by an assistant names the assistant.
+  
+  One thing is already given by the protocol: every record sits in someone's repo, so the person is always known from where the part was found. What the part itself has to say is whether it's that person speaking, or an assistant, and which one.
+  
+  **Option 1: only assistants are marked.**
+  
+  The part has an optional field holding the address of the assistant's record. If it's there, the part is by that assistant. If it's absent, the part is by the person. Small and tidy.
+  
+  **Option 2: every part says so explicitly.**
+  
+  The part has a required field that is one of two things: "the person", or "an assistant" with the address of the assistant's record. Slightly more to write on every part.
+  
+  **My lean: option 2.**
+  
+  With option 1, a missing field means "a human said this". So any bug that forgets to set it, in our app or someone else's, silently puts an assistant's words in the person's mouth. That's the worst mistake this data can make, and it would be invisible. With option 2, forgetting the field makes the record invalid, which is loud.
+  
+  It also leaves room to grow. The field would be an open list of kinds of participant, so a third kind could be added later without changing the first two.
+  
+  Do you agree that every part states explicitly who it's by: the person, or an assistant named by the address of its record?
+
+❯ Yes, explicit
+
+⏺ Explicit it is.
+  
+  The fourth decision is the heart of the record: **what a part is.** The spec lists the kinds: text, an image, audio, video, a file, a tool call, a tool result, a thought, a summary, with more to come. The shape follows directly from that: a part has one content field, which holds exactly one of those kinds, and the list is open so new kinds can be added. I'll take that as given unless you object, since it's the spec restated.
+  
+  Images, audio, video, and files are blobs by nature, so they raise no question. The question is text, and it's the one the linter raised and you parked: **where does the text of a part live?** It applies to plain text, thoughts, and summaries alike.
+  
+  A model's answer is usually a few kilobytes. A long one, a generated file or a detailed report, can pass the 20 KiB the linter calls large.
+  
+  1. **In the record, capped at 20 KiB, with longer text split across several parts.** The linter is satisfied and there's one way to read text. But splitting cuts a model's single answer into pieces, and the sealed provider data that belongs to that answer then has to be attached to one piece and reassembled. That's a subtle rule every app would have to get right.
+  2. **In the record, with a higher cap, and the linter's rule switched off.** One way to read text, and the text is visible in the raw record. A cap of 100,000 bytes covers nearly everything a model says in one go, and is a tenth of what a record may hold. The cost is disregarding a style recommendation, knowingly.
+  3. **In the record when short, in a blob when long.** Follows the recommendation. But there are then two ways a text part can look, and every reader must handle both, forever.
+  4. **Always in a blob.** One way, no size worry, fully by the book. But every piece of text takes a second fetch, and the raw records show nothing readable. Your own check, looking at the raw records, would show you a list of file references.
+  
+  **My lean: option 2.**
+  
+  The recommendation exists to keep records small and fast to sync. Our parts are small on average, and the cap keeps the largest one far from the limit. Against that, the two things we've said we care about most are that another app can read a conversation easily and that the records make sense to a person looking at them. Options 3 and 4 trade both away to satisfy a rule about style.
+  
+  Earlier I argued for a blob for the instructions. That was a different case: one large, rarely read text per conversation. Text parts are the conversation itself.
+  
+  Which do you want for the text of a part?
+
+❯ 3, but it's just different kinds of records? text and text-inline maybe?
+
+⏺ That works, and it's cleaner than how I framed it. Two kinds in the list, each with exactly one shape, so a reader never has to inspect a text part to find out where its text is. The kind says so.
+  
+  Two things to settle about it.
+  
+  **The names.** Definition names in a Lexicon are written in lowerCamelCase with no hyphens, so `text-inline` would become `textInline`. On which of the two gets the short name, I'd turn your suggestion around:
+  
+  - `text` for the one with the text in the record, capped at 20 KiB.
+  - `textBlob` for the one that refers to a blob.
+  
+  Nearly every text part will be the short kind, so the common case gets the plain name, and the rare one is named after what makes it different. Someone reading raw records then sees `text` almost everywhere and `textBlob` as the visible exception. If you prefer your way round, with the blob as the default, it's equally valid.
+  
+  **Thoughts and summaries.** They're text too, and face the same limit. A thought can run long, and a summary of a long conversation certainly can. Following your approach consistently gives each a pair as well:
+  
+  | In the record | In a blob |
+  |---|---|
+  | `text` | `textBlob` |
+  | `thought` | `thoughtBlob` |
+  | `summary` | `summaryBlob` |
+  
+  That's six kinds where the spec names three, which looks like a lot written down. But each is trivially simple, and the alternative is a single `thought` kind that can look two ways, which is what you just steered away from for text.
+  
+  Do you agree to those six kinds, with those names?
+
+❯ Hm. Then we would have audioBlob etc. as well? List all kinds
+
+⏺ No, and listing them all shows why the naming needs more thought than I gave it. It also shows the pairing reaching further than text.
+  
+  **Kinds that are always a blob.** No pair, because there's no short form of a picture.
+  
+  - `image`
+  - `audio`
+  - `video`
+  - `file`
+  
+  **Kinds that carry text, and so would need a pair.**
+  
+  | In the record | In a blob | Why it can be long |
+  |---|---|---|
+  | `text` | `textBlob` | a long answer or a generated document |
+  | `thought` | `thoughtBlob` | extended reasoning |
+  | `summary` | `summaryBlob` | a summary of a long conversation |
+  | `toolCall` | `toolCallBlob` | the arguments, such as the contents of a file to write |
+  | `toolResult` | `toolResultBlob` | the output, such as a web page or a file that was read |
+  
+  The last two rows are the ones I hadn't put in front of you. Tool calls and results hit the same limit, and results more often than anything else.
+  
+  That's **fourteen kinds** for the nine things the spec names. And your instinct about `audioBlob` points at a real flaw in my naming: if "Blob" in a name means "this one is in a blob", then `image` and `audio` are misnamed, since they're blobs too.
+  
+  **Two ways out**
+  
+  1. **Keep pairs, and name by your rule instead of mine.** A kind is a blob unless its name says inline: `text` and `textInline`, `thought` and `thoughtInline`, and so on, beside `image`, `audio`, `video`, and `file`. Consistent, and it's what you first suggested. Still fourteen kinds, and the everyday case carries the longer name.
+  
+  2. **Nine kinds, and one shared answer to "where is the text".** Each text-carrying kind has a body, and a body is one of two small shapes defined once: text in the record, or a reference to a blob. A reader handles that choice in one place for all five kinds, instead of five times.
+  
+  Option 2 is the "one kind, two shapes" that you steered away from. But the list above changed my view of it: with five kinds affected, defining the choice once is less to get wrong than doubling each kind.
+  
+  I lean toward option 2. Option 1 is the more explicit, and if explicitness matters more to you than the count, it's a sound design.
+  
+  Which do you prefer: fourteen kinds with pairs, or nine kinds with one shared choice for where the text is?
+
+❯ /effort
+
+  ⎿ Set effort level to high (saved as your default for new sessions): Comprehensive implementation with extensive testing and documentation
+
+❯ /effort
+
+  ⎿ Set effort level to medium (saved as your default for new sessions): Balanced approach with standard implementation and testing
+
+❯ /effort
+
+  ⎿ Set effort level to high (this session only): Comprehensive implementation with extensive testing and documentation
+
+❯ Leave out summary for now
+
+  (used Bash)
+
+⏺ Left out. I've put it in `docs/TODO.md` under a new heading, "Agreed, not built", so the Lexicon simply has no summary kind yet and the prototype does no compaction. The open list of kinds means it can be added later without disturbing anything.
+  
+  The spec still mentions summaries in two places: in the list of what a part can be, and in the sentence saying a summary is a part by the assistant. I've left both alone, reading "for now" as "not in this first version" and not as "I've changed my mind about it". If you'd rather the spec not mention it until it's built, as with the system prompt, say so and I'll propose the two edits.
+  
+  That shortens both lists. Here they are again without it.
+  
+  **With pairs: twelve kinds.**
+  
+  | Always a blob | Text in the record | Text in a blob |
+  |---|---|---|
+  | `image` | `text` | `textBlob` |
+  | `audio` | `thought` | `thoughtBlob` |
+  | `video` | `toolCall` | `toolCallBlob` |
+  | `file` | `toolResult` | `toolResultBlob` |
+  
+  The names in the last two columns would follow whichever rule you prefer: the blob marked, as shown, or the inline one marked, as you first suggested.
+  
+  **With one shared choice: eight kinds.**
+  
+  `image`, `audio`, `video`, `file`, `text`, `thought`, `toolCall`, `toolResult`. The four that carry text each have a body, and a body is one of two shapes defined once for all of them: the text itself, or a reference to a blob holding it.
+  
+  My lean is still the second, for the reason the first table makes visible: four kinds would each need the same doubling, and one shared definition is less to get wrong than four copies of it.
+  
+  Which do you prefer: twelve kinds in pairs, or eight kinds with one shared choice for where the text is?
+
+❯ And why "file" for the catchall?
+
+⏺ Honestly: because it was the last word in your own first list, "a piece of text, an image, audio, video, a file etc.", and I carried it into the spec and then into the kinds without asking what it was for. You're right to stop on it, because as a catch-all it has a flaw.
+  
+  **The flaw**
+  
+  A blob already carries its own type: every blob in atproto is stored with a MIME type such as `image/png` or `application/pdf`. So with four kinds, the same PNG could be written as an `image` or as a `file`, and both would be valid. The kind and the blob's own type say the same thing twice, and they can disagree. A catch-all that overlaps with the specific kinds isn't really a catch-all. It's a second way to say everything.
+  
+  **What separate kinds would buy**
+  
+  - The schema can insist that an `image` really holds an image, an `audio` really holds audio.
+  - Each kind can have fields of its own: alt text on an image, a duration on audio, a filename on a file.
+  - A reader knows what it has from the kind alone.
+  
+  **What one kind would buy**
+  
+  - No overlap and no disagreement. The blob's type is the only statement of what it is.
+  - New formats need no new kind. Whatever the models start accepting next year already fits.
+  - It's what you did in gai, where one `data` part carries any bytes with a MIME type, and I think the reasoning there holds here.
+  - Fields like a filename or a description can still exist, as optional fields that apply to any of them. A description is as useful on a recording as on a picture.
+  
+  A reader's job is the same either way: look at the type, then show it, play it, or offer it for download.
+  
+  **My lean: one kind.** Four kinds felt natural because that's how we talk, but the data doesn't need the distinction and is slightly worse for having it. The spec's sentence can stay as it is. It describes what a part can be, an image, audio, video, a file, and one kind that holds any of them is consistent with that.
+  
+  If you agree, it needs a name. `file` works well for the single kind, since all four are files. `data` is gai's word. `media` fits images and sound and fits a spreadsheet badly.
+  
+  Do you want one kind for everything that is a blob, or the four separate kinds?
+
+❯ What does Bluesky lexicons call it?
+
+  (used Bash)
+
+⏺ I checked Bluesky's Lexicons directly instead of answering from memory.
+  
+  **Bluesky has no catch-all at all.** It names each medium separately, and only the ones its app displays:
+  
+  | Kind | Holds | Other fields | Accepts |
+  |---|---|---|---|
+  | `app.bsky.embed.images#image` | `image` | `alt`, `aspectRatio` | `image/*`, up to 2 MB |
+  | `app.bsky.embed.video` | `video` | `captions`, `alt`, `aspectRatio`, `presentation` | `video/mp4` only, up to 300 MB |
+  | `app.bsky.embed.video#caption` | `file` | `lang` | `text/vtt`, up to 20 KB |
+  | `app.bsky.embed.external` | `thumb` | `uri`, `title`, `description` | `image/*`, up to 1 MB |
+  
+  Three things stand out.
+  
+  - **There's no audio and no general attachment.** You can't post a PDF on Bluesky, so there's no word for one.
+  - **The one place it says `file`** is for a blob that isn't a picture or a video: the caption track. So `file` does have precedent as the name for "some other blob", though as a field name, not as a kind.
+  - **The protocol's own word for all of them is `blob`.** That's the name of the type in the schema language, and of the upload call.
+  
+  **Why Bluesky splits by medium**
+  
+  Each medium gets fields that only make sense for it. An image has alt text and an aspect ratio, so the app can lay out the page before the picture loads. A video has captions. And each is restricted to formats its app can show.
+  
+  That's a fair argument for separate kinds here too: a client drawing a conversation has the same layout needs for a picture. With a single kind, alt text and aspect ratio would be optional fields that mean nothing on a spreadsheet.
+  
+  **Where it leaves my lean**
+  
+  Still one kind to start with, but for a narrower reason than before. Bluesky's set is closed around what one app displays. Ours has to hold whatever a person hands to a model or a model hands back, which is open-ended. And the list of kinds is open: a specific `image` kind with alt text and an aspect ratio can be added the day an app needs it, while a kind that turns out to be a mistake can never be removed. Starting with one general kind is the smaller commitment.
+  
+  For its name, the evidence points to `file`: it's Bluesky's word for a blob that isn't specifically an image or a video, and it's plain. `blob` is the protocol's word, and reads like plumbing.
+  
+  Do you want one general kind called `file` to start with, or separate kinds per medium as Bluesky does?
+
+❯ I think an embed (something that's to be shown) is different from what's handed to a model. I lean "blob" with MIME type. What part kinds do we have then?
+
+⏺ That distinction holds, and it's a better reason than mine: Bluesky's kinds describe how something is shown, and ours describe what was handed over. A model doesn't care about aspect ratios. One kind, `blob`, carrying its MIME type.
+  
+  Then we have **five kinds**:
+  
+  | Kind | What it is | Who writes it |
+  |---|---|---|
+  | `text` | Something said. | The person or an assistant. |
+  | `thought` | The model's reasoning. Often it has no readable text at all, only sealed provider data. | An assistant. |
+  | `toolCall` | The assistant asking for a tool to be run: which tool, with which arguments. | An assistant. |
+  | `toolResult` | What the tool returned, for a given call. | An assistant, per the spec: the result belongs to the turn of the assistant that made the call. |
+  | `blob` | Anything that is a file: an image, audio, video, a PDF, a spreadsheet. The MIME type says which. | The person, when they hand something over. An assistant, when the model produces something, such as an image. |
+  
+  Summaries are left out for now, and the list is open, so more can follow.
+  
+  Two things this makes simpler than before:
+  
+  - **Images in both directions need nothing special.** A picture you send and a picture the model makes are the same kind, told apart by who the part is by.
+  - **A tool that returns a picture** fits too, which leads to the question still open.
+  
+  **The open question, restated for these five**
+  
+  Four of them carry text that can exceed the 20 KiB the linter allows in a record: what was said, a thought, a tool call's arguments, and a tool's output.
+  
+  1. **Pairs.** Each of the four gets a second kind for the long case: `textBlob`, `thoughtBlob`, `toolCallBlob`, `toolResultBlob`. Nine kinds in all. And with a general kind now called `blob`, names like `textBlob` sit awkwardly beside it.
+  2. **One shared choice.** Each of the four has a body, and a body is one of two shapes defined once: the text itself, or a blob. Five kinds in all.
+  
+  The second now has an extra point in its favor. For a tool result, the blob form of the body doesn't have to be text: a tool that returns a picture puts the picture there. So the same mechanism that handles long text also handles tools that return files, with nothing added.
+  
+  I lean toward the second, more firmly than before.
+  
+  Which do you prefer: nine kinds in pairs, or five kinds with one shared choice for the body?
+
+❯ Then text -> message, and the content is either text or blob?
+
+⏺ Yes, and I think that's the design falling into place. If I read you right, it does more than rename: it removes `blob` as a kind of its own.
+  
+  **What a part means and what form it takes become two separate things.**
+  
+  | Kind | What it means |
+  |---|---|
+  | `message` | Something a participant said or handed over. |
+  | `thought` | The model's reasoning. |
+  | `toolCall` | The assistant asking for a tool to be run. |
+  | `toolResult` | What the tool returned. |
+  
+  And the content of any of them is one of two forms:
+  
+  | Form | What it holds |
+  |---|---|
+  | text | The text itself, in the record, up to 20 KiB. |
+  | blob | A file beside the record, with its MIME type: longer text, an image, audio, video, a PDF, anything. |
+  
+  **Four kinds, two forms, and every case we've discussed falls out of the combination:**
+  
+  - You type a question: a message, as text.
+  - You hand over a photo: a message, as a blob.
+  - The model answers briefly: a message, as text.
+  - The model writes a long report: a message, as a blob of text.
+  - The model produces an image: a message, as a blob.
+  - A tool returns a web page: a tool result, as a blob of text.
+  - A tool returns a picture: a tool result, as a blob.
+  
+  No pairs, no catch-all, no kind named after its storage. The earlier question, pairs or one shared choice, answers itself: the shared choice is simply the content.
+  
+  **Two small things to know**
+  
+  - **"Message" means something larger in the provider APIs:** a speaker's whole turn, with all its pieces. Here it would be one piece, so a question with a photo is two messages in one turn. I think the word still earns its place, since it's what a person would call it, but code that talks to providers will use the same word for something else.
+  - **A long answer and an attached text file look alike:** both are a message whose content is a blob of text. To a model they are the same thing, text, so I don't see harm in it. If an app wants to show one as prose and the other as an attachment, an optional filename on the blob form would tell them apart, and can be added when needed.
+  
+  Have I read you right: four kinds, `message`, `thought`, `toolCall`, and `toolResult`, each with content that is either text or a blob, and no separate `blob` kind?
+
+❯ Yes, but I agree the term "message" is overloaded. What else could it be?
+
+⏺ It's a hard word to replace, because "message" is what everyone calls it. The kind needs a noun for "something a participant put into the conversation for the other to take in", as opposed to what the model thought or what a tool did. Here are the candidates I can find, with what's wrong with each.
+  
+  | Word | For it | Against it |
+  |---|---|---|
+  | `utterance` | The exact term: one thing said by one speaker, question or statement alike. No clash with any API or with atproto. | Academic. Nobody says it out loud. |
+  | `speech` | Pairs naturally with `thought`, like the two kinds of bubble in a comic: what was thought and what was said. Short and plain. | "A speech" also means a formal address. |
+  | `statement` | Plain and familiar. | A question isn't a statement, and half of what a person says to an assistant is a question. |
+  | `remark` | Friendly. | Sounds incidental, and a long report isn't a remark. |
+  | `line` | What each entry in a transcript or a play is called. | Suggests a single line of text. |
+  | `post` | The atproto word for something published. | Belongs to Bluesky, and implies an audience. |
+  | `entry`, `item` | Neutral. | Mean nothing. Any part is an entry. |
+  
+  Every one of them fits a photo or a PDF a little loosely, which is the price of any word that comes from talking. "Message" is the only one that fits a photo without strain, since people send photos as messages every day.
+  
+  One thing that may make the choice easier: this name is never shown to a person. Unlike "assistant", which is a product word, a kind name appears only in records and code. So exactness counts for more here than friendliness.
+  
+  On that basis my pick is `utterance`, with `speech` as the runner-up if you'd like the pairing with `thought` and a shorter word. And keeping `message` stays defensible: the overload only bites inside the code that talks to providers.
+  
+  Which do you want: `utterance`, `speech`, one of the others, or `message` after all?
+
+❯ Utterance doesn't map well onto a photo, does it?
+
+⏺ No, it doesn't, and neither does `speech`. I undersold that. Every word that comes from talking strains on a photo, so the right word has to come from somewhere else.
+  
+  **Words from giving or sending fit a photo without strain.** There are two real candidates.
+  
+  - **`contribution`**: something a participant contributed. It fits text, a photo, and a file equally, and clashes with nothing. Its weakness is that it doesn't separate this kind from the others: a thought and a tool call are also the assistant's contributions. The kind needs a word for what is addressed to the other participant, and "contribution" doesn't say that.
+  - **`message`**: something sent to someone. It's the one word that says "addressed to the other participant" and fits a photo, which is why it kept coming back.
+  
+  **And the overload is smaller than I made it sound.** I said "message" means a whole turn in the provider APIs. That's true of the older style, Anthropic's API and gai, where a message is a container for parts. In the newer flat style it means exactly what we mean. OpenAI's current API is a flat list of items of four types: `message`, `reasoning`, `function_call`, and `function_call_output`. That's our four kinds, one for one, with `message` as the name of this very one.
+  
+  So the word has two meanings out there, and ours is the one that matches the flat design you chose. The clash is with the older container style, and that lives only in code that adapts to those APIs.
+  
+  Given that, I'd keep `message`. It's the plain word, it fits every content form, and its current meaning in the nearest comparable design is ours.
+  
+  Do you want to keep `message`?
+
+❯ Yes. Should we rethink thought -> reasoning too? What do providers call it?
+
+⏺ Each of the three has its own word, so there's no consensus to follow.
+  
+  | Who | What they call it |
+  |---|---|
+  | Anthropic | `thinking`. A content block of that type, with a second type, `redacted_thinking`, for the encrypted form. |
+  | OpenAI | `reasoning`. An item of that type, holding a summary and the encrypted content. |
+  | Google | `thought`. A part marked as a thought, with a `thoughtSignature`. Its newer API has a step of type `thought`. |
+  | gai | `thought`, as a part type. |
+  | Vendor-neutral formats (OpenTelemetry, the Vercel AI SDK, LangChain) | `reasoning`. All three settled on it. |
+  
+  So `reasoning` has the most votes among formats that try to be neutral, and `thought` has Google and your own library.
+  
+  **For `reasoning`**
+  
+  - It's where the neutral formats converged, so a developer coming from any of them recognizes it.
+  - It describes the content more soberly. What providers hand back is often a summary or an encrypted block, and calling that "a thought" claims a little more than we know.
+  
+  **For `thought`**
+  
+  - It's a countable noun, like the other three kinds. A part is one piece, and "a message, a thought, a tool call, a tool result" each name one piece. "Reasoning" names an activity, so "a reasoning" doesn't read.
+  - It's what you called it from the start ("thought parts"), what the spec says, and what gai says.
+  - It's the plainer word.
+  
+  My lean is to keep `thought`, mostly for the first reason: the four kinds read as four things of the same sort. But this one is close, and unlike `message` there's no argument that settles it. If `reasoning` sits better with you, the spec's list would change from "a thought" to "reasoning" in one place.
+  
+  Do you want to keep `thought`, or change it to `reasoning`?
+
+❯ Keep thought
+
+⏺ Kept. The four kinds are `message`, `thought`, `toolCall`, and `toolResult`, and content is text or a blob.
+  
+  That design is now ahead of the spec. The second entry still lists what a part can be the old way, mixing meaning and form: "some text, an image, audio, video, a file, a tool call, a tool result, a thought, or a summary". The split you arrived at is a real rule, and the kind of thing that's expensive to change, so it belongs there.
+  
+  > In the second entry under **Data**, replace these two sentences:
+  >
+  > > A part is one piece: some text, an image, audio, video, a file, a tool call, a tool result, a thought, or a summary. More kinds can be added later.
+  >
+  > with:
+  >
+  > > A part is one piece of one kind: a message, a thought, a tool call, or a tool result. More kinds can be added later. Its content takes one of two forms: text held in the record, or a blob beside it, which can be longer text, an image, audio, video, or any other file.
+  
+  The rest of the entry stays: each part is its own record, written once and never changed, and a turn is a run of consecutive parts by the same participant.
+  
+  Two notes on the wording:
+  
+  - **The summary is gone from the list,** since you left it out for now. The eighth entry still says a summary is a part by the assistant, which stays true as a kind to be added later, and "more kinds can be added later" covers it.
+  - **"Message" enters the spec here** for the first time, as the kind for what a participant says or hands over.
+  
+  Agree to that replacement?
+
+❯ Yes
+
+  (used Bash)
+
+⏺ Written. The second entry now carries the kinds and the two forms.
+  
+  That settles four of the five things a part has to say: its conversation, the part before it, who it's by, and what it is. The fifth is **which model produced it**. The spec says the model "is recorded on the part, and can differ from one part to the next."
+  
+  **What it needs to hold**
+  
+  Two facts, because a model's name alone isn't enough:
+  
+  - **The provider:** who served the model, such as Anthropic, OpenAI, or Google. This is also what decides where sealed data may be sent back, since the spec says it goes "only to that provider".
+  - **The model's identifier:** the exact name the provider uses, such as `claude-fable-5-2`.
+  
+  The same model can be reached through different providers, and the sealed data from one won't work at another, so the two have to be separate fields and not one combined string.
+  
+  **Which parts have it**
+  
+  Only parts a model actually produced. So it's optional:
+  
+  - A message by an assistant, a thought, a tool call: yes.
+  - A message by the person: no model was involved.
+  - A tool result: it's by the assistant, per the spec, but a tool produced it, not a model.
+  
+  **What I'd leave out for now**
+  
+  Everything else about the model call: the provider's response ID, token counts, why the model stopped. They're useful, and all can be added later as optional fields. None is needed to continue a conversation, and I'd rather add them when the prototype shows which ones we actually reach for.
+  
+  **The provider's name is free text, with known values suggested.** A closed list could never be extended after publishing, and new providers appear constantly. So the field accepts any short string, and the Lexicon lists the well-known ones as suggestions.
+  
+  Do you agree that a part produced by a model records the provider and the model's identifier, as two fields, and nothing else about the call for now?
+
+❯ No. I think it makes more sense to use refs/links for this. We could model the human as a "provider" too, maybe rename it "source" or something?
+
+⏺ I want to be sure I understand the idea before reacting, because I can read it two ways and they lead to different records.
+  
+  **What I think you're saying**
+  
+  Instead of each part repeating "provider: Anthropic, model: claude-fable-5-2" as text, there are records that describe the things parts can come from, and a part links to one. A model at a provider is one such record. The human is another. The field on the part is called `source`.
+  
+  **Where I'm unsure: how `source` relates to "who it's by"**
+  
+  We agreed every part says explicitly who it's by: the person, or an assistant named by the address of its record. If `source` sits beside that, a part would say two things:
+  
+  | Part | By | Source |
+  |---|---|---|
+  | You type a question | the person | the human |
+  | The assistant answers | the assistant "maragubot" | a model: Fable 5.2 at Anthropic |
+  | A tool returns a page | the assistant "maragubot" | ? |
+  
+  In the first row the two say the same thing. In the third there's no obvious source, unless a tool can be one too.
+  
+  The other reading is that `source` replaces "who it's by": a part has one link, to where it came from, and the kinds of source are a human, and an assistant running on some model. That's more compact, but the assistant and the model are then tied together in one record, which cuts against "an assistant is not tied to a model".
+  
+  **One fact that matters either way**
+  
+  A link points at a record, and a record can be edited or deleted, while a part never changes. We ran into this with the assistant's record: old versions can't be fetched. For a link to an assistant that's what we want, since a rename should show up everywhere. For "which model produced this" it's a risk: if the model's record is later edited, every old part silently says something different. So if models become records, I'd want them written once and never changed, like parts.
+  
+  To make sure I build on your picture and not mine: when an assistant answers you, what does its part link to, and what does that linked record hold?
+
+❯ The fabrik plugin sent a message:
+  Resource warning (informational, no reply needed):
+  - fseventsd is using 10 GB of memory. It is a known macOS bug for it to grow without bound under heavy file churn.
+  These are machine-wide readings, and many agent sessions usually run on this machine at once, so other sessions or processes may be the cause, not necessarily this session.
+  
+  This is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above.
+
+⏺ Noted, and no action from me: `fseventsd` is a macOS system process, and nothing from this session is running. The sub-agents that cloned repositories and installed the Node packages earlier have all finished, so the file churn isn't ours now. If the memory use starts to bother you, restarting that daemon or the machine is the usual remedy, and that's your call since other sessions share the machine.
+  
+  My question from before is still open: when an assistant answers you, what does its part link to, and what does that linked record hold?
+
+❯ Good question. Previously, I've modelled it (somewhat jokingly) as models with a name and a type, with the name "human" and type "brain" being one. See https://github.com/maragudk/goat/blob/main/sql/migrations/1727342892-conversations.up.sql
+
+  (used Bash)
+
+⏺ Now I see it, and it's a nicer idea than the joke suggests. I read the migration. Two layers:
+  
+  - **Models:** each has a name, how it's identified, and a type, how it's communicated with. `human` of type `brain` is simply one of them, beside `gpt-4o` of type `openai`.
+  - **Speakers:** named, each using a model, with an optional system prompt. "Roles for models", in your comment. `me` is the speaker that uses the human model.
+  
+  A turn is by a speaker, and nothing in the schema treats the human as a special case.
+  
+  **Mapped onto what we have**
+  
+  | goat | samsin |
+  |---|---|
+  | speaker | participant: the person, or an assistant |
+  | model, with a name and a type | source |
+  | a speaker has one model | an assistant isn't tied to a model, so the link to the source sits on each part |
+  
+  That last row is the only real difference, and it's one we already decided. So a part would link to two things: **who it's by**, and **what produced it**.
+  
+  | Part | By | Source |
+  |---|---|---|
+  | You type a question | the person | name `human`, type `brain` |
+  | The assistant answers | the assistant "maragubot" | name `claude-fable-5-2`, type `anthropic` |
+  | The same assistant, after you switch models | the assistant "maragubot" | name `gpt-6`, type `openai` |
+  | A tool returns a page | the assistant "maragubot" | name `web_search`, type `tool` |
+  
+  **What this buys over my proposal**
+  
+  - **No special cases.** I had "the model is optional, present only when a model produced the part". Here every part has a source, always.
+  - **The fourth row.** I had no good answer for what produced a tool result. With sources, a tool is one more kind of thing that produces content. That row is my extension, not something in your schema, so say if it goes too far.
+  - **One place to describe a source.** Whatever we later want to know about a model lives in its record, not repeated on every part.
+  
+  **What I'd ask of it**
+  
+  - **Source records are written once and never changed,** like parts. A part can't change, so what it points to mustn't shift under it.
+  - **They live in the same Space as the parts that link to them.** If an assistant's Space is ever opened to someone else, links into your private Space would lead nowhere for them. A handful of source records per assistant costs nothing.
+  - **No secrets in them.** Your schema keeps tokens in the model's config. Records in a Space can be read by whoever runs the PDS, so keys and tokens stay out.
+  
+  Is that the picture: every part links to its participant and to its source, where a source is a record with a name and a type, and the human, each model, and each tool are sources?
+
+❯ I think bringing in the tools is a step too far. I think tool calls and tool results are effectively from the model.
+
+⏺ Agreed, and it's the more honest account: the model decided to make the call, and the result exists only because of it. So a tool call and its result both carry the source of the model that made the call. Sources are then just two sorts of thing: a human, and models.
+  
+  I'll take the rest of the picture as accepted, since you objected only to the tools, and put it in the spec. This replaces one sentence and adds an entry.
+  
+  > In the fifth entry under **Data**, remove the last sentence:
+  >
+  > > The model that produced a part is recorded on the part, and can differ from one part to the next.
+  >
+  > so the entry reads:
+  >
+  > > **Every part is by a participant: the person, or one of their assistants.** A part by an assistant is written into the person's account and names the assistant. The result of a tool call belongs to the turn of the assistant that made the call.
+  >
+  > And add a new entry right after it:
+  >
+  > > **Every part names its source, which is what produced it: a human, or a model.** A source is a record of its own, with a name, how it is identified, and a type, how it is reached. It is written once and never changed, and lives in the same Space as the parts that name it. A tool call and its result have the source of the model that made the call. An assistant's source can differ from one part to the next.
+  
+  What's in there beyond your words, so you can check each:
+  
+  - **"Written once and never changed"** and **"in the same Space"**, my two requests from the last message.
+  - **"How it is identified" and "how it is reached"**, taken from the comment in your migration.
+  - **No secrets** isn't in the wording. It's a rule about what the Lexicon may hold, and I'd enforce it there by simply not having a field for them.
+  
+  If you agree, the new record needs a name in the **Lexicons** entry, `org.samsin.alpha.source`, and a place in the assistant Space's list of collections. I'll propose both next.
+  
+  Agree to this change to the spec?
+
+❯ And type -> provider is probably the accepted term now?
+
+⏺ Yes, "provider" is the accepted term now, and it's the better choice for a second reason: the spec already uses it. The entry on sealed data says it comes "from the provider of the model that produced it" and is "sent back only to that provider". With the field on the source called `provider`, that rule points at an actual field instead of an idea.
+  
+  Where it's used today: OpenTelemetry's conventions for AI calls have a provider name, the common routing and SDK layers all speak of providers, and it covers local runtimes as well as hosted services.
+  
+  The one place it reads oddly is the human, whose provider would be `brain`. I'd keep that. It's your joke, and it's also exactly right: it says how that source is reached.
+  
+  The change with that word, in full:
+  
+  > In the fifth entry under **Data**, remove the last sentence:
+  >
+  > > The model that produced a part is recorded on the part, and can differ from one part to the next.
+  >
+  > And add a new entry right after it:
+  >
+  > > **Every part names its source, which is what produced it: a human, or a model.** A source is a record of its own, with a name, how it is identified, and a provider, how it is reached. It is written once and never changed, and lives in the same Space as the parts that name it. A tool call and its result have the source of the model that made the call. An assistant's source can differ from one part to the next.
+  
+  Agree to this change to the spec?
+
+❯ Maybe the model is actually "brain" and the provider is "human"?
+
+⏺ That's the right way round once the field is called provider. A provider serves a model, and a human serves a brain. `claude-fable-5-2` from `anthropic`, `brain` from `human`. The old pairing only worked while the second field meant "how it's communicated with".
+  
+  It also fixes a small oddity: with the name `human`, the record said "human" where every other source says which model. Now the name says what does the thinking in both cases.
+  
+  The spec's wording doesn't mention the values, so the entry I proposed is unchanged by this. The values belong to the Lexicon for the source record, where I'll write the convention down: a human's source has the provider `human` and the name `brain`.
+  
+  So the change to the spec is still this:
+  
+  > In the fifth entry under **Data**, remove the last sentence:
+  >
+  > > The model that produced a part is recorded on the part, and can differ from one part to the next.
+  >
+  > And add a new entry right after it:
+  >
+  > > **Every part names its source, which is what produced it: a human, or a model.** A source is a record of its own, with a name, how it is identified, and a provider, how it is reached. It is written once and never changed, and lives in the same Space as the parts that name it. A tool call and its result have the source of the model that made the call. An assistant's source can differ from one part to the next.
+  
+  Agree to this change?
+
+❯ I'm wondering whether we should lean into the "conversation" metaphor more? So "speaker" is actually right, instead of "source"? I'm unsure.
+
+⏺ I'd lean into the metaphor, but I think "speaker" is the right word for the other link, not for this one.
+  
+  **A part points at two different things**
+  
+  - **Who is speaking:** the person, or the assistant "maragubot". In a conversation, that's the speaker. In goat it's also what you called a speaker: a named role that uses a model. The spec calls it the participant.
+  - **What produced the words:** a brain, or a particular model. That's what we've been calling the source. In goat it's the model.
+  
+  If the source were renamed "speaker", then an assistant that switches from one model to another would become a different speaker halfway through. That contradicts two things you've agreed: that the assistant is the participant, and that changing model continues the same conversation. The model isn't who's speaking. It's what the speaker is thinking with.
+  
+  **So where the metaphor could go**
+  
+  - **Participant → speaker.** This is the natural home for the word. It strains a little on a tool call or a handed-over photo, the way "utterance" did, though less: a speaker can hand you a photo. "Participant" is the neutral word and is already in three entries of the spec.
+  - **Source stays out of the metaphor.** It isn't part of the conversation. It's a fact about how a part came to be.
+  
+  **What this means for the files**
+  
+  Less than it seems. In the Lexicon, the link to who is speaking is a field I'd call `by`, holding either "the person" or "an assistant". Neither "participant" nor "speaker" appears as a name anywhere. So that choice is about the words in the spec's prose, and can wait.
+  
+  The source is different: it's a record type, so its word becomes a permanent name, `org.samsin.alpha.source`. The candidates I can see:
+  
+  - **`source`:** sober and accurate. Says nothing about what kind of thing it is.
+  - **`model`:** the industry's word, and goat's. It needs the stretch that a brain is a model, which is your joke, and which the pairing `brain` from `human` now makes rather neatly.
+  - **`mind`:** I'll mention it because of the project's name: samsin is minds together, and a part would name the mind that produced it. It makes a claim about models that "source" avoids.
+  
+  My lean is `source` or `model`, and between those two I'd pick `model`. It's what everyone will look for, your earlier design used it, and "the human is a model named brain" is a better piece of design than a neutral word that hides it.
+  
+  Which name do you want for the record: `source`, `model`, or something else?
+
+❯ model, with the joke intact
+
+⏺ Then the record is `org.samsin.alpha.model`, and the joke goes into the spec in plain sight, since it's also the rule.
+  
+  The change, reworded for "model":
+  
+  > In the fifth entry under **Data**, remove the last sentence:
+  >
+  > > The model that produced a part is recorded on the part, and can differ from one part to the next.
+  >
+  > And add a new entry right after it:
+  >
+  > > **Every part names its model, which is what produced it.** A model is a record of its own, with a name, how it is identified, and a provider, how it is reached. A person's model is named `brain`, from the provider `human`. A model record is written once and never changed, and lives in the same Space as the parts that name it. A tool call and its result name the model that made the call. An assistant's model can differ from one part to the next.
+  
+  Compared with the last version: "source" is "model" throughout, "a human, or a model" is gone from the first sentence since a human now has a model like anyone else, and the third sentence states the convention for a person.
+  
+  Agree to this change?
+
+❯ Yes. And I guess we use strongRefs for that in parts?
+
+  (used Bash)
+
+⏺ Written. The spec has eleven entries under **Data** now.
+  
+  And yes, a strong reference is the right link for the model. The rule we've been following without stating it: a strong reference pins the exact content of what it points to, so it suits records that never change and breaks on records that do.
+  
+  | A part's link to | Can the target change? | Link |
+  |---|---|---|
+  | The part before it | No, written once | Strong |
+  | Its model | No, written once | Strong |
+  | Its conversation | Yes, the title | Plain |
+  | The assistant it's by | Yes, the name | Plain |
+  
+  For the two strong ones, a mismatch means something: if a model record or an earlier part were ever altered, the links pointing at it would stop matching, and a reader could tell. For the two plain ones, a rename shows up everywhere at once, which is what you want from a name.
+  
+  The new record needs to be added in two places that you've already agreed, so each is a change to agreed text. The names first:
+  
+  > In the entry under **Lexicons**, replace this sentence:
+  >
+  > > The records are `org.samsin.alpha.assistant`, `org.samsin.alpha.conversation.meta`, `org.samsin.alpha.conversation.part`, and `org.samsin.alpha.profile`.
+  >
+  > with:
+  >
+  > > The records are `org.samsin.alpha.assistant`, `org.samsin.alpha.model`, `org.samsin.alpha.conversation.meta`, `org.samsin.alpha.conversation.part`, and `org.samsin.alpha.profile`.
+  
+  Agree to that change? The matching line in the assistant Space's list of collections comes next.
+
+❯ Yes
+
+  (used Bash)
+
+⏺ Written.
+  
+  Now the assistant's Space, where model records live per the spec ("in the same Space as the parts that name it"). The Space type's list of collections needs the new record, and its description should mention it.
+  
+  > In `lexicons/org/samsin/alpha/space/assistant.json`, replace the description:
+  >
+  > > The private Space of one assistant. It holds the assistant's own record and every conversation with it.
+  >
+  > with:
+  >
+  > > The private Space of one assistant. It holds the assistant's own record, the models it has used, and every conversation with it.
+  >
+  > and the collections become:
+  >
+  > ```json
+  > "collections": [
+  >   "org.samsin.alpha.assistant",
+  >   "org.samsin.alpha.model",
+  >   "org.samsin.alpha.conversation.meta",
+  >   "org.samsin.alpha.conversation.part"
+  > ]
+  > ```
+  
+  One consequence worth seeing: "the models it has used" includes yours. Every assistant's Space holds a model record named `brain` from the provider `human`, because your parts in its conversations need something to point at. So you appear once per assistant, as one small record each. That follows directly from keeping every link inside the Space, and I think it's the right trade, but it does mean there's no single record that is "your brain" across all your assistants.
+  
+  Agree to this change to the file?
+
+❯ Yes
+
+  (used Bash)
+
+⏺ Updated, and all three files pass the linter.
+  
+  Now the model record itself. The spec defines it almost completely, so here's the whole file:
+  
+  ```json
+  {
+    "lexicon": 1,
+    "id": "org.samsin.alpha.model",
+    "defs": {
+      "main": {
+        "type": "record",
+        "description": "What produced a part: a model, identified by its name and its provider. A person's model is named 'brain', from the provider 'human'. A model record is written once and never changed.",
+        "key": "tid",
+        "record": {
+          "type": "object",
+          "required": ["name", "provider", "createdAt"],
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "How the model is identified by its provider, such as 'claude-fable-5-2'. For a person, 'brain'.",
+              "maxLength": 256
+            },
+            "provider": {
+              "type": "string",
+              "description": "How the model is reached. For a person, 'human'.",
+              "maxLength": 128,
+              "knownValues": ["human", "anthropic", "openai", "google"]
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "datetime",
+              "description": "When the record was written."
+            }
+          }
+        }
+      }
+    }
+  }
+  ```
+  
+  The decisions in it:
+  
+  - **Key: a generated ID.** The obvious alternative, using the model's name as the key, doesn't work: model names contain characters a key can't hold, such as the slash in `google/gemma-2-2b-it`. The cost is that nothing stops two records for the same model from existing in one Space. An app should look for an existing one before writing another, and a duplicate does no harm.
+  - **Both `name` and `provider` are required.** A model record without either says nothing.
+  - **Lengths: 256 bytes for the name, 128 for the provider.** These are identifiers, not prose, so there's a byte limit and no character limit. The longest model identifiers I know of are well under 100.
+  - **The provider is free text with four suggested values.** `human`, `anthropic`, `openai`, and `google`. The list is a hint to apps, not a restriction, so any other provider is valid, and more suggestions can be added later.
+  - **No field for configuration or credentials.** Your goat schema had one, holding addresses and tokens. Leaving it out is how "no secrets in records" is enforced.
+  
+  Agree to this file as written?
+
+❯ Yes, except one thing. The "name" should be for display, because sometimes a model looks like `accounts/fireworks/models/llama-v3p3-70b-instruct`, and we need somewhere to put that.
+
+⏺ Good catch, and the example makes the case: nobody wants to read `accounts/fireworks/models/llama-v3p3-70b-instruct` in a list of models, and an app still needs exactly that string to reach it. So two fields: a name for people, and an identifier for the provider.
+  
+  That changes one sentence in the spec, since it currently says the name is "how it is identified".
+  
+  > In the entry on models under **Data**, replace these two sentences:
+  >
+  > > A model is a record of its own, with a name, how it is identified, and a provider, how it is reached. A person's model is named `brain`, from the provider `human`.
+  >
+  > with:
+  >
+  > > A model is a record of its own, with a name for display, an identifier, how its provider knows it, and a provider, how it is reached. A person's model has the identifier `brain`, from the provider `human`.
+  
+  And the file's fields become:
+  
+  ```json
+  "required": ["identifier", "provider", "createdAt"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "The model's name for display, such as 'Llama 3.3 70B'.",
+      "maxGraphemes": 64,
+      "maxLength": 640
+    },
+    "identifier": {
+      "type": "string",
+      "description": "How the provider knows the model, exactly as sent to it, such as 'accounts/fireworks/models/llama-v3p3-70b-instruct'. For a person, 'brain'.",
+      "maxLength": 256
+    },
+    "provider": {
+      "type": "string",
+      "description": "How the model is reached. For a person, 'human'.",
+      "maxLength": 128,
+      "knownValues": ["human", "anthropic", "openai", "google"]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "datetime",
+      "description": "When the record was written."
+    }
+  }
+  ```
+  
+  The description of the record itself would say "identified by its identifier and its provider" where it said "name", and is otherwise unchanged.
+  
+  Two choices of mine in there:
+  
+  - **The field is called `identifier`,** not `id`. An `id` field on a record invites confusion with the record's own key.
+  - **`name` is optional.** The identifier and the provider are what an app needs to work. A display name is a courtesy, and an app can show the identifier when there's none. It has the same limits as an assistant's name, since it's text for people. If you'd rather every model have a display name, it can be required instead.
+  
+  Agree to this change, in the spec and in the file?
+
+❯ We could also do `name` and `displayName`?
+
+⏺ Yes, and it's the better pair. Three reasons.
+  
+  - **The spec stays as it is.** It says a model has "a name, how it is identified", and that a person's model "is named `brain`". With `name` as the identifier, both sentences remain true, and the display name is just an optional extra field that the prose doesn't need to mention.
+  - **`displayName` is the established atproto word.** Bluesky's profile record has exactly that field beside the account's handle, and so do its feed and list records. Anyone who has read a Lexicon before knows what it means.
+  - **It matches how providers describe their own models.** From memory, not checked today: Google's model listing uses `name` and `displayName` for precisely these two things, and Anthropic's uses an ID and a display name.
+  
+  So I withdraw the spec change I just proposed. The file's fields would be:
+  
+  ```json
+  "required": ["name", "provider", "createdAt"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "How the provider knows the model, exactly as sent to it, such as 'accounts/fireworks/models/llama-v3p3-70b-instruct'. For a person, 'brain'.",
+      "maxLength": 256
+    },
+    "displayName": {
+      "type": "string",
+      "description": "The model's name for display, such as 'Llama 3.3 70B'.",
+      "maxGraphemes": 64,
+      "maxLength": 640
+    },
+    "provider": {
+      "type": "string",
+      "description": "How the model is reached. For a person, 'human'.",
+      "maxLength": 128,
+      "knownValues": ["human", "anthropic", "openai", "google"]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "datetime",
+      "description": "When the record was written."
+    }
+  }
+  ```
+  
+  The rest of the file is as I showed it the first time: a generated key, and the description "What produced a part: a model, identified by its name and its provider. A person's model is named 'brain', from the provider 'human'. A model record is written once and never changed."
+  
+  `displayName` is optional, with the same limits as an assistant's name. An app shows `name` when there's no display name.
+  
+  Agree to the file with these fields?
+
+❯ I don't want that fireworks string in there.
+
+⏺ Removed. A provider's internal path has no business in our schema's documentation. Both examples now use one model, so the pair reads as the same thing seen two ways:
+  
+  ```json
+  "name": {
+    "type": "string",
+    "description": "How the provider knows the model, exactly as sent to it, such as 'claude-fable-5-2'. For a person, 'brain'.",
+    "maxLength": 256
+  },
+  "displayName": {
+    "type": "string",
+    "description": "The model's name for display, such as 'Claude Fable 5.2'.",
+    "maxGraphemes": 64,
+    "maxLength": 640
+  },
+  ```
+  
+  Everything else is as shown: `provider` with its four suggested values, `createdAt`, the generated key, and `name`, `provider`, and `createdAt` required.
+  
+  Agree to the file with these two descriptions?
+
+❯ Show me the whole file again
+
+⏺ ```json
+  {
+    "lexicon": 1,
+    "id": "org.samsin.alpha.model",
+    "defs": {
+      "main": {
+        "type": "record",
+        "description": "What produced a part: a model, identified by its name and its provider. A person's model is named 'brain', from the provider 'human'. A model record is written once and never changed.",
+        "key": "tid",
+        "record": {
+          "type": "object",
+          "required": ["name", "provider", "createdAt"],
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "How the provider knows the model, exactly as sent to it, such as 'claude-fable-5-2'. For a person, 'brain'.",
+              "maxLength": 256
+            },
+            "displayName": {
+              "type": "string",
+              "description": "The model's name for display, such as 'Claude Fable 5.2'.",
+              "maxGraphemes": 64,
+              "maxLength": 640
+            },
+            "provider": {
+              "type": "string",
+              "description": "How the model is reached. For a person, 'human'.",
+              "maxLength": 128,
+              "knownValues": ["human", "anthropic", "openai", "google"]
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "datetime",
+              "description": "When the record was written."
+            }
+          }
+        }
+      }
+    }
+  }
+  ```
+  
+  It would be written to `lexicons/org/samsin/alpha/model.json`.
+  
+  Agree to this file as written?
+
+❯ Add "local" to knownValues?
+
+⏺ Yes, it belongs there. A model running on your own machine is reached in a way that's as distinct as any of the hosted ones, and your goat schema had three of them. It also fits "freedom to choose": a local model is the far end of that freedom, and the list of suggestions should show it's expected.
+  
+  The line becomes:
+  
+  ```json
+  "knownValues": ["human", "anthropic", "openai", "google", "local"]
+  ```
+  
+  Two things `local` leaves unsaid, both fine by me:
+  
+  - **Which runtime serves it,** such as llama.cpp or Ollama. That's the app's configuration, not something the record needs.
+  - **Which machine.** A conversation continued on another computer may find the model isn't there. That's true of any local model whatever we call it, and the name still says what to look for.
+  
+  Everything else in the file is as I just showed it.
+  
+  Agree to the file with `local` added?
+
+❯ Yes
+
+  (used Write, Bash)
+
+⏺ Written to `lexicons/org/samsin/alpha/model.json`. All four files pass the linter, and the schema behaves as intended on three made-up records:
+  
+  | Record | Result |
+  |---|---|
+  | `brain` from `human` | valid |
+  | A model from a provider that isn't on the suggested list | valid, as it should be |
+  | A display name but no name | rejected: "required field missing: name" |
+  
+  Back to the part. Here's where it stands.
+  
+  **Agreed**
+  
+  | What a part says | How |
+  |---|---|
+  | Its conversation | Plain link to the conversation's `meta` record |
+  | The part before it | Strong link, absent on the first part |
+  | Who it's by | Required: the person, or an assistant with a plain link to its record |
+  | Its model | Strong link to a model record |
+  | What it is | One of four kinds: `message`, `thought`, `toolCall`, `toolResult` |
+  | Its content | Text in the record, or a blob |
+  
+  **Still to decide**
+  
+  1. The sealed provider data.
+  2. What a tool call and a tool result hold besides content.
+  3. Small things: the creation time, and how the pieces nest in the file.
+  
+  The first one now. The spec says a part "can carry sealed data from the provider of the model that produced it", kept "exactly as received" and "sent back only to that provider".
+  
+  **What I'd propose**
+  
+  - **An optional field on any part, called `sealed`,** the spec's own word.
+  - **It takes the same two forms as content:** text in the record, or a blob. Encrypted reasoning can run to tens of kilobytes, so it meets the same size limit that content does.
+  - **It needs no provider field of its own.** The part links to its model, and the model names its provider. So the rule "only to that provider" reads straight off the records.
+  - **A thought may have sealed data and no content.** That's the common case with current models: nothing readable, only the sealed block.
+  
+  **One thing this doesn't settle, and I'd rather name it than hide it**
+  
+  For another app to continue a conversation with the same provider, it has to understand what the first app put in `sealed`. "Exactly as received" suggests the answer: the provider's own JSON for that piece, untouched. But providers have more than one API, and the same piece looks different in each. So two apps talking to the same provider through different APIs could still fail to read each other's sealed data. I don't think we can solve that well before the prototype has written real sealed data from two providers, so I'd put it in the to-do as an open question and let the prototype inform it.
+  
+  Do you agree to an optional `sealed` field on every part, in the same two forms as content, with its exact contents left as an open question for now?
+
+❯ Should we set up a small test suite (Go?) for testing our lexicons? With proper unit testing, maybe also fuzz-testing and property-based testing? (Your Hegel skill, but use it in a builder.)
+
+⏺ Yes, and now is a good moment for it: four Lexicons exist, and the checks I've been doing by hand after each one are exactly what a test suite would do every time. It's also groundwork the prototype needs anyway, since check 1 says every record it writes must validate against the Lexicons, and that takes the same Go code.
+  
+  But the three techniques aren't equally useful on a schema, so here's what each would really test.
+  
+  **Unit tests: yes, and they're the core.**
+  
+  - Every Lexicon loads and its references resolve, using the Go SDK's validator, which is separate from the linter's.
+  - For each record type, a set of example records that must be accepted, and a set that must be rejected, each breaking exactly one rule: a missing required field, a string one over its limit, a malformed date. Every constraint we agreed gets a test that fails if the constraint is loosened or dropped.
+  - The examples double as documentation. Another app's developer can read them to see what a valid record looks like.
+  
+  **Property-based tests: yes, where there's a real property.**
+  
+  There's one good one already. Names have two limits, 64 characters as a person counts them and 640 bytes, and I set the ratio by the style guide's rule of thumb. The property is: a name is accepted exactly when it's within both. Generating text across scripts, combining marks, and emoji tests that, and I expect it to show us things. A name of 64 family emoji is far more than 640 bytes, so some names a person would count as short enough get rejected. Better to learn where that line is now than from a user.
+  
+  The properties that matter most come later, with the part: build a conversation with branches, shuffle the records as a PDS would return them, and check that following the chain rebuilds it exactly. That one tests the idea at the centre of the design.
+  
+  **Fuzzing: not yet.**
+  
+  Fuzzing finds crashes in code that parses hostile input. The only such code here is the validator, which belongs to the Go SDK, not to us. Fuzzing it would be testing their work. It becomes worthwhile when the prototype has its own code that reads records from a PDS.
+  
+  **What I'd give a builder now**
+  
+  - A Go module in the repository, with a small package that loads the Lexicons and validates a record against them.
+  - Unit tests and example records for the four existing Lexicons.
+  - The property-based test for the name limits, using Hegel.
+  - `make test`, and the existing lint target kept.
+  - A firm rule: the builder changes no Lexicon. If a test shows one is wrong, it reports that with a proposal, and you decide.
+  
+  The part's tests would follow in a second round, by a fresh builder, once that Lexicon is agreed.
+  
+  Shall I start a builder on that scope?
+
+❯ Yes
