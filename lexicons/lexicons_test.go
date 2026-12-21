@@ -10,19 +10,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/lexicon"
 	"github.com/clipperhouse/uax29/v2/graphemes"
+	"github.com/ipfs/go-cid"
+	"github.com/multiformats/go-multihash"
 	"github.com/rivo/uniseg"
 	"hegel.dev/go/hegel"
 	"maragu.dev/is"
 
+	"maragu.dev/samsin/atprotolex"
 	"maragu.dev/samsin/lexicons"
 )
 
 const (
 	assistantNSID        = "org.samsin.alpha.assistant"
+	personaNSID          = "org.samsin.alpha.persona"
 	modelNSID            = "org.samsin.alpha.model"
 	conversationMetaNSID = "org.samsin.alpha.conversation.meta"
+	partNSID             = "org.samsin.alpha.conversation.part"
 )
 
 // examplesDir holds the example records, one directory per record Lexicon, named by its NSID.
@@ -110,6 +116,7 @@ func TestValidator_Validate(t *testing.T) {
 		maxGraphemes         int
 	}{
 		{assistantNSID, "assistant.json", "name", 64},
+		{personaNSID, "persona.json", "name", 64},
 		{modelNSID, "local-model.json", "displayName", 64},
 		{conversationMetaNSID, "titled.json", "title", 128},
 	} {
@@ -131,6 +138,7 @@ func TestValidator_Validate(t *testing.T) {
 		maxGraphemes, maxBytes int
 	}{
 		{assistantNSID, "assistant.json", "name", 64, 640},
+		{personaNSID, "persona.json", "name", 64, 640},
 		{modelNSID, "local-model.json", "displayName", 64, 640},
 		{conversationMetaNSID, "titled.json", "title", 128, 1280},
 	} {
@@ -143,20 +151,33 @@ func TestValidator_Validate(t *testing.T) {
 		})
 	}
 
-	// The identifier fields on the model have a byte limit only, and a value is accepted exactly when it is within it,
-	// whatever the characters.
+	// The identifier fields on the model, a tool's name, and text held in a part have a byte limit only, and a value is
+	// accepted exactly when it is within it, whatever the characters.
+	model := readExample(t, modelNSID, "local-model.json")
+	call := readExample(t, partNSID, "04-tool-call.json")
+	answer := readExample(t, partNSID, "08-message.json")
 	for _, f := range []struct {
-		field    string
-		maxBytes int
+		nsid, field string
+		maxBytes    int
+		set         func(s string) map[string]any
+		cases       int
 	}{
-		{"name", 256},
-		{"provider", 128},
+		{modelNSID, "name", 256, func(s string) map[string]any { return with(model, "name", s) }, 2000},
+		{modelNSID, "provider", 128, func(s string) map[string]any { return with(model, "provider", s) }, 2000},
+		{partNSID, "name of a tool call", 256, func(s string) map[string]any {
+			return with(call, "kind", with(call["kind"].(map[string]any), "name", s))
+		}, 2000},
+		{partNSID, "text of the clear content", 20480, func(s string) map[string]any {
+			return with(answer, "clearContent", map[string]any{"$type": partNSID + "#text", "text": s})
+		}, 500},
+		{partNSID, "text of the opaque content", 20480, func(s string) map[string]any {
+			return with(answer, "opaqueContent", map[string]any{"$type": partNSID + "#text", "text": s})
+		}, 500},
 	} {
-		t.Run(fmt.Sprintf("accepts %v %v exactly when within %v bytes", modelNSID, f.field, f.maxBytes), func(t *testing.T) {
-			base := readExample(t, modelNSID, "local-model.json")
+		t.Run(fmt.Sprintf("accepts %v %v exactly when within %v bytes", f.nsid, f.field, f.maxBytes), func(t *testing.T) {
 			hegel.Test(t, func(ht *hegel.T) {
 				s := hegel.Draw(ht, anyText(f.maxBytes))
-				err := validate(ht, v, modelNSID, with(base, f.field, s))
+				err := validate(ht, v, f.nsid, f.set(s))
 				within := len(s) <= f.maxBytes
 				ht.Event(fmt.Sprintf("within the limit: %v", within))
 				if within && err != nil {
@@ -165,7 +186,7 @@ func TestValidator_Validate(t *testing.T) {
 				if !within && err == nil {
 					ht.Fatalf("%q (%v bytes) was accepted", s, len(s))
 				}
-			}, hegel.WithTestCases(2000))
+			}, hegel.WithTestCases(f.cases))
 		})
 	}
 }
@@ -177,6 +198,15 @@ func TestNewValidator(t *testing.T) {
 
 		v := newValidator(t)
 		is.NotError(t, validate(t, v, assistantNSID, record))
+	})
+
+	t.Run("resolves the strong links in a part without the network, from a directory without Lexicon files", func(t *testing.T) {
+		record := readExample(t, partNSID, "06-tool-result-failed.json")
+		t.Chdir(t.TempDir())
+
+		v := newValidator(t)
+		is.NotError(t, validate(t, v, partNSID, record))
+		is.True(t, validate(t, v, partNSID, with(record, "model", map[string]any{"uri": record["conversation"]})) != nil, "a strong link without cid was accepted")
 	})
 }
 
@@ -195,6 +225,27 @@ func TestNewValidatorFromDir(t *testing.T) {
 		for _, c := range recordCases(t) {
 			is.Equal(t, validate(t, embedded, c.nsid, c.record) == nil, validate(t, fromDir, c.nsid, c.record) == nil, c.name)
 		}
+	})
+
+	t.Run("resolves the strong links in a part, from a directory without the atproto Lexicons", func(t *testing.T) {
+		v, err := lexicons.NewValidatorFromDir("org")
+		is.NotError(t, err)
+		record := readExample(t, partNSID, "06-tool-result-failed.json")
+		is.NotError(t, validate(t, v, partNSID, record))
+		is.True(t, validate(t, v, partNSID, with(record, "model", map[string]any{"uri": record["conversation"]})) != nil, "a strong link without cid was accepted")
+	})
+
+	t.Run("uses the directory's own copy of an atproto Lexicon", func(t *testing.T) {
+		dir := t.TempDir()
+		is.NotError(t, os.CopyFS(filepath.Join(dir, "org"), os.DirFS("org")))
+		path := filepath.Join(dir, "com", "atproto", "repo", "strongRef.json")
+		is.NotError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		is.NotError(t, os.WriteFile(path, []byte(`{"lexicon": 1, "id": "com.atproto.repo.strongRef", "defs": {"main": {"type": "object", "required": ["uri"], "properties": {"uri": {"type": "string", "format": "at-uri"}}}}}`), 0o644))
+
+		v, err := lexicons.NewValidatorFromDir(dir)
+		is.NotError(t, err)
+		record := readExample(t, partNSID, "06-tool-result-failed.json")
+		is.NotError(t, validate(t, v, partNSID, with(record, "model", map[string]any{"uri": record["conversation"]})))
 	})
 
 	t.Run("errors on a Lexicon that does not load", func(t *testing.T) {
@@ -235,7 +286,7 @@ func TestLexicons(t *testing.T) {
 		}
 	})
 
-	// The Lexicons have no references yet, so this shows that the check above would catch a broken one.
+	// This shows that the check above would catch a broken reference.
 	t.Run("the reference check finds a reference that does not resolve", func(t *testing.T) {
 		dir := t.TempDir()
 		err := os.WriteFile(filepath.Join(dir, "thing.json"), []byte(`{
@@ -261,9 +312,6 @@ func TestLexicons(t *testing.T) {
 		is.EqualSlice(t, []string{"org.samsin.alpha.nonexistent", "org.samsin.alpha.thing#nonexistent"}, unresolved)
 	})
 
-	// notYetWritten are collections that a Space type lists before their record Lexicon exists.
-	notYetWritten := []string{"org.samsin.alpha.conversation.part"}
-
 	t.Run("every collection in a Space type is a record Lexicon", func(t *testing.T) {
 		catalog := newCatalog(t, "org")
 		for _, f := range files {
@@ -273,11 +321,6 @@ func TestLexicons(t *testing.T) {
 			space, ok := resolveMain(t, catalog, f.id).(lexicon.SchemaSpace)
 			is.True(t, ok, f.id)
 			for _, c := range space.Collections {
-				if slices.Contains(notYetWritten, c) {
-					_, err := catalog.Resolve(c)
-					is.True(t, err != nil, c+" exists now, so take it out of notYetWritten")
-					continue
-				}
 				_, ok := resolveMain(t, catalog, c).(lexicon.SchemaRecord)
 				is.True(t, ok, c+" is not a record Lexicon")
 			}
@@ -301,32 +344,200 @@ func TestLexicons(t *testing.T) {
 		}
 	})
 
-	t.Run("every record Lexicon has an example with only the required fields, and one with every field", func(t *testing.T) {
+	// The keys and the choices in each union are written out here, as the limits are in [recordCases], because no record
+	// case catches a change to them: Validate is given no record key, and an open union accepts any member whose $type
+	// no loaded Lexicon defines, and checks one that a loaded Lexicon defines against that definition, listed or not.
+	t.Run("every record and Space type has the agreed key, and every union the agreed choices", func(t *testing.T) {
+		keys := map[string]string{
+			"org.samsin.alpha.space.assistant": "tid",
+			assistantNSID:                      "literal:self",
+			personaNSID:                        "literal:self",
+			modelNSID:                          "tid",
+			conversationMetaNSID:               "tid",
+			partNSID:                           "tid",
+		}
+		unions := map[string][]string{
+			partNSID + " kind":          {"#message", "#thought", "#toolCall", "#toolResult"},
+			partNSID + " clearContent":  {"#text", "#blob"},
+			partNSID + " opaqueContent": {"#text", "#blob"},
+		}
+
+		catalog := newCatalog(t, "org")
+		var ids []string
+		found := map[string][]string{}
+		for _, f := range files {
+			ids = append(ids, f.id)
+			main := f.raw["defs"].(map[string]any)["main"].(map[string]any)
+			is.Equal(t, any(keys[f.id]), main["key"], f.id+" key")
+
+			record, ok := resolveMain(t, catalog, f.id).(lexicon.SchemaRecord)
+			if !ok {
+				continue
+			}
+			for name, def := range record.Record.Properties {
+				if union, ok := def.Inner.(lexicon.SchemaUnion); ok {
+					found[f.id+" "+name] = union.Refs
+					is.True(t, union.Closed == nil, f.id+" "+name+" is closed")
+				}
+			}
+		}
+		is.EqualSlice(t, slices.Sorted(maps.Keys(keys)), slices.Sorted(slices.Values(ids)))
+		is.EqualSlice(t, slices.Sorted(maps.Keys(unions)), slices.Sorted(maps.Keys(found)))
+		for name, refs := range unions {
+			is.EqualSlice(t, refs, found[name], name)
+		}
+	})
+
+	// A record type whose fields are all plain has one example with every field. One with a union field cannot show
+	// every choice in one record, so its examples together show every field, every choice in each union, and every
+	// field of each choice.
+	t.Run("every record Lexicon has an example with only the required fields, and examples with every field", func(t *testing.T) {
+		// minimalExtra fields in the minimal example, which a samsin rule requires and the schema cannot: a part has
+		// clear content, opaque content, or both.
+		minimalExtra := map[string][]string{partNSID: {"clearContent"}}
+
 		catalog := newCatalog(t, "org")
 		for _, f := range files {
 			if f.mainType != "record" {
 				continue
 			}
 			record := resolveMain(t, catalog, f.id).(lexicon.SchemaRecord).Record
-			required := append([]string{"$type"}, record.Required...)
-			every := append([]string{"$type"}, slices.Collect(maps.Keys(record.Properties))...)
-			slices.Sort(required)
-			slices.Sort(every)
+			required := slices.Sorted(slices.Values(slices.Concat([]string{"$type"}, record.Required, minimalExtra[f.id])))
+			every := slices.Sorted(slices.Values(append([]string{"$type"}, slices.Collect(maps.Keys(record.Properties))...)))
 
 			paths, err := filepath.Glob(filepath.Join(examplesDir, f.id, "*.json"))
 			is.NotError(t, err)
-			var hasMinimal, hasFull bool
+			var examples []map[string]any
 			for _, path := range paths {
-				b, err := os.ReadFile(path)
-				is.NotError(t, err)
-				var example map[string]any
-				is.NotError(t, json.Unmarshal(b, &example), path)
+				examples = append(examples, readJSON(t, path))
+			}
+
+			var hasMinimal, hasFull bool
+			for _, example := range examples {
 				fields := slices.Sorted(maps.Keys(example))
 				hasMinimal = hasMinimal || slices.Equal(fields, required)
 				hasFull = hasFull || slices.Equal(fields, every)
 			}
 			is.True(t, hasMinimal, fmt.Sprintf("add an example under %v with only the fields %v", filepath.Join(examplesDir, f.id), required))
-			is.True(t, hasFull, fmt.Sprintf("add an example under %v with every field %v", filepath.Join(examplesDir, f.id), every))
+
+			var unions []string
+			for _, name := range slices.Sorted(maps.Keys(record.Properties)) {
+				if _, ok := record.Properties[name].Inner.(lexicon.SchemaUnion); ok {
+					unions = append(unions, name)
+				}
+			}
+			if len(unions) == 0 {
+				is.True(t, hasFull, fmt.Sprintf("add an example under %v with every field %v", filepath.Join(examplesDir, f.id), every))
+				continue
+			}
+
+			var shown []string
+			for _, example := range examples {
+				for field := range example {
+					shown = append(shown, field)
+				}
+			}
+			for _, field := range every {
+				is.True(t, slices.Contains(shown, field), fmt.Sprintf("add an example under %v with the field %v", filepath.Join(examplesDir, f.id), field))
+			}
+
+			for _, name := range unions {
+				for _, ref := range record.Properties[name].Inner.(lexicon.SchemaUnion).Refs {
+					choice := fullRef(f.id, ref)
+					var shownFields []string
+					var isShown bool
+					for _, example := range examples {
+						value, _ := example[name].(map[string]any)
+						if value["$type"] == choice {
+							isShown = true
+							shownFields = append(shownFields, slices.Collect(maps.Keys(value))...)
+						}
+					}
+					is.True(t, isShown, fmt.Sprintf("add an example under %v with %v as %v", filepath.Join(examplesDir, f.id), name, choice))
+
+					object, ok := resolveMain(t, catalog, choice).(lexicon.SchemaObject)
+					is.True(t, ok, choice+" is not an object")
+					for field := range object.Properties {
+						is.True(t, slices.Contains(shownFields, field), fmt.Sprintf("add an example under %v with %v as %v, with the field %v", filepath.Join(examplesDir, f.id), name, choice, field))
+					}
+				}
+			}
+		}
+	})
+
+	// The part examples tell one small conversation, in the order of their file names, and link to each other and to
+	// the other examples by address and content hash, as records in one assistant Space would.
+	t.Run("the part examples form one chain, and every link names an example", func(t *testing.T) {
+		addresses := map[string]string{
+			filepath.Join(assistantNSID, "assistant.json"):        spaceAddress(assistantNSID, "self"),
+			filepath.Join(personaNSID, "persona.json"):            spaceAddress(personaNSID, "self"),
+			filepath.Join(modelNSID, "brain.json"):                spaceAddress(modelNSID, "3n56a424bc22b"),
+			filepath.Join(modelNSID, "local-model.json"):          spaceAddress(modelNSID, "3n56a46uu422b"),
+			filepath.Join(conversationMetaNSID, "titled.json"):    spaceAddress(conversationMetaNSID, "3n56a5tdd222b"),
+			filepath.Join(partNSID, "01-message.json"):            spaceAddress(partNSID, "3n56a64uio22b"),
+			filepath.Join(partNSID, "02-message-image.json"):      spaceAddress(partNSID, "3n56a6aokw22b"),
+			filepath.Join(partNSID, "03-thought.json"):            spaceAddress(partNSID, "3n56a6bt6s22b"),
+			filepath.Join(partNSID, "04-tool-call.json"):          spaceAddress(partNSID, "3n56a6dk4m22b"),
+			filepath.Join(partNSID, "05-tool-call-blob.json"):     spaceAddress(partNSID, "3n56a6dn6b22b"),
+			filepath.Join(partNSID, "06-tool-result-failed.json"): spaceAddress(partNSID, "3n56a6ein622b"),
+			filepath.Join(partNSID, "07-tool-result.json"):        spaceAddress(partNSID, "3n56a6fh5q22b"),
+			filepath.Join(partNSID, "08-message.json"):            spaceAddress(partNSID, "3n56a6k7qk22b"),
+		}
+		byAddress := map[string]string{}
+		for name, address := range addresses {
+			byAddress[address] = name
+		}
+
+		// checkLink that the address names an example in one of the collections, and the content hash, if given, is
+		// that example's.
+		checkLink := func(path, field, address, cid string, collections ...string) {
+			t.Helper()
+			name, ok := byAddress[address]
+			is.True(t, ok, fmt.Sprintf("%v: %v names %v, which is no example", path, field, address))
+			is.True(t, slices.Contains(collections, filepath.Dir(name)), fmt.Sprintf("%v: %v names %v", path, field, name))
+			if cid != "" {
+				is.Equal(t, recordCID(t, readFile(t, filepath.Join(examplesDir, name))), cid, fmt.Sprintf("%v: the content hash in %v", path, field))
+			}
+		}
+
+		paths, err := filepath.Glob(filepath.Join(examplesDir, partNSID, "*.json"))
+		is.NotError(t, err)
+		slices.Sort(paths)
+		for i, path := range paths {
+			name, err := filepath.Rel(examplesDir, path)
+			is.NotError(t, err)
+			_, ok := addresses[name]
+			is.True(t, ok, name+" has no address in this test")
+
+			part := readJSON(t, path)
+			parent, hasParent := part["parent"].(map[string]any)
+			if i == 0 {
+				is.True(t, !hasParent, path+": the first part has a parent")
+			} else {
+				is.True(t, hasParent, path+": has no parent")
+				is.Equal(t, addresses[filepath.Join(partNSID, filepath.Base(paths[i-1]))], parent["uri"].(string), path+": the parent is not the part before")
+				checkLink(path, "parent", parent["uri"].(string), parent["cid"].(string), partNSID)
+			}
+
+			checkLink(path, "conversation", part["conversation"].(string), "", conversationMetaNSID)
+			checkLink(path, "by", part["by"].(string), "", assistantNSID, personaNSID)
+			model := part["model"].(map[string]any)
+			checkLink(path, "model", model["uri"].(string), model["cid"].(string), modelNSID)
+			kind := part["kind"].(map[string]any)
+			if call, ok := kind["call"].(map[string]any); ok {
+				checkLink(path, "call", call["uri"].(string), call["cid"].(string), partNSID)
+				callPath := filepath.Join(examplesDir, byAddress[call["uri"].(string)])
+				is.True(t, slices.Index(paths, callPath) < i, path+": the call comes after its result")
+				callPart := readJSON(t, callPath)
+				is.Equal(t, any(partNSID+"#toolCall"), callPart["kind"].(map[string]any)["$type"], path+": the call is not a tool call")
+				is.Equal(t, callPart["model"].(map[string]any)["uri"], model["uri"], path+": the result names another model than its call")
+				is.Equal(t, callPart["by"], part["by"], path+": the result is by another participant than its call")
+			}
+
+			// A part by the person names their model, brain from human, and a part by the assistant another.
+			modelExample := readJSON(t, filepath.Join(examplesDir, byAddress[model["uri"].(string)]))
+			isPerson := filepath.Dir(byAddress[part["by"].(string)]) == personaNSID
+			is.Equal(t, isPerson, modelExample["provider"] == "human", path+": by and model disagree about who wrote it")
 		}
 	})
 
@@ -351,23 +562,31 @@ func TestLexicons(t *testing.T) {
 	})
 
 	// Each fault loosens one constraint in a copy of the Lexicons: it drops a required field, raises a maximum or lowers
-	// a minimum by one, or drops a format, enum, or const. At least one record case that must be rejected is then
-	// accepted, and every case that must be accepted still is. Constraints of other kinds are not planted; add them to
-	// [plantFaults] when a Lexicon uses them.
+	// a minimum by one, or drops a format, enum, const, or blob accept list. At least one record case that must be
+	// rejected is then accepted, and every case that must be accepted still is. Constraints of other kinds are not
+	// planted; add them to [plantFaults] when a Lexicon uses them. Faults are planted in the atproto Lexicons that the
+	// samsin Lexicons refer to as well, through a copy in the directory, which takes the place of the embedded one.
 	t.Run("every planted fault makes a record case fail", func(t *testing.T) {
 		cases := recordCases(t)
-		for _, f := range files {
+		atprotoFiles := readLexiconFiles(t, filepath.Join("..", "atprotolex", "com"))
+		for _, f := range slices.Concat(files, atprotoFiles) {
 			for _, fault := range plantFaults(t, f.raw) {
 				t.Run(f.id+": "+fault.description, func(t *testing.T) {
 					dir := t.TempDir()
+					write := func(rel string, b []byte) {
+						path := filepath.Join(dir, rel)
+						is.NotError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+						is.NotError(t, os.WriteFile(path, b, 0o644))
+					}
 					for _, g := range files {
 						b := g.bytes
 						if g.path == f.path {
 							b = fault.lexicon
 						}
-						path := filepath.Join(dir, g.path)
-						is.NotError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-						is.NotError(t, os.WriteFile(path, b, 0o644))
+						write(g.rel, b)
+					}
+					if slices.ContainsFunc(atprotoFiles, func(g lexiconFile) bool { return g.path == f.path }) {
+						write(f.rel, fault.lexicon)
 					}
 
 					v, err := lexicons.NewValidatorFromDir(dir)
@@ -404,8 +623,10 @@ func recordCases(t *testing.T) []recordCase {
 	t.Helper()
 
 	assistant := readExample(t, assistantNSID, "assistant.json")
+	persona := readExample(t, personaNSID, "persona.json")
 	model := readExample(t, modelNSID, "local-model.json")
 	conversationMeta := readExample(t, conversationMetaNSID, "titled.json")
+	answer := readExample(t, partNSID, "08-message.json")
 
 	var cases []recordCase
 	accept := func(nsid, name string, record map[string]any) {
@@ -421,6 +642,8 @@ func recordCases(t *testing.T) []recordCase {
 		required, fields []string
 	}{
 		{assistantNSID, assistant, []string{"name", "createdAt"}, []string{"name", "createdAt"}},
+		{personaNSID, persona, []string{"name", "createdAt"}, []string{"name", "createdAt"}},
+		{partNSID, answer, []string{"conversation", "by", "model", "kind", "createdAt"}, []string{"conversation", "parent", "by", "model", "kind", "clearContent", "opaqueContent", "createdAt"}},
 		{modelNSID, model, []string{"name", "provider", "createdAt"}, []string{"name", "displayName", "provider", "createdAt"}},
 		{conversationMetaNSID, conversationMeta, []string{"createdAt"}, []string{"title", "createdAt"}},
 	} {
@@ -447,6 +670,7 @@ func recordCases(t *testing.T) []recordCase {
 		maxGraphemes, maxBytes int
 	}{
 		{assistantNSID, assistant, "name", 64, 640},
+		{personaNSID, persona, "name", 64, 640},
 		{modelNSID, model, "displayName", 64, 640},
 		{conversationMetaNSID, conversationMeta, "title", 128, 1280},
 	} {
@@ -473,6 +697,142 @@ func recordCases(t *testing.T) []recordCase {
 	for _, provider := range []string{"human", "anthropic", "openai", "google", "local", "llama-farm-in-the-shed"} {
 		accept(modelNSID, "provider "+provider, with(model, "provider", provider))
 	}
+
+	cases = append(cases, partCases(t)...)
+
+	return cases
+}
+
+// partCases for the part, which has more to it than the other record types.
+func partCases(t *testing.T) []recordCase {
+	t.Helper()
+
+	first := readExample(t, partNSID, "01-message.json")
+	thought := readExample(t, partNSID, "03-thought.json")
+	call := readExample(t, partNSID, "04-tool-call.json")
+	failed := readExample(t, partNSID, "06-tool-result-failed.json")
+	answer := readExample(t, partNSID, "08-message.json")
+
+	var cases []recordCase
+	accept := func(name string, record map[string]any) {
+		cases = append(cases, recordCase{name: partNSID + " accepts " + name, nsid: partNSID, record: record, valid: true})
+	}
+	reject := func(name string, record map[string]any) {
+		cases = append(cases, recordCase{name: partNSID + " rejects " + name, nsid: partNSID, record: record, valid: false})
+	}
+
+	// withKind sets a field of the kind, in a copy of the record.
+	withKind := func(record map[string]any, field string, value any) map[string]any {
+		return with(record, "kind", with(record["kind"].(map[string]any), field, value))
+	}
+	withoutKind := func(record map[string]any, field string) map[string]any {
+		return with(record, "kind", without(record["kind"].(map[string]any), field))
+	}
+
+	accept("a part without a parent, as the first part of a conversation", first)
+
+	// conversation and by are addresses, of either kind.
+	for _, field := range []string{"conversation", "by"} {
+		accept(field+" as a repository address", with(answer, field, "at://did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.conversation.meta/3n56a5tdd222b"))
+		accept(field+" as a repository address with a handle", with(answer, field, "at://robin.example.com/org.samsin.alpha.conversation.meta/3n56a5tdd222b"))
+		accept(field+" as a Space address", with(answer, field, "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.assistant/self"))
+		for _, address := range []string{
+			"",
+			"did:plc:k3m7q2xw5vjd4nrf6tyhb2lc",
+			"https://example.com/org.samsin.alpha.conversation.meta/3n56a5tdd222b",
+			"at:/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.conversation.meta/3n56a5tdd222b",
+			"at://not a did/org.samsin.alpha.conversation.meta/3n56a5tdd222b",
+			"at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc",
+		} {
+			reject(fmt.Sprintf("%v %q, which is not an address", field, address), with(answer, field, address))
+		}
+	}
+
+	// model, parent, and a tool result's call are strong links: an address and a content hash.
+	strongLinks := []struct {
+		name   string
+		record map[string]any
+		get    func(map[string]any) map[string]any
+		set    func(map[string]any, any) map[string]any
+	}{
+		{"model", answer, func(r map[string]any) map[string]any { return r["model"].(map[string]any) }, func(r map[string]any, v any) map[string]any { return with(r, "model", v) }},
+		{"parent", answer, func(r map[string]any) map[string]any { return r["parent"].(map[string]any) }, func(r map[string]any, v any) map[string]any { return with(r, "parent", v) }},
+		{"call", failed, func(r map[string]any) map[string]any { return r["kind"].(map[string]any)["call"].(map[string]any) }, func(r map[string]any, v any) map[string]any { return withKind(r, "call", v) }},
+	}
+	for _, l := range strongLinks {
+		link := l.get(l.record)
+		accept(l.name+" with a repository address", l.set(l.record, with(link, "uri", "at://did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.model/3n56a46uu422b")))
+		reject(l.name+" without uri", l.set(l.record, without(link, "uri")))
+		reject(l.name+" without cid", l.set(l.record, without(link, "cid")))
+		reject(l.name+" with a uri that is not an address", l.set(l.record, with(link, "uri", "https://example.com/model")))
+		reject(l.name+" with a cid that is not a content hash", l.set(l.record, with(link, "cid", "not-a-cid!")))
+		reject(l.name+" with a cid of the old version 0", l.set(l.record, with(link, "cid", "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG")))
+		reject(l.name+" as an address alone", l.set(l.record, link["uri"]))
+	}
+
+	// The four kinds.
+	for _, file := range []string{"01-message.json", "03-thought.json", "04-tool-call.json", "07-tool-result.json"} {
+		r := readExample(t, partNSID, file)
+		accept(fmt.Sprintf("the kind %v", r["kind"].(map[string]any)["$type"]), r)
+	}
+	reject("a tool call without name", withoutKind(call, "name"))
+	reject("a tool call with name as a number", withKind(call, "name", 42))
+	accept("a tool call with a name of 256 bytes", withKind(call, "name", strings.Repeat("x", 256)))
+	reject("a tool call with a name of 257 bytes", withKind(call, "name", strings.Repeat("x", 257)))
+	reject("a tool result without call", withoutKind(failed, "call"))
+	accept("a tool result with failed true", withKind(failed, "failed", true))
+	accept("a tool result with failed false", withKind(failed, "failed", false))
+	accept("a tool result without failed", withoutKind(failed, "failed"))
+	for _, value := range []any{"true", 1, 0, nil} {
+		reject(fmt.Sprintf("a tool result with failed %#v, which is not a boolean", value), withKind(failed, "failed", value))
+	}
+
+	// The two forms, for both kinds of content.
+	textForm := func(s any) map[string]any {
+		return map[string]any{"$type": partNSID + "#text", "text": s}
+	}
+	blobForm := func(mimeType string) map[string]any {
+		return map[string]any{"$type": partNSID + "#blob", "blob": map[string]any{
+			"$type":    "blob",
+			"ref":      map[string]any{"$link": "bafkreicwyfdj2up3jeci2bjqc7fgvd24v2wruutsdlhsfoehlnbj5pplni"},
+			"mimeType": mimeType,
+			"size":     3172,
+		}}
+	}
+	for _, field := range []string{"clearContent", "opaqueContent"} {
+		accept(field+" as text", with(answer, field, textForm("Sow broad beans in March.")))
+		accept(field+" as a blob", with(answer, field, blobForm("application/octet-stream")))
+		accept(field+" as text of 20,480 bytes", with(answer, field, textForm(strings.Repeat("x", 20480))))
+		reject(field+" as text of 20,481 bytes", with(answer, field, textForm(strings.Repeat("x", 20481))))
+		reject(field+" as text without text", with(answer, field, without(textForm(""), "text")))
+		reject(field+" as text with text as a number", with(answer, field, textForm(42)))
+		reject(field+" as a blob without blob", with(answer, field, without(blobForm("image/png"), "blob")))
+		reject(field+" as a blob with blob as a link to a record", with(answer, field, with(blobForm("image/png"), "blob", map[string]any{"$link": "bafkreicwyfdj2up3jeci2bjqc7fgvd24v2wruutsdlhsfoehlnbj5pplni"})))
+		reject(field+" without $type", with(answer, field, without(textForm("Sow broad beans in March."), "$type")))
+		reject(field+" as a string", with(answer, field, "Sow broad beans in March."))
+	}
+	for _, mimeType := range []string{"image/jpeg", "image/png", "audio/ogg", "video/mp4", "application/json", "text/markdown", "application/pdf", "application/x-seed-catalogue", "not a MIME type"} {
+		accept("a blob of "+mimeType, with(answer, "clearContent", blobForm(mimeType)))
+	}
+	reject("a blob with an empty MIME type", with(answer, "clearContent", blobForm("")))
+	noMIMEType := blobForm("image/png")
+	noMIMEType["blob"] = without(noMIMEType["blob"].(map[string]any), "mimeType")
+	reject("a blob without a MIME type", with(answer, "clearContent", noMIMEType))
+
+	// The unions are open, so that kinds and forms can be added later. A $type that no loaded Lexicon defines is
+	// accepted without being checked, whether it is a new kind, another app's, or a misspelt one. A $type that a loaded
+	// Lexicon defines is checked against that definition, whether or not the union lists it.
+	accept("a kind the schema does not know", with(answer, "kind", map[string]any{"$type": partNSID + "#summary"}))
+	accept("a kind of another app", with(answer, "kind", map[string]any{"$type": "com.example.kind", "anything": 42}))
+	accept("a misspelt tool call without name", with(answer, "kind", map[string]any{"$type": partNSID + "#toolcall"}))
+	accept("a tool call without name, with $type in the short form", with(answer, "kind", map[string]any{"$type": "#toolCall"}))
+	accept("a kind that is the text form", with(answer, "kind", textForm("Sow broad beans in March.")))
+	reject("a kind that is the text form without text", with(answer, "kind", without(textForm(""), "text")))
+	reject("a kind that is a record type, even a whole valid record", with(answer, "kind", readExample(t, assistantNSID, "assistant.json")))
+	reject("a kind without $type", with(answer, "kind", map[string]any{"name": "get_frost_forecast"}))
+	reject("a kind with $type as a number", with(answer, "kind", map[string]any{"$type": 42}))
+	accept("clear content of a form the schema does not know", with(answer, "clearContent", map[string]any{"$type": partNSID + "#video"}))
+	accept("opaque content of a form the schema does not know", with(thought, "opaqueContent", map[string]any{"$type": "com.example.sealed", "data": "x"}))
 
 	return cases
 }
@@ -623,7 +983,10 @@ func countGraphemes(s string) int {
 }
 
 type lexiconFile struct {
-	path     string
+	// path of the file, starting with the directory it was read from.
+	path string
+	// rel path of the file, from the parent of the directory it was read from.
+	rel      string
 	bytes    []byte
 	id       string
 	mainType string
@@ -631,7 +994,7 @@ type lexiconFile struct {
 	schema   lexicon.SchemaFile
 }
 
-// readLexiconFiles under dir, with paths that start with dir.
+// readLexiconFiles under dir, with paths that start with dir, and paths relative to its parent.
 func readLexiconFiles(t *testing.T, dir string) []lexiconFile {
 	t.Helper()
 
@@ -644,7 +1007,11 @@ func readLexiconFiles(t *testing.T, dir string) []lexiconFile {
 		if err != nil {
 			return err
 		}
-		f := lexiconFile{path: path, bytes: b}
+		rel, err := filepath.Rel(filepath.Dir(dir), path)
+		if err != nil {
+			return err
+		}
+		f := lexiconFile{path: path, rel: rel, bytes: b}
 		if err := json.Unmarshal(b, &f.raw); err != nil {
 			return fmt.Errorf("%v: %w", path, err)
 		}
@@ -741,7 +1108,7 @@ func plantFaults(t *testing.T, raw map[string]any) []fault {
 					n[key] = value - 1
 					emit(fmt.Sprintf("%v: lower %v from %v to %v", path, key, value, value-1))
 					n[key] = value
-				case key == "format" || key == "enum" || key == "const":
+				case key == "format" || key == "enum" || key == "const" || key == "accept":
 					saved := n[key]
 					delete(n, key)
 					emit(fmt.Sprintf("%v: drop %v", path, key))
@@ -765,6 +1132,18 @@ func plantFaults(t *testing.T, raw map[string]any) []fault {
 	return faults
 }
 
+// recordCID of a record given as JSON: the content hash of its DAG-CBOR encoding, as a repository computes it.
+func recordCID(t *testing.T, record []byte) string {
+	t.Helper()
+	data, err := atdata.UnmarshalJSON(record)
+	is.NotError(t, err)
+	b, err := atdata.MarshalCBOR(data)
+	is.NotError(t, err)
+	c, err := cid.NewPrefixV1(cid.DagCBOR, multihash.SHA2_256).Sum(b)
+	is.NotError(t, err)
+	return c.String()
+}
+
 func newValidator(t *testing.T) *lexicons.Validator {
 	t.Helper()
 	v, err := lexicons.NewValidator()
@@ -772,10 +1151,12 @@ func newValidator(t *testing.T) *lexicons.Validator {
 	return v
 }
 
+// newCatalog of the Lexicons in dir, and the atproto Lexicons they refer to.
 func newCatalog(t *testing.T, dir string) *lexicon.BaseCatalog {
 	t.Helper()
 	catalog := lexicon.NewBaseCatalog()
 	is.NotError(t, catalog.LoadDirectory(dir))
+	is.NotError(t, atprotolex.AddTo(catalog))
 	return catalog
 }
 
@@ -804,11 +1185,16 @@ func readExample(t *testing.T, nsid, name string) map[string]any {
 
 func readJSON(t *testing.T, path string) map[string]any {
 	t.Helper()
+	var m map[string]any
+	is.NotError(t, json.Unmarshal(readFile(t, path), &m), path)
+	return m
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
 	b, err := os.ReadFile(path)
 	is.NotError(t, err)
-	var m map[string]any
-	is.NotError(t, json.Unmarshal(b, &m), path)
-	return m
+	return b
 }
 
 // with a field set to the value, in a copy of the record.
@@ -818,9 +1204,11 @@ func with(record map[string]any, field string, value any) map[string]any {
 	return r
 }
 
-// without a field, in a copy of the record.
-func without(record map[string]any, field string) map[string]any {
+// without the fields, in a copy of the record.
+func without(record map[string]any, fields ...string) map[string]any {
 	r := maps.Clone(record)
-	delete(r, field)
+	for _, field := range fields {
+		delete(r, field)
+	}
 	return r
 }

@@ -33,3 +33,7 @@ Do not copy other projects' Lexicons into this repository, do not show their des
 ### Merging into main is at maragubot's discretion for now
 
 Commit, merge into `main`, and push when the work is in a good state, without asking first and without a pull request. On 2026-12-21, asked whether to commit and push the prototype branch, Markus said "Merge into main when you like at this stage." Earlier that day he had the teaser site merged straight into `main`. maragubot's reading: "this stage" is the early one, with design work and a prototype and nobody depending on `main`; when that changes, ask again. It does not cover publishing Lexicons, which has its own entry above.
+
+### samsin is on Bluesky
+
+The project's account is `samsin.org`, at https://bsky.app/profile/samsin.org. Markus set it up and mentioned it on 2026-12-21. maragubot's reading: it is his to post from, so do not post there or change it unless he asks.

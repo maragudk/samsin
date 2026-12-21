@@ -1,6 +1,7 @@
 // Package lexicons holds the samsin Lexicons and validates records against them.
 //
-// The Lexicon files are embedded, so validation needs neither the network nor the files on disk.
+// The Lexicon files are embedded, so validation needs neither the network nor the files on disk. The atproto Lexicons
+// they refer to come from [atprotolex].
 package lexicons
 
 import (
@@ -12,6 +13,8 @@ import (
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/lexicon"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+
+	"maragu.dev/samsin/atprotolex"
 )
 
 //go:embed org
@@ -28,14 +31,21 @@ func NewValidator() (*Validator, error) {
 	if err := catalog.LoadEmbedFS(files); err != nil {
 		return nil, fmt.Errorf("error loading embedded Lexicons: %w", err)
 	}
+	if err := atprotolex.AddTo(catalog); err != nil {
+		return nil, fmt.Errorf("error loading atproto Lexicons: %w", err)
+	}
 	return &Validator{catalog: catalog}, nil
 }
 
-// NewValidatorFromDir for the Lexicons in the .json files under the directory at path.
+// NewValidatorFromDir for the Lexicons in the .json files under the directory at path, and the atproto Lexicons in
+// [atprotolex] that the directory does not have.
 func NewValidatorFromDir(path string) (*Validator, error) {
 	catalog := lexicon.NewBaseCatalog()
 	if err := catalog.LoadDirectory(path); err != nil {
 		return nil, fmt.Errorf("error loading Lexicons from %v: %w", path, err)
+	}
+	if err := atprotolex.AddTo(catalog); err != nil {
+		return nil, fmt.Errorf("error loading atproto Lexicons: %w", err)
 	}
 	return &Validator{catalog: catalog}, nil
 }

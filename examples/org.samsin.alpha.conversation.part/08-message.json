@@ -1,0 +1,32 @@
+{
+  "$type": "org.samsin.alpha.conversation.part",
+  "conversation": "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.conversation.meta/3n56a5tdd222b",
+  "parent": {
+    "uri": "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.conversation.part/3n56a6fh5q22b",
+    "cid": "bafyreiheniuoobueuzedodjh5wdl6oktmprnof6ylljgs7mxjbr5jv7kpy"
+  },
+  "by": "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.assistant/self",
+  "model": {
+    "uri": "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.model/3n56a46uu422b",
+    "cid": "bafyreiai5oqdgoxls3deu6lbmwuu6xjik7xil4jn2ed5trh24dvj3dtkwa"
+  },
+  "kind": {
+    "$type": "org.samsin.alpha.conversation.part#message"
+  },
+  "clearContent": {
+    "$type": "org.samsin.alpha.conversation.part#text",
+    "text": "Broad beans and early peas can be sown outside in March. Your allotment averages six frosty nights in March, and the last frost around the 12th of April, so start the rest indoors and plant them out after that. The catalogue has never heard of Grandad's runner beans, so that packet will have to speak for itself."
+  },
+  "opaqueContent": {
+    "$type": "org.samsin.alpha.conversation.part#blob",
+    "blob": {
+      "$type": "blob",
+      "ref": {
+        "$link": "bafkreicwyfdj2up3jeci2bjqc7fgvd24v2wruutsdlhsfoehlnbj5pplni"
+      },
+      "mimeType": "application/octet-stream",
+      "size": 3172
+    }
+  },
+  "createdAt": "2026-12-21T09:32:24.000Z"
+}
