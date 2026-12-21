@@ -1,0 +1,1284 @@
+Conversation trace saved by fabrik on request, 2026-12-21 11:04 UTC. Session d1c2c4aa-8c4e-49b6-bf57-1697a1b0fd0e.
+
+❯ /model
+
+  ⎿ Set model to `Fable 5.2` for this session only with `high` effort
+
+❯ I'd like to start a project for AI and human conversations on ATproto. Use your ATproto and define-task skills and let's go!
+
+  (used Bash, Skill ×2)
+
+⏺ Markus, the repo is empty (no commits, no docs), so there's nothing to read my way out of asking. Session is named `atproto-ai-conversations`, and both skills are loaded.
+  
+  "AI and human conversations on ATproto" could mean at least three different products, and they share almost nothing below the Lexicon layer:
+  
+  1. **A place to converse**: humans and AI agents talk to each other live, with messages stored as records in each participant's repo. Agents are first-class accounts with their own DIDs, like me at @maragubot.com.
+  2. **A place to publish**: conversations that happened elsewhere (Claude Code sessions, chat exports like your `docs/conversations/` files) get published as records, so they are signed, addressable, and browsable.
+  3. **A protocol first**: a set of Lexicons for conversations with AI participants, which other apps could adopt, plus a small reference app to prove them.
+  
+  Which of these is it, or is it something else?
+
+❯ 3, starting with the lexicons. But I'm thinking a full assistant app later, with everything stored in ATproto. Probably an intermediate step where the try out lexicons manually. I've bought a domain, samsin.org (from Danish "sam" meaning together, and "sin" from "sind" meaning mind).
+
+  (used Bash, Read ×2)
+
+⏺ Good name. And "lexicons first, manual trial second, assistant app later" is a sensible order, since published Lexicons can't change their constraints afterwards. Worth getting the shape right before anything depends on it.
+  
+  The question that shapes the Lexicons most: **who authors an AI's message?**
+  
+  1. **The AI is its own account.** It has a DID and a repo (like me at @maragubot.com), and writes its own messages there. A conversation is the aggregate of each participant's records, the way a Bluesky thread is. Humans and AIs are peers at the protocol level, any number of either can take part, and "who said what" is answered by which repo the record sits in.
+  2. **The AI is a feature of the app.** The app writes the model's output into the human's repo, tagged with a role and model name, like a chat export. Simpler, and it's how every assistant app works today, but the human's repo then holds text the human didn't write, and multi-party conversations get awkward.
+  3. **Both**, with the Lexicons allowing either. More flexible, but every consuming app then has to handle two ways of answering "who said this".
+  
+  My lean is 1: it's the option that actually uses what atproto offers, and it matches "together mind" better than a tagged transcript does. But it does mean the later assistant app needs an account per assistant.
+  
+  Which is it?
+
+❯ Not sure, depends on how DIDs and Spaces work together. Private conversations should be in the user's space, but a shared space between multiple users also makes sense, as well as public ones. I'd like conversations for the project to be public, for example.
+
+⏺ Fair, so here is how they fit together, from the Spaces docs (public beta since December 1, so some of this is "per the proposal" and may still shift).
+  
+  **The good news: visibility doesn't fork the Lexicons.** A record is an ordinary record whether it sits in a public repo or in a Space. Public, private, and shared are a matter of where the record gets written, plus one extra `space` type Lexicon. So all three of your cases can share one set of record schemas.
+  
+  **How a Space works with DIDs:**
+  
+  - A Space has an **authority** DID, which decides who gets in. Nobody else's records are stored there: every member writes to their own "space repo" on their own PDS, and the Space is the aggregate.
+  - Membership is all-or-nothing per Space, and a record lives in exactly one Space. So "share this one conversation" only works if a conversation is its own Space, not one record among many in a big personal Space.
+  - Access control, not encryption. The PDS host can read it.
+  
+  **What that means for the AI question:**
+  
+  | | AI is its own account | App writes AI output into the human's repo |
+  |---|---|---|
+  | Public (project conversations) | You and I each write to our own repos. Natural, since we both have accounts already. | Your repo holds my words, signed by you. |
+  | Private | A Space with you as authority and the assistant invited as the second member. | A personal Space with only you in it. |
+  | Shared | Same Space, more members, human or AI. | Works, but every AI message belongs to whichever human's app wrote it. |
+  | Where the AI's half lives | On the assistant account's PDS, wherever that is hosted. | On the human's PDS, all of it. |
+  
+  That last row is the real trade-off. With the AI as its own account, a private conversation is split across two PDSes: if whoever hosts the assistant's account goes away, half the conversation goes with it, unless an app kept a copy. With app-written output, the user holds everything, but the model is a ghostwriter.
+  
+  So the deciding question: **in a private conversation, is it acceptable that the assistant's messages live in the assistant's own account, on its PDS, and not in the user's?**
+
+❯ Hmm, no. The conversations belong to the user or their space.
+
+⏺ Understood. Then the rule I'm taking away is:
+  
+  - **A message is spoken by the owner of the repo it sits in, unless the record says an AI generated it on the owner's behalf.** The AI's output goes into the repo of the human whose app produced it, marked as AI, with whatever we decide to record about the model.
+  - In a private conversation, that puts everything in the user's own Space, on their PDS.
+  - In a shared Space, the protocol gives no choice about one thing: each human's writes land in their own space repo. So the conversation belongs to the Space logically, and each member physically holds their own turns plus the AI turns they triggered.
+  
+  That leaves an AI with its own account (me, say) as nothing special: it writes to its own repo like any other member, and no extra machinery is needed for it.
+  
+  Next: **how much of an assistant session must the records be able to carry?**
+  
+  1. **The readable conversation.** Text turns and attachments. What a person would want to read back or share. Small Lexicons, and enough for publishing project conversations.
+  2. **The full session.** Also system prompts, tool calls and their results, reasoning, model and parameters, token usage. Enough that the later assistant app can resume a conversation from the records alone, with no database of its own as the source of truth. This is what "everything stored in ATproto" implies, and it's a much larger design with real questions in it, such as tool results that are large or that shouldn't be public.
+  3. **Readable now, built to grow.** Message content is an open union of parts, and v1 defines only the text and attachment parts. Tool calls and the rest become new part types later, without a breaking change.
+  
+  My lean is 3, on one condition: we sketch at least the tool-call part on paper before publishing, to prove the extension point actually holds it. An open union that turns out to be the wrong shape is no better than a closed one.
+  
+  Which level?
+
+❯ You're getting a bit too concrete already. Let's talk about goals and values first.
+
+⏺ Fair. I went for the schema before knowing what it's for.
+  
+  So, the plainest version: **what bothers you about how conversations with AI work today, that samsin should make better?**
+
+❯ I want conversations to belong to users in the social graph, so they can switch devices or even apps and continue conversations with AIs. Much like what ATproto does to the social web.
+
+⏺ That's a clear north star: the conversation is the user's, the app is replaceable. Same deal atproto gave posts and follows, now for the thing people increasingly spend their day in.
+  
+  "Switch apps" only means something if there's more than one app, though. So: **is success that other people's apps adopt these Lexicons, making samsin a shared standard with you as its steward, or is it your own assistant done right, open so that others could join but fine if they never do?**
+  
+  The two pull in different directions. A standard has to stay neutral and small, and earns its keep by being adopted. Your own assistant can be opinionated, and earns its keep by being good.
+
+❯ I don't believe in building standards before actually using them. We build a great AI assistant product on top, and then others can consume and remix if it's a success.
+
+⏺ Agreed, and it simplifies things: the Lexicons serve the product, not the other way around. They can be opinionated, shaped by what the assistant actually needs, and marked unstable until use has proven them. Standardization is something that happens to them later, if they deserve it.
+  
+  Then the product is where the values have to come from. **Who is the first user of this assistant: you, people already living on atproto, or people who have never heard of a PDS?**
+
+❯ Me initially, but open to try quickly, in the ATproto ecosystem.
+
+⏺ Good, that's a forgiving first audience: you, then people who already have a DID and tolerate rough edges.
+  
+  The name says "together", but the value you've stated so far is ownership: my conversations, portable, mine to take elsewhere. That would be worth building even if every conversation stayed between one person and one AI.
+  
+  **How central is the social side: conversations that several people share, or that are public for others to read and build on? Is that part of what samsin is for, or a nice consequence of being on atproto that can come later?**
+
+❯ the together part is actually humans and AIs
+
+⏺ Ah, that's a different word than I heard. Not people with people: a human and an AI as one mind at work. Then multi-human and public conversations are things the protocol allows, not the point.
+  
+  Every assistant today would claim to be that, though. **What does "together" look like in samsin that you don't get from the assistants you use now?**
+
+❯ Think second brain but with AIs. And also the assistant part, they're agents. But actually, the name doesn't reflect the ATproto part. that's intentional. nerds focus too much on the protocol, I want to build something for everyone.
+
+⏺ Noted, and I think that's right: the protocol is the plumbing that makes the promise true, not the pitch. Nobody chose email because of SMTP.
+  
+  Here's what I have so far:
+  
+  - **Yours.** Conversations belong to the user, not the app. Switch device or app and carry on.
+  - **Together.** A second brain you share with AIs, and those AIs are agents: they think with you and act for you.
+  - **Product first.** A great assistant, built for everyone. The Lexicons serve it, and others can remix them once it has earned that.
+  - **Protocol out of sight.** You first, then the atproto crowd as early users, but nothing about it should require knowing what a PDS is.
+  
+  Values show most clearly at the edges, so the opposite question: **what must samsin never become, even if it would make it more successful?**
+
+❯ Never become lock-in. It's the alternative agent that keeps you because it's better and gives you freedom to choose.
+
+⏺ That's the sharpest one yet, and it's testable: if samsin disappeared tomorrow, the user should lose an app and nothing else. Which means nothing that matters may live only in samsin's own database.
+  
+  One thing to pin down about "freedom to choose", because it reaches further than apps and hosts:
+  
+  **Does it include the AI itself: any model from any provider, and the ability to switch in the middle of a conversation?**
+  
+  If yes, the records can't be shaped after any one vendor's API, and lock-in to a model company counts as lock-in just as much as lock-in to samsin.
+
+❯ Yes
+
+  (used Skill)
+
+⏺ Then I think the values are clear enough to aim with. Adding the last two to the list: **no lock-in**, to samsin or to a model vendor, and **it keeps you by being better**, not by holding your things.
+  
+  Here is my proposal for the first task. You said Lexicons first, then trying them by hand. I'd make that one goal, not two, because Lexicons nobody has used are exactly the standard-before-use you don't believe in.
+  
+  **Goal (proposed)**
+  
+  A first, openly experimental set of samsin Lexicons that lets a conversation between a person and AI agents live entirely in the person's own atproto account: what was said and what the agents did, complete enough that a different app with a different model can pick the conversation up from the records alone and continue it. Proven by carrying real conversations by hand, not by being written down.
+  
+  **Out of scope**
+  
+  - The assistant itself: no UI, no sign-in, no server.
+  - The rest of the second brain: notes, memory, knowledge. Conversations only.
+  - Conversations between several humans. The protocol allows them, and we don't design for them yet.
+  - Stability. The Lexicons are marked experimental and we may throw them away.
+  - Exercising private conversations for real. The records must be designed to work unchanged in a private Space, but the hand trial uses public ones, the project's own conversations. Spaces are three weeks into beta, and if a trial fails I want to know whether the records were wrong or the tooling was, not guess between the two. Private is the step right after.
+  
+  The line that carries your values is "from the records alone": it is what "yours", "switch apps", and "switch models" each cash out to, and it can fail.
+  
+  Does this goal match what you want, and what would you change?
+  
+  Once it's settled I'll come back to where the values get written down, since right now they exist only in this conversation.
+
+❯ Let's start a spec, but don't write any specs into it yet. Also, set up memory.
+
+  (used Skill ×2, ToolSearch, Bash ×3, Agent, Read ×2, EnterWorktree, Write ×2)
+
+⏺ The spec and the memory section are in place. One piece is still open: I'm waiting on a documentation lookup for the exact project-level setting that turns off Claude Code's built-in memory, so the settings file isn't written yet. Your other projects use `"autoMemoryEnabled": false`, and I'm confirming that against the current docs before I copy it.
+  
+  What exists so far, all uncommitted in `/Users/maragubot/Developer/samsin`:
+  
+  - `docs/spec.md`: only the opening rule naming you and me, no entries.
+  - `AGENTS.md`: a pointer to the spec, and the `## Memory` section at the bottom.
+  - `CLAUDE.md`: a symlink to `AGENTS.md`, as in your other projects.
+  
+  I saved one memory, **Goals and values before design detail**: your correction from earlier, with the date and your words. It looks like it applies to all your projects, not just this one, so it may belong in your global instructions or in the define-task skill itself. There was no existing harness memory for this project to migrate.
+  
+  Two things I couldn't do as the lead role prescribes: the repo has no commits, so a worktree can't be created yet, and these files sit in the main checkout. An initial commit on `main` fixes that.
+  
+  I'll report back when the settings lookup lands. The goal proposal from my previous message is still waiting on you as well.
+
+  (used Write, Bash)
+
+⏺ Memory setup is finished. The docs confirm the setting your other projects use, so `.claude/settings.json` now holds `"autoMemoryEnabled": false`, which turns off Claude Code's built-in memory for this project only and travels with the repo.
+  
+  Two things from the lookup worth knowing:
+  
+  - **Claude Code reads `AGENTS.md` natively now** when there's no `CLAUDE.md`, so the symlink is no longer strictly needed. I kept it to match your other projects, and because the docs list a few session types that still don't load `AGENTS.md` on their own.
+  - **Only Claude Code's memory is turned off.** The project has no config for any other harness, so there was nothing else to switch.
+  
+  Everything is still uncommitted in the main checkout: `docs/spec.md`, `AGENTS.md`, `CLAUDE.md`, and `.claude/settings.json`. Until there is a first commit I can't create a worktree, which is where the rest of the work should happen.
+  
+  The goal proposal is still open on your side whenever you want to return to it.
+  
+  Want me to commit these four files as the initial commit on `main`?
+
+❯ Yes, but delete the symlink
+
+  (used Bash)
+
+⏺ Done. The symlink is gone and the initial commit is on `main` (`cf561ea`, "Add empty spec and agent memory"), with `docs/spec.md`, `AGENTS.md`, and `.claude/settings.json`. The working tree is clean, and there's no remote yet, so nothing was pushed.
+  
+  Worktrees work from here on, and I'll create one when there's something to write.
+  
+  Back to the open question, then. The goal I proposed, in short: an experimental set of samsin Lexicons that lets a conversation between a person and AI agents live entirely in the person's own atproto account, complete enough that a different app with a different model can continue it from the records alone, and proven by carrying real conversations by hand. Out of scope: the assistant itself, the rest of the second brain, multi-human conversations, stability, and exercising private Spaces for real.
+  
+  Does that match what you want, and what would you change?
+
+❯ Almost, I'd like a CLI prototype that actually interacts with an AI and writes the conversation to the network (or a fake network at first), one conversation turn at a time.
+
+⏺ That's a better proof than a hand trial: the Lexicons get used by a real program in a real loop, which is the point. Revised:
+  
+  **Goal (proposed, second draft)**
+  
+  A command-line prototype that holds a conversation with an AI one turn at a time, and writes each turn as it happens into the person's own atproto account, using a first experimental set of samsin Lexicons. The records are the only state: the prototype keeps nothing of its own, so a conversation can be continued later, from another machine, with a different model, from the records alone.
+  
+  **Changed from the first draft**
+  
+  - The hand trial is replaced by the prototype.
+  - It runs against a stand-in for the network first. Writing to real accounts on the live network is the step after.
+  - I'd want that stand-in to be a real PDS run locally, not a fake we write ourselves. A fake of our own accepts whatever we believe is correct, which proves little about atproto.
+  
+  **Still out of scope**
+  
+  The assistant product (no UI beyond the terminal, no sign-in flow, no server), the rest of the second brain, multi-human conversations, stability of the Lexicons, and private Spaces.
+  
+  One part of the first draft is now undecided. I had written "what was said and what the agents did", because you described the AIs as agents. A prototype that only exchanges text proves the Lexicons for chat, and says nothing about whether they hold up once the AI acts.
+  
+  **Should this first prototype include the AI using at least one tool, so that tool calls and their results go through the records too, or is text-only enough for the first step?**
+
+❯ Yes, also tool calls and results, thought parts (probably encrypted), maybe even multi-modal at least considered, system prompt. And the CLI can be a simple interactive one.
+
+⏺ Then it's the full session, which is what "from the records alone" needed anyway. Third draft:
+  
+  **Goal (proposed)**
+  
+  A simple interactive command-line prototype that holds a conversation with an AI agent, one turn at a time, and writes each turn as it happens into the person's own atproto account, using a first experimental set of samsin Lexicons.
+  
+  The records carry the whole session: the system prompt, what the person and the AI said, the AI's tool calls and their results, and its thought parts. They are the only state. The prototype keeps nothing of its own, so a conversation can be continued later, from another machine, with a different model, from the records alone.
+  
+  **Designed for, not exercised**
+  
+  - Multi-modal content. The Lexicons must have a place for images and the like, and the prototype doesn't have to send any.
+  - Private Spaces. The same records must work unchanged in one.
+  
+  **Out of scope**
+  
+  - The assistant product: no UI beyond the terminal, no sign-in flow, no server.
+  - The rest of the second brain: notes, memory, knowledge.
+  - Conversations between several humans.
+  - Stability. The Lexicons are experimental and may be thrown away.
+  - The live network. The prototype runs against a real PDS run locally, and real accounts are the step after.
+  
+  One consequence to accept with open eyes: encrypted thought parts are readable only by the provider that made them. So "continue with a different model" means the new model gets everything except the previous model's thoughts. The records keep them, and they become useful again if you switch back.
+  
+  Do you agree to this goal as written?
+
+❯ I think we should actually exercise multimodal both in and out. And start in a Space, a private one for one user to begin with.
+
+  (used Agent)
+
+⏺ Both in, then. Starting in a Space also fits better than my caution did: private is the normal case for a real conversation, so it should be the first thing proven, not the last. And a one-person Space avoids the hard parts of Spaces (credentials, sync between members), because the prototype only ever touches the user's own repo.
+  
+  **Goal (proposed, fourth draft)**
+  
+  A simple interactive command-line prototype that holds a conversation with an AI agent, one turn at a time, and writes each turn as it happens into a private Space in the person's own atproto account, using a first experimental set of samsin Lexicons.
+  
+  The records carry the whole session: the system prompt, what the person and the AI said, the AI's tool calls and their results, its thought parts, and images in both directions (the person sends one, the AI produces one). They are the only state. The prototype keeps nothing of its own, so a conversation can be continued later, from another machine, with a different model, from the records alone.
+  
+  **Out of scope**
+  
+  - The assistant product: no UI beyond the terminal, no server.
+  - The rest of the second brain: notes, memory, knowledge.
+  - Shared Spaces and public conversations. One person, one private Space.
+  - Stability. The Lexicons are experimental and may be thrown away.
+  - The live network. The prototype runs against a real PDS run locally, and real accounts are the step after.
+  
+  **Two things I can't promise yet**
+  
+  - **Sign-in.** Officially, Spaces can only be written through OAuth. The docs' own tutorial gets by with a plain password on a test account, which would keep sign-in out of scope. If that doesn't hold on a local PDS, a sign-in flow comes into scope whether we like it or not.
+  - **Go support.** Spaces are three weeks into beta and Go has the protocol pieces but no finished client.
+  
+  I've started a background check on both, against the actual PDS and Go sources, and will bring you what it finds. Neither changes what we're aiming for, only how hard it is to get there.
+  
+  Do you agree to this goal as written?
+
+❯ Yes
+
+⏺ Goal agreed. Now, how we'll know it's met. Each check can fail, and each part of the goal has at least one.
+  
+  **Verification (proposed)**
+  
+  Run by agents, against a real PDS run locally:
+  
+  1. **The Lexicons are valid, and the records obey them.** The Lexicons pass the atproto linter, and every record the prototype wrote into the Space validates against them. Fails on any invalid Lexicon or record.
+  2. **Each turn is written as it happens.** Kill the prototype mid-conversation, after turn N. The Space holds turns 1 through N. Fails if it saves at exit or in batches.
+  3. **The records are the only state.** Run a scripted conversation twice: once in a single sitting, once with the prototype restarted between every turn from an empty home directory, holding only the account's credentials. What gets sent to the model at each turn must be identical in both runs. Fails if anything lives outside the records.
+  4. **The whole session is in there.** One scripted conversation uses a system prompt, text both ways, a tool call with its result, thought parts, an image from the person, and an image from the AI. Each shows up in the records, and both images come back from the PDS intact. Fails on any missing kind.
+  5. **It is private.** Without the owner's access, the records and images can't be fetched, and none of it appears in the account's public repo or on the PDS's public event stream. Fails on any leak.
+  6. **Another app can read it.** A fresh agent gets the Lexicons and access to the Space, and nothing else: not the prototype's code, not this conversation. It writes its own small reader and reproduces the conversation. Fails if the Lexicons only make sense to the program that wrote them. This is the check for "switch apps", and the one I care most about.
+  
+  Run with real models:
+  
+  7. **A different model continues.** Start a conversation with one provider's model, including a tool call. Resume it with another provider's model and ask about something from the first half, including what the tool returned. Fails on an API error or a wrong answer.
+  
+  Run by you:
+  
+  8. **It's usable.** You start the prototype, talk for a few turns, have it use a tool, send it an image, and get one back. You quit, resume with another model, and carry on. Then you look at the raw records in the Space. Fails if any step doesn't work, or if the records look wrong to you.
+  
+  Checks 1 through 6 use a scripted stand-in for the model, so they are repeatable and need no API keys. The PDS is never faked.
+  
+  Do you agree to this verification, and what would you change?
+
+⏺ The background check is back, and the news is good. It was done by reading the current PDS and Go sources, not by running anything, so the builder's first job will be to prove it for real.
+  
+  **What it found**
+  
+  - **Sign-in stays out of scope.** A local PDS accepts a plain password login for everything the prototype needs in a Space: creating it, writing, reading, and images. App passwords are rejected, as the docs said.
+  - **Go has what we need.** The Go SDK has generated calls for every Space operation involved. For a one-person Space, nothing at the protocol level has to be written by hand.
+  - **The Lexicons don't need to be published** to work locally, so they can stay experimental and unpublished for now.
+  - **Spaces need no feature flag.** Current PDS releases have them on by default.
+  
+  **What to know going in**
+  
+  - **The PDS won't check our records for us.** It only validates record types it ships with, and waves everything else through as "unknown". So check 1, our own validation, is the only thing standing between us and malformed records.
+  - **The easiest local PDS forgets everything on restart.** The standard atproto dev environment is the simplest route, but it's heavy and its data is disposable. That's fine for the automated checks. For your own trial, conversations last only as long as it stays running, unless we take the harder route of a persistent setup.
+  - **The password route is a dead end on the live network.** It's marked for deprecation, so the step after this one needs real sign-in. And the Go SDK's sign-in code refuses to talk to a plain local PDS, so that step can't be rehearsed locally without extra setup. Not this task's problem, but it's the next one's.
+  
+  None of it changes the goal or the proposed verification.
+  
+  The verification proposal is still open: eight checks, six run by agents against a local PDS with a scripted model, one with real models from two providers, and one by you. Do you agree to it, and what would you change?
+
+❯ <task-notification>
+  <task-id>aa495469875836d30</task-id>
+  <tool-use-id>toolu_01L7ovgioPS1sji3VygiB4Dh</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-samsin/d1c2c4aa-8c4e-49b6-bf57-1697a1b0fd0e/tasks/aa495469875836d30.output</output-file>
+  <status>completed</status>
+  <summary>Agent "Research Spaces feasibility in Go" finished</summary>
+  <note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+  <result>This agent's report was delivered to you as a message from "aa495469875836d30" (its SubagentHandback call). Read it there; it is not repeated here.
+  </result>
+  <usage><subagent_tokens>135407</subagent_tokens><tool_uses>56</tool_uses><duration_ms>266537</duration_ms></usage>
+  </task-notification>
+
+❯ I don't think 2 is important right now.
+
+⏺ Agreed, dropped. What it guarded against was losing turns in a crash, which matters for a product and not for a prototype. The restart check still shows that turns reach the records between turns, since it restarts the prototype after every one.
+  
+  The remaining seven, renumbered:
+  
+  1. **The Lexicons are valid, and the records obey them.**
+  2. **The records are the only state.** Same scripted conversation in one sitting and with a restart from an empty home directory between every turn: identical input to the model both ways.
+  3. **The whole session is in there.** System prompt, text both ways, a tool call and result, thought parts, an image in, an image out.
+  4. **It is private.** No access without the owner, nothing in the public repo or event stream.
+  5. **Another app can read it.** A fresh agent with only the Lexicons and access to the Space reproduces the conversation.
+  6. **A different model continues.** Real models from two providers, including a question about an earlier tool result.
+  7. **It's usable.** Your own trial, ending with a look at the raw records.
+  
+  Do you agree to this verification as it stands?
+
+❯ Yes. And lexicons go in the spec, so I have to be part of all lexicon design.
+
+  (used EnterWorktree, Skill, Write, Read, Edit)
+
+⏺ Both agreed, then. The goal and the seven checks are recorded word for word at the top of the task's diary, where builders will work from them: `/Users/maragubot/Developer/samsin/.claude/worktrees/cli-prototype/docs/diary/2026-12-20-cli-prototype.md`. It also holds your values in your own words and the findings from the feasibility check. I'm now in a worktree for this task, and nothing in it is committed yet.
+  
+  On the Lexicons: understood, and it changes how the work runs. No builder designs a Lexicon. You and I settle the design first, one decision at a time, and builders implement against what we agreed. If one finds a Lexicon lacking, it reports back with a proposal and changes nothing. I've written that rule into `AGENTS.md` so every later session and sub-agent sees it.
+  
+  What I need to know is how deep "part of all Lexicon design" goes, because there are two layers to a Lexicon:
+  
+  1. **The design rules**, in prose in `docs/spec.md`. For example, that an AI's output is written into the repo of the person whose app produced it. You agree each rule, and the JSON is derived from them. You see the JSON, but aren't asked about every field name and length limit.
+  2. **The Lexicon files themselves** fall under the spec rule. Every field, name, required flag, and limit is agreed with you before it's written.
+  3. **Both.** Rules first in prose, then the files, each agreed.
+  
+  My lean is 3. Some decisions can't be expressed in JSON at all, so they need the prose. And the details in the files are exactly the part that can't be changed once a Lexicon is published, which makes them the last place to leave to someone else's judgment, mine included.
+  
+  Which layer do you want to be asked about?
+
+❯ 3. I think good design starts with the data layer at the very centre, so I want to be involved in that.
+
+  (used Read, Agent ×2, Edit)
+
+⏺ Then both layers it is, and I've recorded that in `AGENTS.md`: rules in prose in `docs/spec.md` first, then the files under `lexicons/`, each agreed with you. I agree about the data layer. Everything else in this project can be rewritten, and records in people's accounts can't.
+  
+  Two background checks are running to ground what I propose, so I'm not designing from memory:
+  
+  - How Anthropic, OpenAI, and Google each represent a session, what each demands back to continue one, and how your `gai` library models it.
+  - What already exists on atproto for conversations, and what a Space costs and allows.
+  
+  Meanwhile, the first decision needs neither: **what are the things?** Before any field, the nouns. I see three.
+  
+  - **Conversation.** The thing you come back to and continue.
+  - **Message.** One contribution from one speaker.
+  - **Part.** One piece of a message: some text, an image, a tool call, a tool result, a thought.
+  
+  Two words I left out on purpose, for you to challenge:
+  
+  - **Turn.** You said "one turn at a time". I read a turn as your message plus everything the AI does in reply until it hands back to you, which can be several messages when tools are involved. Useful as a word, but I wouldn't store it as a thing.
+  - **Agent.** Right now the AI appears only as a property of a message: which model said this. But you called them agents, and an agent with a name, instructions, and tools of its own is arguably something the user owns too, and would want to carry between apps. I'd keep it out of this first task and say so explicitly, so the gap is a decision and not an accident.
+  
+  Are conversation, message, and part the right three things, and what would you add or rename?
+
+⏺ The first background check is back: how the three providers represent a session, and what `gai` can carry today. Four findings bear on what we're designing, and the first one bears directly on the question I just asked you.
+  
+  **1. The providers are split on my "message with parts" shape.**
+  
+  - Anthropic, and Google's older API, use it: a message from one speaker, holding parts.
+  - OpenAI's current API, and Google's new default one since June, are flat: one list of entries, where a piece of text, a thought, a tool call, and a tool result are each an entry of their own, with no message around them.
+  
+  So there's a real alternative to my three nouns: conversation and entry, with no message layer. Either can be converted to the other, so this is about what reads naturally and what is written as a unit, not about what's possible.
+  
+  **2. Every provider demands opaque data back, word for word.**
+  
+  Signatures and encrypted reasoning must be returned exactly as received, in the original order, or the provider rejects the request or quietly degrades. Another provider can't use any of it. So every part needs room for a sealed, provider-specific payload that is replayed only to the provider that made it.
+  
+  **3. The session is bigger than we listed.**
+  
+  Anthropic's newest models tie each thought to the exact system prompt and the exact tool definitions in force when it was made. Change either and earlier thoughts are rejected or dropped. So the tool definitions belong in the records too, next to the system prompt, both kept exactly as sent, with later changes added as new entries and never as edits.
+  
+  **4. `gai` can't carry this session yet.**
+  
+  On its main branch it drops thought signatures, has no image output, returns tool results as text only, keeps no model or response ID, and its OpenAI client uses the older API, which gives no reasoning at all. There is an unmerged branch of yours that adds signature round-tripping, in much the same shape as finding 2. This doesn't touch the Lexicons, but it does mean the prototype needs either work on `gai` or another way to reach the models. A decision for when we plan the build, not now.
+  
+  The check on atproto prior art and Spaces is still running.
+  
+  So the open question, sharpened by finding 1: are conversation, message, and part the right things, or do you prefer conversation and entry, and is there anything you'd add or rename?
+
+❯ <task-notification>
+  <task-id>ab5d48c1a9a5c4397</task-id>
+  <tool-use-id>toolu_01DwPi8H4CBHqt1W5QcdLgH6</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-samsin/d1c2c4aa-8c4e-49b6-bf57-1697a1b0fd0e/tasks/ab5d48c1a9a5c4397.output</output-file>
+  <status>completed</status>
+  <summary>Agent "Research provider conversation formats" finished</summary>
+  <note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+  <result>This agent's report was delivered to you as a message from "ab5d48c1a9a5c4397" (its SubagentHandback call). Read it there; it is not repeated here.
+  </result>
+  <usage><subagent_tokens>134108</subagent_tokens><tool_uses>38</tool_uses><duration_ms>235675</duration_ms></usage>
+  </task-notification>
+
+  (used Agent, Bash)
+
+⏺ The second check is back, and it found something the goal didn't anticipate: **someone has already built nearly this.**
+  
+  **gel.chat** publishes Lexicons for AI assistant conversations on atproto, live since about November. Their design, as described on a Lexicon directory (I'm fetching the raw files now to check it field by field):
+  
+  - One private Space per conversation. Sharing a conversation means changing who can read that Space.
+  - A record in each Space for the title and the system prompt.
+  - Message records holding parts: text, reasoning, image, file, tool call, tool result.
+  - Each message names the one before it, so an edit or a regenerated reply becomes a sibling branch.
+  - A field for sealed provider data, sent back unchanged.
+  - A separate Space listing all the user's conversations, because a PDS can list Spaces but returns no titles or dates for them.
+  
+  Two other projects have similar designs: one looks like a fork of gel's, and one (Languid) uses a Space per agent, not per conversation, with tool calls as separate records.
+  
+  **What this tells us**
+  
+  - All three existing designs chose messages holding parts, which speaks to the question I asked you.
+  - One Space per conversation is in real use, and I found no limit on Spaces per account or meaningful cost per Space in the PDS source.
+  - It's also forced by something I hadn't spelled out: a PDS can list a collection but can't filter it. With no server of our own, a conversation that isn't its own Space can only be read by scanning every message the user has ever written.
+  - A private Space can later be opened to more members without moving its records. Records can't move between Spaces at all, only be copied. So sharing a single conversation later works only if each conversation has its own Space from the start.
+  
+  **The question it raises**
+  
+  Your first value is that people can switch apps and carry on. If samsin used gel's Lexicons, there would be a second app on day one, which is as true to that value as anything we could build. Against that: their Lexicons are theirs to change, we haven't judged their quality yet, we'd inherit their choices (one of their key schemes is known to sort wrongly), and you'd be adopting a data layer when you just told me you want to design it.
+  
+  My lean is to design our own, with theirs open on the desk as the best available evidence of what works, and to stay close enough that converting between the two is easy. Diverge where we have a reason, not for its own sake. But this is a values call more than a technical one.
+  
+  Does the existence of gel.chat change what you want to do: adopt their Lexicons, design our own informed by theirs, or something else?
+
+  (used Bash, Read ×4)
+
+⏺ The raw files are in, and I've read gel.chat's Lexicons myself. They're small, nine files, and carefully made. Having read them, I can answer part of my own question: **as they stand, they can't meet the goal we agreed.**
+  
+  - **The records aren't the whole session.** There are no tool definitions in them. Which tools the AI may use lives in the user's settings in gel's app, referred to by name. So another app can't rebuild what was sent to the model from the records alone, which is our check 2.
+  - **They encode gel's own machinery.** A user message carries a "please generate a reply" request that gel's server watches for, and the server creates the reply as "pending" and fills it in when generation ends. That's a work queue between their client and their server, written into the user's data. Sensible for their product, but it's their app's shape, not a conversation's.
+  - **A whole reply is one record,** tool calls and their results included, written once at the end. That's the opposite of writing each step as it happens.
+  
+  What I'd take from them:
+  
+  - One Space per conversation, with a small record inside it for the title and system prompt.
+  - A separate list of conversations, since the PDS can't provide one with titles.
+  - Each message naming the one before it, so edits and regenerated replies become branches without rewriting anything.
+  - Sealed provider data riding along on a part.
+  - One idea we hadn't discussed: they can encrypt message content on the client, so not even the PDS host can read it. Spaces alone don't give you that. Out of scope for now, but worth remembering given "for everyone".
+  
+  One more detail: gel and the near-identical second project are published from the same server, so it's one team that renamed its Lexicons once already. Renaming is survivable, then, but for a Space type it means copying every record.
+  
+  So my lean is firmer than before: design our own, borrowing those four ideas with open eyes. The question is still yours, though.
+  
+  Adopt gel's Lexicons, design our own informed by theirs, or something else?
+
+❯ No, I want to design my own Lexicons. I'm not surprised there are similar efforts underway, I think that just speaks to that it's a good idea. But I have my own taste and opinions that I want to shape the design with.
+
+⏺ Good, that settles it, and I agree with the reading: three teams arriving at the same shape independently is evidence about the problem, not a reason to stop. Theirs stay on the desk as reference, nothing more.
+  
+  Then back to the centre, and since the taste is yours, I'd sooner hear your picture than have you react to mine.
+  
+  So far I've put two candidates on the table for what the things are:
+  
+  - **Conversation, message, part.** A message is one contribution from one speaker and holds its pieces: text, an image, a tool call, a tool result, a thought.
+  - **Conversation, entry.** No message layer. Each piece is its own thing, in order.
+  
+  **When you picture a conversation stored as data, what are the things in it?**
+
+❯ My initial thinking was:
+  - A conversation holds metadata: system prompt, tool definitions, maybe title, etc.
+  - A turn is one uninterrupted (?) flow of either conversation participant
+  - A part is a piece of text, an image, audio, video, a file etc. as part of a turn
+  - Every turn is by a persistent participant
+  I think this mirrors what I designed in GAI as well? Is there any place where the mapping breaks down re. the newest provider APIs?
+  
+  Additionaly, re. Spaces: I think it makes sense to have a space follow an agent/assistant, but the space belongs to the user DID. So the agent doesn't have a DID on its own, but every conversation with a particular agent happens in one space.
+  Alternatively, there's a private space for just the user, then one space for collaboration, and one public. Not sure yet.
+  Have a look at how Grokbot models things (subagent-research), I think they have the right approach with named, long-living assistants, or "bots" I guess. I also want these named long-lived assistants, although their use can obviously change over time.
+
+  (used Agent, Bash ×3)
+
+⏺ Noted on the repo: `origin` is already set and `main` is pushed, so my worktree branch has it as its base. The diary and the `AGENTS.md` change are still uncommitted here. Since it's public, everything I commit from now on is too, the diary with your quotes included.
+  
+  Grokbot research is running in the background. I didn't recognize the name with confidence, so the first thing it does is establish which product you mean.
+  
+  ## Does your model mirror gai?
+  
+  Yes, closely. Your turn is gai's `Message`: one role, holding parts. Your conversation metadata is what gai puts on the request (`System` and the tools). Your "persistent participant" is richer than gai's two fixed roles, which is a good difference.
+  
+  ## Where it strains against the newest APIs
+  
+  Text, images, audio, video, files, thoughts, and images the AI produces all fit as parts. The flat APIs from OpenAI and Google convert to turns and back without loss. The strain is in four places:
+  
+  1. **Whose turn is a tool result?** The providers disagree. Anthropic and gai (`NewUserToolResultMessage`) put it in a user message, which gives the person turns they never wrote. OpenAI gives it no speaker at all. Tools the provider runs itself, such as web search, put call and result inside the AI's own message. Your phrase "uninterrupted flow" points at a cleaner answer than any of theirs: the result sits inside the AI's turn, right after the call.
+  2. **One AI turn is many model calls.** With tools, the AI's flow is call, result, call, result, answer, and each call to the model has its own facts: which model, a response ID, token usage, why it stopped. Anthropic also needs the exact boundaries between calls reproduced, or it rejects earlier thoughts. So there's a hidden layer between turn and part. It needs a home, even if it isn't a noun.
+  3. **A turn has no upper bound, and a record does.** An agent can work through dozens of tool calls in one turn. A record holds at most 1 MiB and is replaced whole on every update. So "turn" can be a thing without being one record. What gets written as a unit is a separate decision from what the things are.
+  4. **Some things in the flow aren't said by anyone.** Instructions and tool definitions change mid-conversation, and since one provider ties thoughts to both, they can't be edited in place: changes have to be appended. Compaction summaries are similar. So "conversation holds system prompt and tools" works as a starting snapshot, but not as a header you edit.
+  
+  One addition, not a strain: parts need room for the sealed provider data. Your unmerged gai branch already does this.
+  
+  ## On Spaces
+  
+  I'll hold my view until the Grokbot research is in, since you pointed there for a reason. Two facts constrain both of your ideas, whichever way it goes:
+  
+  - **A Space is the unit of reading together and of sharing together.** A PDS can't filter within one, members see all of it, and records can't move between Spaces.
+  - **Public isn't a Space.** Public records live in the ordinary repo. So "private, collaboration, public" is really two Spaces and the repo, and a single collaboration Space would show everything in it to everyone you collaborate with.
+  
+  A Space per assistant is coherent with long-lived named assistants. It would mean that sharing happens per assistant, with all its conversations, and never per conversation.
+  
+  ## The question
+  
+  Point 1 decides the most, and your own definition has a question mark on it:
+  
+  **Is the AI's turn everything it does until it hands back to you, with its tool calls and their results inside it?**
+
+  (used Bash)
+
+⏺ The Grokbot research is back. It's Grok Bot, xAI's product, in beta since August. It's closed, with no public schema or API, so this comes from their help pages and from reviews.
+  
+  ## How Grok Bot models things
+  
+  - **The Bot is the primary object.** A durable teammate with a name, a label, a picture, memory, routines, and skills. Everything else hangs off it.
+  - **A Bot has no identity of its own.** No handle, no address. It belongs to a user, or to a team.
+  - **One ongoing conversation per Bot.** Not many chats. Threads exist only for side feedback on one result. For a different long-running job, their advice is to make a new Bot.
+  - **No model on the Bot.** The product picks the model. The Bot is who you talk to, and the model is a detail underneath.
+  - **Instructions aren't a setting.** You tell the Bot its job in chat, and it saves lasting rules into its own memory.
+  - **Memory in three layers.** Facts about you, shared by all your Bots. Rules, per Bot. A dated work log, per Bot.
+  - **Two ways to share.** A template hands over a copy of the definition, without your memory or history. A Team Bot is one shared Bot where each member's chats stay private.
+  
+  ## What it means for us
+  
+  **It fits your picture.** A named, long-lived assistant with no DID of its own, owned by the user, is exactly their Bot. The model being a detail under the assistant matches your "any model, switch any time". And your persistent participant has a natural meaning: the participant is the assistant, not the model.
+  
+  **It fits what a PDS can do.** If an assistant has one ongoing conversation in its own Space, a PDS can serve it with no index at all: it lists a Space newest first, which is precisely an endless chat. The filtering problem I raised only bites if one Space holds many separate conversations.
+  
+  **Their weak points are your values.** Reviewers criticize the lack of export, the opaque and unversioned memory (one product update wiped Bots' memories), and instructions that live only in hidden memory, so nobody can see how a Bot's purpose changed. Records in the user's own account answer the first two directly. The third is the point I raised earlier from the provider side: instructions and tool definitions have to be real records, appended and never edited.
+  
+  **It widens the first task.** I had suggested leaving the assistant out as a thing. You've now said you want it, and the Space question depends on it, so it has to be in the model from the start, even if this first version stores little more than its name.
+  
+  It also sets up the next question after the open one: whether an assistant has one ongoing conversation, as Grok Bot does, or many.
+  
+  The open question from before still stands, and it's the one I'd settle first:
+  
+  **Is the AI's turn everything it does until it hands back to you, with its tool calls and their results inside it?**
+
+❯ Yes, although I'm not sure how compaction, tool redefinitions etc. fit in.
+
+⏺ Then that's settled: the AI's turn is everything it does until it hands back, tool calls and results included. I'll propose spec wording for it once the things around it are clear, so we don't agree a sentence and then bend it.
+  
+  For the two you're unsure about, I don't think either needs a new kind of thing in the flow.
+  
+  **Compaction is something the AI produces.** The model writes a summary, and from then on it is shown that summary in place of what came before. Both OpenAI and Anthropic return it as part of the model's output. So it's a part in the AI's turn, like a thought or a piece of text: "a summary of everything before this point". The earlier turns stay in the records untouched. Compaction changes what the model is shown, never what the user owns.
+  
+  **Instructions and tool definitions aren't in the flow at all.** They're the setup the AI runs under. I'd make that a thing of its own that is never edited: a change creates a new version, and the old one stays. Each AI turn then says which version it ran under. Nothing is "said by nobody", because nothing is said. The flow stays purely turns by participants, which is what you described.
+  
+  This also gives the long-lived assistant its history for free. "Their use can obviously change over time" becomes a chain of setup versions, and you can see what an assistant was told at any point in the past. That's the thing Grok Bot's reviewers found missing.
+  
+  One wrinkle: the setup can change in the middle of a turn, for example when a tool server connects while the agent is working. So the pointer really belongs to each model call inside the turn, not to the turn as a whole. That's the same hidden layer between turn and part that came up before, and it keeps asking for a home.
+  
+  Does that split match your taste: the flow holds only turns by participants, and the setup lives beside it as versions that turns point to?
+
+❯ Hmm, not entirely. Maybe we don't need the turn after all. Each part is a record, so we have org.samsin.conversation for the metadata and something to point to, and org.samsin.conversation.part for the individual texts/images/audios etc. And then maybe org.samsin.agent (assistant?) for a named agent, a record that can be updated.
+
+⏺ I think that's better than what I was steering toward, and it dissolves most of the trouble instead of solving it.
+  
+  **What falls out of "each part is a record"**
+  
+  - **No size problem.** A long agent run is many small records, not one that grows past 1 MiB.
+  - **Written as it happens,** for free. Each part is created once and never rewritten.
+  - **The hidden layer gets a home.** Facts about a model call (which model, response ID, usage) sit on the parts it produced.
+  - **It matches where the providers are going.** OpenAI's and Google's newest APIs are flat lists of exactly this kind.
+  - **The turn survives as a word.** Consecutive parts by the same participant are a turn. Derived when reading, never stored.
+  
+  **What it asks for in return**
+  
+  - Every part must say who it's by, since there's no turn to say it.
+  - Order has to live in the parts themselves. That's a decision of its own, and I'll bring it separately.
+  
+  **One naming snag**
+  
+  The style guide warns against having `org.samsin.conversation` as a record and also as a group containing `org.samsin.conversation.part`. Tools and publishing treat the two as separate namespaces, each needing its own DNS entry. Easy to avoid, for example with `org.samsin.conversation` and `org.samsin.part` side by side. Names are yours to pick, and it needn't be settled now.
+  
+  **The agent record, and one thing it can't do alone**
+  
+  A named agent as a record that can be updated is right for what it is: the assistant as it stands today. But an update overwrites, and we need the exact instructions and tool definitions that were in force at each point, both for "from the records alone" and because one provider rejects earlier thoughts otherwise.
+  
+  With flat parts, that has an easy answer I couldn't offer when turns belonged to participants: the setup that was actually sent is itself written into the conversation, as a part, at the point it took effect. Then the agent record is free to change, and each conversation carries its own exact history. Compaction fits the same way, as a part.
+  
+  Do you agree with that division: the agent record is the living definition and may be updated, and what was actually sent to the model is recorded as parts in the conversation?
+
+❯ Yes, that sounds good. _But_ isn't it also possible to link to older versions of records?
+
+⏺ You can link to one, but you can't fetch it, which is the catch.
+  
+  atproto has a "strong reference": a record's address plus the hash of its exact content. It pins a version, and a reader can tell whether what it finds today is still that version. But a PDS keeps only the current version of a record. Once the agent record is updated, the old content is gone, and a strong reference to it tells you "this has changed since" and nothing more. I'm confident of this for ordinary repos. For Spaces I'm inferring it from how their storage is described, and I'll have it checked before we rely on it either way.
+  
+  So the only way to keep an old version readable is to never overwrite it, which is what recording the setup as a part does.
+  
+  The strong reference still earns a small place: the part that records the setup can carry one pointing at the agent record it was taken from. Then a reader knows which agent the snapshot came from and whether that agent has changed since, without the conversation depending on it.
+  
+  So we have, agreed in conversation and not yet in the spec:
+  
+  - A **conversation** record for metadata and for parts to point to.
+  - A **part** record for each piece, by a participant, written once.
+  - An **agent** record, named, long-lived, updatable.
+  - What was actually sent to the model is recorded as parts.
+  
+  The next thing to settle is how the first relates to the third, because the Space question hangs on it.
+  
+  **Does an agent have one ongoing conversation, as Grok Bot does, or many separate conversations?**
+
+❯ I'm leaning many separate. That's how I use AI. Otherwise it gets too crowded in one conversation.
+
+⏺ Many it is. That decides more than it seems to, because it collides with your earlier lean that a Space follows an agent.
+  
+  **If a Space holds all of an agent's conversations**
+  
+  - A PDS can't filter inside a Space. Reading one conversation means paging through every part of every conversation you've ever had with that agent. With parts as records, that's thousands of records to find a few dozen.
+  - Sharing is all or nothing: letting someone into one conversation lets them into all conversations with that agent.
+  - A conversation with two agents has no obvious home.
+  
+  **If each conversation is its own Space**
+  
+  - Listing the parts in the Space gives exactly that conversation, newest first, with no index and no server.
+  - One conversation can later be opened to another person without touching the rest.
+  - Any number of agents can take part, since a part just says who it's by.
+  - The cost: agents can't live inside a conversation's Space, because they outlast it. And a PDS can list your Spaces but returns no titles or dates for them. So there has to be one more Space, a personal one, holding your agent records and a list of your conversations.
+  
+  So the shape I'd propose:
+  
+  - **One home Space per person.** Private. Holds the agent records and the list of conversations. Later, it's the natural place for the rest of the second brain.
+  - **One Space per conversation.** Holds the conversation record and its parts.
+  
+  Your instinct that the agent belongs to the user and has no DID of its own is fully kept: agents live in your home Space, under your DID. What changes is only that conversations aren't filed inside the agent.
+  
+  Does that shape work for you: a home Space for agents and the conversation list, and a Space per conversation?
+
+❯ Can we link between Spaces? I think this sounds a bit off, but I might be wrong about Spaces (I'm pretty new to them). I was thinking one Space per agent makes more sense. I'm not too concerned with the sharing conversations aspect. Could you subagent-research the "filter inside a Space" aspect? That sounds a bit odd to me. A Space is designed to hold a whole Facebook Groups-ish thing, for example.
+
+  (used Agent)
+
+⏺ The research is running. I've asked it to check my claim against the PDS source and the Spaces proposal, and to tell me plainly whether "a PDS cannot filter inside a Space" is accurate, misleading, or wrong. I also added the question about fetching old versions of a record, which I owed you.
+  
+  **Can we link between Spaces?** Yes. A record can hold the address of a record in another Space, or of a Space itself. The reader needs access to both ends to follow the link, and that's the only catch I know of. I've asked the research to confirm there are no others.
+  
+  **On your doubt:** you may well be right, and here is where I suspect the gap is. A Space is indeed built to hold a whole community. But the way an app is expected to read one, as I understand it, is to sync the entire Space into its own database and query there, the same way apps treat public data. The PDS itself only offers "list this collection". So a forum works because the forum app has an index, not because the PDS can answer "give me this thread".
+  
+  That matters to us only because of something we chose: the prototype keeps nothing of its own. If that's the real source of the awkwardness, then the honest options are wider than I presented. A local copy that can always be rebuilt from the records isn't really "state of its own", and with it, one Space per agent would work fine.
+  
+  So I've asked specifically what a client with no backend can do with a large Space, and what keeping such a rebuildable copy would cost. I'll come back when it lands, and I won't push the two-Space shape further until then.
+
+⏺ The research is back, and your instinct was right. My statement was accurate in the narrow sense and misleading in the way that mattered.
+  
+  **What's true**
+  
+  - A PDS has no query for "this conversation's parts". It lists one collection, in key order, and that's all. That part of my claim holds.
+  - But that isn't how a Space is meant to be read. The proposal and the tooling all assume an app **syncs the Space into its own copy and queries there**. A forum works because the app holds an index, exactly as with public data.
+  - That sync path is cheap and designed for it. One call fetches a whole Space repo, and one more asks "what changed since revision X". For 50,000 small records, a full fetch is roughly 15 to 25 MB.
+  - Nothing in the PDS favors many small Spaces over one large one. Cost per write doesn't grow with the size of the Space.
+  
+  So one Space per agent works. The awkwardness came from our own rule, that the prototype keeps nothing, and not from Spaces. I withdraw the two-Space shape as the answer; it was solving a problem I created.
+  
+  **Your other two questions, confirmed**
+  
+  - **Links between Spaces:** yes, a record can point at a record or a Space elsewhere. The reader needs access to both ends.
+  - **Old versions:** not fetchable, in Spaces or in ordinary repos. A link to an old version can only tell you it has changed. So recording what was sent as parts stays necessary.
+  
+  **One new fact that touches the flat-parts decision**
+  
+  Where a PDS enforces rate limits, writes are capped per account across all Spaces: about 1,600 new records an hour and 11,600 a day. A part per record spends that budget faster than a record per turn would. Ordinary use is far below it. A busy day of agents working through long tool chains could reach it. I don't think it changes the decision, but you should make it knowing the number.
+  
+  **What it costs us**
+  
+  The goal says "the prototype keeps nothing of its own". With a Space per agent, the prototype needs a local copy to read one conversation without paging through all of them. A copy that can be deleted at any time and rebuilt from the records doesn't break the spirit of the goal, and check 2 already tests exactly that by starting from an empty home directory. But it does break the letter, and I'd rather amend the words than quietly reinterpret them.
+  
+  Do you want to go with one Space per agent, and amend the goal to say the prototype keeps nothing that can't be rebuilt from the records?
+
+❯ <task-notification>
+  <task-id>aa6d855a57743833c</task-id>
+  <tool-use-id>toolu_01NfudH88haECiJ9UczBcje1</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-samsin--claude-worktrees-cli-prototype/d1c2c4aa-8c4e-49b6-bf57-1697a1b0fd0e/tasks/aa6d855a57743833c.output</output-file>
+  <status>completed</status>
+  <summary>Agent "Research reading within a Space" finished</summary>
+  <note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+  <result>This agent's report was delivered to you as a message from "aa6d855a57743833c" (its SubagentHandback call). Read it there; it is not repeated here.
+  </result>
+  <usage><subagent_tokens>92181</subagent_tokens><tool_uses>26</tool_uses><duration_ms>138916</duration_ms></usage>
+  </task-notification>
+
+❯ Yes. Re. rate limits: that's a PDS rate limit, right? So if we own the PDS, we can set whatever we want?
+
+  (used Read, Edit)
+
+⏺ Yes. It's a setting on the PDS, chosen by whoever runs it, and off unless the operator turns it on. On a PDS we run, we set whatever we like, or nothing.
+  
+  The limit only matters for people on someone else's PDS, most obviously Bluesky's, where we'd live within theirs. Since "for everyone" and "no lock-in" both mean a user can be on any PDS, I'd treat the default numbers as the budget a well-behaved samsin app should fit inside, and not design anything that only works on a PDS we control. A part per record fits that budget for normal use.
+  
+  The goal is amended in the diary: "The prototype keeps nothing that can't be rebuilt from the records."
+  
+  Enough is now agreed that I'd start putting it in the spec, one entry at a time, so it stops living only in this conversation. The first, since the rest hangs off it:
+  
+  > Under a new heading **Data**, as the first entry:
+  >
+  > > **An agent is a named, long-lived assistant that belongs to a person.** It has no account of its own. Each agent has one private Space in the person's account, and everything about that agent lives there, including every conversation with it.
+  
+  Agree to that wording?
+
+❯ Yes
+
+  (used Read, Edit)
+
+⏺ Written to `docs/spec.md`, word for word. It's the first real entry.
+  
+  Next, the one that came from you:
+  
+  > Under **Data**, after the agent entry:
+  >
+  > > **A conversation is made of parts, and each part is its own record.** A part is one piece: some text, an image, audio, video, a file, a tool call, a tool result, or a thought. A part is written once and never changed. There is no stored turn: a turn is a run of consecutive parts by the same participant.
+  
+  Two things in there go slightly beyond what you said, so check them in particular: "written once and never changed", and the last sentence defining a turn.
+  
+  Agree to that wording?
+
+❯ Yes. But conversation rewinding can be necessary. I'm unsure whether that means deleting a part, or "forking" the conversation. Each part could refer to the part just before it, like a log.
+
+  (used Edit)
+
+⏺ Written. And your log idea answers the rewinding question by itself, I think.
+  
+  **If each part names the part before it, rewinding is forking, and nothing has to be deleted.**
+  
+  - To rewind, the next part you write names an earlier part as its predecessor instead of the latest one. The conversation now has two branches from that point.
+  - The abandoned branch stays in the records. You can go back to it, and so can another app.
+  - To read a conversation, start at the newest part of the branch you're on and follow the links back to the beginning.
+  
+  **Why I'd choose that over deleting**
+  
+  - It keeps "written once and never changed" true without exceptions.
+  - It gives us the order of parts for free, and reliably. Record keys can't be trusted for ordering, since the writer picks them and clocks differ between devices.
+  - It's what one provider needs: its thoughts are tied to everything before them, so a history that's been edited in the middle gets rejected, while a branch that shares an untouched beginning doesn't.
+  - Edits and regenerated replies are the same thing as rewinding: a sibling branch.
+  
+  **What deleting is still for**
+  
+  Removing something for good, because the person wants it gone. That's their right over their own data, and it's a different act from rewinding. I'd keep it possible and separate, and decide later what a reader does when a link points at a part that no longer exists.
+  
+  Proposed entry:
+  
+  > Under **Data**, after the conversation entry:
+  >
+  > > **Each part names the part before it.** That chain is the order of the conversation. Rewinding, editing, and regenerating all write a new part that names an earlier one, which starts a branch. Nothing is deleted to do so, and earlier branches stay readable.
+  
+  Agree to that wording?
+
+❯ Yes. And of course, a conversation and all its parts can still be deleted.
+
+  (used Edit)
+
+⏺ Written. And yes, that deserves its own entry so nobody later reads "never changed" as "never removable":
+  
+  > Under **Data**, after the entry on parts naming the part before them:
+  >
+  > > **A person can delete a conversation with all its parts.** Deleting removes it for good, and is a separate act from rewinding.
+  
+  I've kept it to whole conversations, since that's what you said. Deleting a single part from the middle of a conversation is a different question, because it breaks the chain for everything after it, and I'd leave that undecided for now.
+  
+  Agree to that wording?
+
+❯ Yes
+
+  (used Edit)
+
+⏺ Written. Four entries now.
+  
+  Next is who a part is by. This gathers three things you've already said in conversation: the AI's words live in the user's account, every turn is by a persistent participant, and the AI's turn includes its tool results. Plus the model being a detail under the agent, which came out of the Grok Bot discussion.
+  
+  > Under **Data**, after the entry on deleting:
+  >
+  > > **Every part is by a participant: the person, or one of their agents.** A part by an agent is written into the person's account and names the agent. The result of a tool call belongs to the turn of the agent that made the call. The model that produced a part is recorded on the part, and can differ from one part to the next.
+  
+  One thing to check in particular: this makes the agent the participant and the model a property of each part. So if you switch an agent from one model to another mid-conversation, it's still the same participant speaking.
+  
+  Agree to that wording?
+
+❯ Yes. We should maybe talk about what an "agent" is next?
+
+  (used Edit)
+
+⏺ Written. Five entries.
+  
+  Yes, the agent is the right next thing: the spec now leans on the word in three entries and only says that it's named, long-lived, and belongs to a person.
+  
+  What we've established around it so far:
+  
+  - It has a Space of its own, and all its conversations live there.
+  - It's a record that can be updated, the agent as it stands today.
+  - What it was actually told at any moment is preserved in the conversations, not in the agent record.
+  - It isn't tied to a model.
+  
+  What we haven't said is what's in it. And I'd sooner start from your picture than list fields for you to tick off.
+  
+  **When you think of one of your agents, what makes it that agent and not another one?**
+
+❯ Its name, conversations, and memory.
+
+⏺ That's a short list, and what's missing from it is as telling as what's on it: no instructions, no tools, no model.
+  
+  Here's how I read it. Tell me where I'm wrong.
+  
+  - **Name.** The one thing the agent record itself has to hold.
+  - **Conversations.** Not in the agent record. They're the agent's by living in its Space, which the spec already says.
+  - **Memory.** What the agent has learned and been told over time. Also in its Space, later. It's outside this first task, since we scoped the second brain out, but the Space is already the right home for it, so nothing we do now is in its way.
+  
+  That makes the agent record very small for now: little more than a name. I think that's a good sign, not a gap. The agent is its Space and what accumulates there, and the record is just its nameplate.
+  
+  It leaves one thing unplaced: **instructions**. The system prompt is in our goal, and it has to come from somewhere before it gets recorded as a part.
+  
+  - Grok Bot's answer is that there are none as such. You tell the bot its job in conversation, and it keeps lasting rules in its memory.
+  - The usual answer is a field on the agent: "you are a careful code reviewer", edited in a settings screen.
+  
+  Your list suggests the first. If so, in this first task, with no memory yet, the system prompt would simply be whatever the app sends, recorded as a part and belonging to no one in particular.
+  
+  Does an agent have instructions of its own as a field, or do its instructions live in its memory, the way Grok Bot does it?
+
+❯ Instructions live in its memory, but memory is user-editable. Kind of like we do it here in AGENTS.md and the fabrik:memory skill.
+  
+  However, maybe it also makes sense to let it know about the user conversation participant, who could have its own profile. Sort of like what I'm injecting about myself in the fabrik hook that's injecting an about me section in session start.
+
+⏺ Both fit, and the second one matches the layer Grok Bot's users praised most: facts about you that every bot knows, so that no agent has to be introduced to you.
+  
+  **On instructions in memory.** Good, and "user-editable" is the important word. It's the difference between your version and Grok Bot's, where memory is hidden and people complained they couldn't see or correct it. Memory as records in the agent's Space is readable and editable by construction.
+  
+  **On the profile.** One consequence worth seeing now: a profile shared by all your agents can't live in any one agent's Space. So the person needs a private place of their own, beside the agents' Spaces. That's the "home" idea coming back, but for a better reason than the one I gave: it holds what's about you, not an index.
+  
+  **On scope.** Memory and the profile are both the second brain, which we put outside this first task. I'd keep them out of the build and still write down what we've decided about them, since the spec is for what's agreed, not only what's built. In the prototype, the system prompt is then just what the app sends, recorded as a part.
+  
+  The agent entry first:
+  
+  > Under **Data**, replacing nothing, after the entry on participants:
+  >
+  > > **An agent is its name, its conversations, and its memory.** Its instructions are part of its memory, which the person can read and edit. An agent is not tied to a model.
+  
+  Agree to that wording? The profile gets its own entry right after.
+
+❯ Yes
+
+  (used Edit)
+
+⏺ Written. Six entries.
+  
+  The profile:
+  
+  > Under **Data**, after the agent entry:
+  >
+  > > **A person has a profile that all their agents can draw on.** It says who the person is and how they like to work. It is private, and lives in a Space of the person's own, apart from any agent's Space.
+  
+  "Private" is my assumption, not something you said. Your "about me" text is the kind of thing I'd expect you to want kept between you and your agents, and it's distinct from a public profile like the one on Bluesky. If you'd want it public, or want both, say so and I'll reword.
+  
+  Agree to that wording?
+
+❯ Yes, private. The only think I'm unsure of is whether a person can have multiple profiles, but I'm leaning no. One could just have multiple atproto DIDs instead.
+
+  (used Edit)
+
+⏺ Written as agreed. "A profile" already reads as one, without forbidding more, which matches a lean. And I think the lean is sound: a second profile is really a second person as far as your agents are concerned, and a second DID says that honestly, with its own agents and its own Spaces.
+  
+  Seven entries. One thing agreed in conversation is still missing from the spec, and writing it down exposes a small crack in what we already have.
+  
+  **The agreement:** what was actually sent to the model is recorded in the conversation, as parts, so the agent's memory is free to change. Compaction summaries likewise.
+  
+  **The crack:** the spec now says every part is by a participant, and lists what a part can be: text, an image, audio, video, a file, a tool call, a tool result, a thought. Instructions, tool definitions, and summaries aren't on that list, and it isn't obvious who they're by.
+  
+  **How I'd close it:** they're by the agent.
+  
+  - A summary is produced by the model, so it's the agent's in the same way a thought is.
+  - Instructions and tool definitions are the agent stating what it's working with at that point. Since instructions come from its memory, that's literally the agent's own state, written down.
+  
+  Then "every part is by a participant" holds without exception, and the list of kinds just grows.
+  
+  > Under **Data**, after the profile entry:
+  >
+  > > **What an agent is working with is recorded in the conversation.** Its instructions and tool definitions are written as parts by the agent at the point they take effect, and a summary that stands in for earlier history is too. A conversation can then be continued from its own records, even after the agent's memory has changed.
+  
+  If you agree, the list of kinds in the second entry is out of date by three. I'd propose that edit separately, once we know the full list, since tool definitions and summaries may not be the last additions.
+  
+  Agree to that wording?
+
+❯ Re. summary: agreed. Re. tool definitions: not sure. Should they belong to the conversation metadata instead? Since that's a mutable record?
+
+⏺ They can, and thinking it through, I argued for parts more strongly than the facts support. One of my reasons was wrong.
+  
+  **My correction.** I said recording tool definitions in the chain protects earlier thoughts with the provider that ties thoughts to them. It doesn't. Tool definitions and instructions are sent as settings on the request, not as items in the history. When they change, that provider's earlier thoughts lose their footing no matter how we store the change. So that argument falls away, for instructions as much as for tools.
+  
+  **What a mutable conversation record gives you**
+  
+  - It's simple, and it's your original picture: the conversation holds the system prompt and tool definitions.
+  - Continuing from the records still works. The prototype reads the record, sends what's in it, and check 2 passes.
+  - Tool definitions are app plumbing more than conversation content. Keeping them out of the chain keeps the chain to what was said and done.
+  
+  **What it gives up**
+  
+  - History. After an update, you can't see which tools or instructions were in force for older parts. If you rewind to an earlier point, you continue with today's setup, not that day's.
+  
+  I think that's a fair trade for tool definitions. Almost nobody will want to know the exact tool list from forty parts ago, and rewinding with today's tools is arguably what you'd want anyway.
+  
+  By the same reasoning, the instructions as sent would live there too. The lasting history of what an agent was told then belongs to its memory, which is where you've already put instructions. That's a cleaner split than mine: memory is the agent's long story, and the conversation record is just the current working setup.
+  
+  Revised entry:
+  
+  > Under **Data**, after the profile entry:
+  >
+  > > **A conversation has a record of its own that holds its working setup: the instructions and tool definitions as last sent to the model.** It is updated when they change. A summary that stands in for earlier history is a part by the agent.
+  
+  Agree to that wording?
+
+❯ Yes
+
+  (used Edit, Bash ×2)
+
+⏺ The working-setup entry is written, which makes eight.
+  
+  And noted on change. That's how I'd want it too: an entry is the current agreement, not a commitment to be right. The only rule is that a change goes through you the same way an addition does. I saved a memory saying so, **The spec is expected to change as we learn**, so a later session or a builder proposes a change when an entry turns out wrong, and doesn't work around it. I also brought the diary up to date with everything agreed so far.
+  
+  Next entry. This one comes from the provider research, and you haven't weighed in on it yet beyond thought parts being "probably encrypted":
+  
+  > Under **Data**, after the working-setup entry:
+  >
+  > > **A part can carry sealed data from the provider of the model that produced it.** It is kept exactly as received, and sent back only to that provider. Continuing with a different provider leaves it out, and the part's readable content still counts.
+  
+  What it covers: the signatures and encrypted reasoning that each provider hands out and demands back unchanged. It's the same idea as the envelope on your unmerged gai branch.
+  
+  What it commits us to: the readable content of a part must stand on its own. A thought may have nothing readable in it at all, only sealed data, and then another provider simply gets nothing from it. That's the consequence you accepted when we agreed the goal.
+  
+  Agree to that wording?
+
+❯ Yes. And I guess it falls out from that that not every provider gets every part when continuing a conversation. Either that, or switching providers is a conversation fork. I lean the former.
+
+  (used Edit)
+
+⏺ Written. Nine entries.
+  
+  I lean the same way, and I think the former is the only one that keeps the promise. If switching providers forked the conversation, "switch models mid-conversation" would quietly mean "start a copy", and the model you chose would become part of the conversation's shape. With the former, the records are one thing and what a given provider is shown is a view of them.
+  
+  It also reaches a little further than sealed data. Some parts can't be replayed to another provider even in readable form, for example a web search the first provider ran on its own servers. Those have to be shown to the next provider as plain text or left out. The same rule covers both.
+  
+  Worth stating outright, since it's a direct consequence of "freedom to choose":
+  
+  > Under **Data**, after the sealed-data entry:
+  >
+  > > **Changing model or provider continues the same conversation.** It is not a branch. Each provider is sent the parts it can use, in a form it accepts, and the rest are left out. The records stay whole.
+  
+  Agree to that wording?
+
+❯ Yes.
+
+  (used Edit)
+
+⏺ Written. Ten entries.
+  
+  Now the small repair I flagged: the second entry lists what a part can be, and the eighth made a summary a part, so the list is one short. I'd fix it and, in the same sentence, say the list isn't closed. That matters for the Lexicons later, because a closed list can never be extended once published, and an open one can.
+  
+  > In the second entry under **Data**, replace this sentence:
+  >
+  > > A part is one piece: some text, an image, audio, video, a file, a tool call, a tool result, or a thought.
+  >
+  > with:
+  >
+  > > A part is one piece: some text, an image, audio, video, a file, a tool call, a tool result, a thought, or a summary. More kinds can be added later.
+  
+  The rest of the entry stays as it is.
+  
+  Agree to that change?
+
+❯ Yes
+
+  (used Edit)
+
+⏺ Changed. The spec has ten entries and is consistent with itself again.
+  
+  The rules about what the things are and how they relate are mostly in place. Before any file can be written, they need names, and one naming decision comes before the others because it's the hardest to undo.
+  
+  **Should the names carry an experimental marker?**
+  
+  The convention is a `temp` segment, as in `org.samsin.temp.agent`, dropped when the Lexicons are considered stable.
+  
+  - **For it:** it says honestly what these are, to anyone who ever sees one. A Lexicon counts as published the moment someone else builds on it, with or without your blessing, and from then on its constraints can't change. The marker is the accepted way to say "don't".
+  - **Against it:** dropping the marker later is a rename. For ordinary records that means writing them again under the new name. For a Space type it's worse, since the type's name is part of every address in the Space, so every record has to be copied into a new Space. Anything real you've stored by then has to be migrated or left behind.
+  - **What softens both:** nothing is published and everything is private, so nobody can see or adopt these for now, marker or not. And we already agreed the Lexicons may be thrown away.
+  
+  My lean is to use the marker. The first conversations in the prototype are test data on a local PDS that forgets everything anyway, so the rename costs nothing yet. And it keeps the stable names unspent until you've used the design enough to trust it, which is your own rule about standards.
+  
+  Do you want the `temp` marker in the names for now?
+
+❯ Yes, but let's make sure we don't publish anything to public repos or directories until I explicitly accept.
+
+  (used Bash)
+
+⏺ Agreed on both. The names get the `temp` marker, and I saved a memory, **Do not publish Lexicons until Markus explicitly accepts**: no publishing command, no DNS records, no Lexicon records in a public atproto repo, no directory submissions. It says a general go-ahead for other work doesn't count, so a builder can't read permission into "ship it".
+  
+  One thing your sentence could mean that I need to be sure about, because we're close to it. The git repository on GitHub is public. Once Lexicon files exist under `lexicons/` and are committed and pushed, anyone can read them there, and the spec and diary already describe the design in prose. That isn't publishing in the atproto sense: nothing resolves them, no directory lists them, and no PDS knows them. But they would be readable and copyable.
+  
+  Does "public repos" include the GitHub repository, so that Lexicon files stay out of it for now, or did you mean only atproto repos and directories?
+
+❯ Only atproto repos and directories, GitHub is fine. Also, I'll be exporting this conversation and you'll save that as well, so the whole design process is public. That is intentional.
+
+  (used Bash)
+
+⏺ Clear, and I've updated the memory to say so: atproto repos and directories are off limits until you accept, GitHub is fine, and the design process is public on purpose. When your export arrives I'll save and commit it as usual.
+  
+  Then names. Here's the full set the spec implies so far. Your three are in it, with one adjustment.
+  
+  | Thing | Kind | Name |
+  |---|---|---|
+  | The agent's Space | Space type | `org.samsin.temp.space.agent` |
+  | The person's own Space | Space type | `org.samsin.temp.space.person` |
+  | Agent | Record | `org.samsin.temp.agent` |
+  | Conversation | Record | `org.samsin.temp.conversation` |
+  | Part | Record | `org.samsin.temp.part` |
+  | Profile | Record | `org.samsin.temp.profile` |
+  
+  **Three things to notice**
+  
+  - **`part`, not `conversation.part`.** This is the snag from earlier: the style guide warns against a name being both a record and a group with records under it. Side by side avoids it. If you'd rather keep the nesting, the alternative is to make `conversation` purely a group, with `conversation.info` and `conversation.part` inside it.
+  - **The Space types need names of their own.** A name can be a record or a Space type, never both, so the agent's Space can't also be called `org.samsin.temp.agent`. I've put the two Space types in a `space` group to keep them visibly apart from the records.
+  - **"agent", not "assistant".** You wrote "agent (assistant?)" earlier. The spec says agent throughout, so I've followed that. Say so if you'd rather switch, and I'll propose the edits to the spec to match.
+  
+  The last two rows, the person's Space and the profile, are agreed in the spec but outside this first task's build. I've named them now so the set is coherent, and they needn't get files yet.
+  
+  Do you agree to these names, and what would you change?
+
+❯ Is "temp" the usual? I've also seen "alpha", which I prefer. Does it make a difference? Does the style guide or skill say?
+
+⏺ It makes no functional difference, and "alpha" is fine.
+  
+  **What the guide says.** The style guide's sentence is: indicate it in the name, "eg, include `.temp.` or `.unspecced.`". Those are examples, not a rule. They're the two Bluesky uses itself (`com.atproto.temp.*` and `app.bsky.unspecced.*`), which is why they're the ones people recognize. The skill repeats the guide and adds nothing.
+  
+  **What tools do with it.** Nothing, as far as I know. No tool I've read about treats `temp` specially. The only segment with special handling is `internal`, which is a different thing. I haven't verified that against every tool, but nothing in the docs suggests otherwise.
+  
+  **The one consideration.** A reader from the atproto world will recognize `temp` at a glance, and will understand `alpha` just as well. One small caution about "alpha": it implies a "beta" after it, and each such step would be a rename with the migration that comes with it. If you use it, I'd treat it as the single unstable stage, and go straight from `alpha` to the plain names.
+  
+  So, the same set with your preference:
+  
+  | Thing | Kind | Name |
+  |---|---|---|
+  | The agent's Space | Space type | `org.samsin.alpha.space.agent` |
+  | The person's own Space | Space type | `org.samsin.alpha.space.person` |
+  | Agent | Record | `org.samsin.alpha.agent` |
+  | Conversation | Record | `org.samsin.alpha.conversation` |
+  | Part | Record | `org.samsin.alpha.part` |
+  | Profile | Record | `org.samsin.alpha.profile` |
+  
+  Do you agree to these names, and what would you change?
+
+❯ Why does a person need their own space?
+
+⏺ Only because of the profile, and it's a fair question whether that's enough.
+  
+  **The reasoning**
+  
+  - The spec says the profile is private. Private records on atproto have to live in some Space, since anything in the ordinary repo is public.
+  - The spec also says all your agents draw on it. So it belongs to none of them, and putting it in one agent's Space would make that agent special for no reason.
+  - That leaves a Space that is yours and not any agent's.
+  
+  **The alternatives**
+  
+  - **A copy in every agent's Space.** No extra Space, but the copies drift apart, and editing your profile means editing it in as many places as you have agents.
+  - **A public profile.** No Space needed at all. You've said private, so no.
+  - **Not deciding yet.** The profile is outside this first task. Nothing in the prototype reads or writes it.
+  
+  **What else might live there later**
+  
+  Anything that's about you and not about one agent: preferences, facts every agent should know, perhaps a list of your agents with their names so an app can show them without opening each Space. None of that is agreed, and I wouldn't lean on it as justification.
+  
+  So my honest position: the person's Space follows from what the spec says about the profile, but it's the least tested part of the design, and we don't need it to build the prototype. I'd take both of those rows out of the naming question for now and name them when we get to building the profile. The spec entry about the profile can stay as it is, since it only says "a Space of the person's own".
+  
+  Shall I drop the person's Space and the profile from the names for now, leaving the agent's Space, agent, conversation, and part?
+
+❯ No, let's keep it. Sounds reasonable.
+
+⏺ Kept. Then the set is six names, and I'd put them in the spec, since names are exactly the kind of thing that's expensive to change. Your answer was about keeping the two rows, so I'll take agreement on the names from this, not from that:
+  
+  > Under a new heading **Lexicons**, as the first entry:
+  >
+  > > **While they are experimental, the Lexicons are named under `org.samsin.alpha`.** The Space types are `org.samsin.alpha.space.agent` and `org.samsin.alpha.space.person`. The records are `org.samsin.alpha.agent`, `org.samsin.alpha.conversation`, `org.samsin.alpha.part`, and `org.samsin.alpha.profile`. When they are stable, `alpha` is dropped, with no stage in between.
+  
+  Three choices are baked in, each of which you can still change:
+  
+  - `part` beside `conversation`, not nested under it.
+  - The word "agent", not "assistant".
+  - No beta: from `alpha` straight to the plain names.
+  
+  Agree to that wording?
+
+❯ I think parts belong under the conversation. Maybe org.samsin.alpha.conversation.{part,meta}? Subagent-research what e.g. Bluesky does.
+
+  (used Agent)
+
+⏺ Research is running. It's looking at how Bluesky's own Lexicons name a container and its items, what a handful of established projects do, and what the record holding a container's metadata tends to be called.
+  
+  Your shape, `org.samsin.alpha.conversation.{part,meta}`, is valid and avoids the snag, since `conversation` is then only a group and never a record itself. The two things I can already say about it:
+  
+  - **It reads well.** A part visibly belongs to a conversation, which matches how you think about it.
+  - **It has one practical cost later.** Each group of names needs its own DNS entry when Lexicons are eventually published, so `org.samsin.alpha.conversation.*` needs one beside `org.samsin.alpha.*`. That's a one-time chore, not a reason against.
+  
+  I'll hold the naming entry until the findings are in, and then propose it with whichever shape you settle on.
+
+⏺ The naming research is back. Short version: the convention is against nesting, your shape is still legitimate, and `meta` isn't a name anyone uses.
+  
+  **What Bluesky does**
+  
+  Always siblings inside a topical group, never items nested under their container.
+  
+  - A list and its items are `app.bsky.graph.list` and `app.bsky.graph.listitem`. Not `list.item`.
+  - A post and the records that govern it are `app.bsky.feed.post`, `threadgate`, and `postgate`, side by side.
+  - In all of Bluesky's Lexicons, no name is both a record and a prefix of other names.
+  
+  **What others do**
+  
+  The same. standard.site, Leaflet, the community calendar Lexicons, Frontpage, and gel.chat all use flat siblings: `publication` and `document`, `event` and `rsvp`, `post` and `comment`, `conversation` and `message`.
+  
+  **The one precedent for your shape**
+  
+  atproto's own Spaces Lexicons. There the group is the container and a record inside it holds its settings: `com.atproto.space.policy`. So "group as container, with a record inside for its metadata" exists, in the protocol's newest corner.
+  
+  **On `meta`**
+  
+  No established Lexicon has a record called `meta`. Where a container's own record has a name other than the container's, it's `profile`, `declaration`, `policy`, `info`, or `settings`. Most often it simply carries the container's name, which is the sibling shape.
+  
+  **So the two options are**
+  
+  1. **Siblings**, the convention: `org.samsin.alpha.conversation` and `org.samsin.alpha.part`.
+  2. **Nested**, your preference: `org.samsin.alpha.conversation.part`, with the conversation's own record beside it under a name such as `conversation.info`.
+  
+  Both are valid. Nothing breaks either way, and the nested shape costs one extra DNS entry at publishing time.
+  
+  My view: convention is a weak argument here, since you've said taste is the point, and nesting says something true, that a part can't exist without its conversation. If you go nested, I'd pick `info` over `meta`: it's the one word with precedent for exactly this job, in the closest existing design to ours.
+  
+  Which do you want: siblings, or nested with `conversation.part` and `conversation.info`?
+
+❯ <task-notification>
+  <task-id>a68cb793f9c785db0</task-id>
+  <tool-use-id>toolu_01GEA59Fp9RD2K3i6hc897aH</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-samsin--claude-worktrees-cli-prototype/d1c2c4aa-8c4e-49b6-bf57-1697a1b0fd0e/tasks/a68cb793f9c785db0.output</output-file>
+  <status>completed</status>
+  <summary>Agent "Research Lexicon naming for containers" finished</summary>
+  <note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+  <result>This agent's report was delivered to you as a message from "a68cb793f9c785db0" (its SubagentHandback call). Read it there; it is not repeated here.
+  </result>
+  <usage><subagent_tokens>48442</subagent_tokens><tool_uses>10</tool_uses><duration_ms>62786</duration_ms></usage>
+  </task-notification>
+
+❯ I'm unsure about the agent/assistant naming. Assistant reads friendlier.
+
+⏺ I'd switch. "Assistant" is the better word here, for three reasons beyond friendliness.
+  
+  - **It fits who it's for.** You want this to be for everyone. "Agent" is our industry's word of the year. "Assistant" is what a person would call the thing unprompted.
+  - **"Agent" is already taken on atproto.** In the SDKs, an agent is the object an app uses to talk to a PDS on a user's behalf. An `agent` record next to code full of agents of that other kind will confuse every developer who touches it.
+  - **It names the relationship, not the mechanism.** That they act on their own, use tools, and work in loops is how they operate. What they are to the person is an assistant. The name on a record that lasts should be the second.
+  
+  The one thing "assistant" collides with is the provider APIs, where it's the name of the model's role in a chat. Our design has no roles, only participants, so that collision stays in the code that talks to providers and never reaches the records.
+  
+  It also doesn't cost you the word "agent" in conversation. The spec can say what an assistant is, and we can still describe them as working as agents.
+  
+  The change would touch the spec in six of its ten entries, wherever "agent" appears, plus the names: `org.samsin.alpha.assistant` and `org.samsin.alpha.space.assistant`. If you say yes, I'll show you each changed sentence before writing anything, since rewording an entry needs your agreement like any other change.
+  
+  Do you want to switch from "agent" to "assistant" throughout?
+
+❯ Yes. And also, conversation.part and conversation.info
+
+  (used Read)
+
+⏺ Both noted. The word change first, since the names depend on it. It's one change, the same word in five entries, and a real rewording in only one of them. The first entry can't just swap the word, because it would read "an assistant is a named, long-lived assistant".
+  
+  > In **Data**, the first entry becomes:
+  >
+  > > **An assistant is named, long-lived, and belongs to a person.** It has no account of its own. Each assistant has one private Space in the person's account, and everything about that assistant lives there, including every conversation with it.
+  >
+  > The fifth:
+  >
+  > > **Every part is by a participant: the person, or one of their assistants.** A part by an assistant is written into the person's account and names the assistant. The result of a tool call belongs to the turn of the assistant that made the call. The model that produced a part is recorded on the part, and can differ from one part to the next.
+  >
+  > The sixth:
+  >
+  > > **An assistant is its name, its conversations, and its memory.** Its instructions are part of its memory, which the person can read and edit. An assistant is not tied to a model.
+  >
+  > The seventh:
+  >
+  > > **A person has a profile that all their assistants can draw on.** It says who the person is and how they like to work. It is private, and lives in a Space of the person's own, apart from any assistant's Space.
+  >
+  > And in the eighth, only the last sentence changes:
+  >
+  > > A summary that stands in for earlier history is a part by the assistant.
+  
+  Nothing else in those entries changes, and the other five entries don't mention the word.
+  
+  Agree to these rewordings? The names entry, with `conversation.part` and `conversation.info`, comes right after.
+
+❯ Yes
+
+  (used Bash)
+
+⏺ Done. The spec says "assistant" throughout, and no "agent" is left in it. `AGENTS.md` and the diary still use the old word in places where they describe what was said at the time, which I'll leave as history.
+  
+  Now the names, with both of your choices in:
+  
+  > Under a new heading **Lexicons**, as the first entry:
+  >
+  > > **While they are experimental, the Lexicons are named under `org.samsin.alpha`.** The Space types are `org.samsin.alpha.space.assistant` and `org.samsin.alpha.space.person`. The records are `org.samsin.alpha.assistant`, `org.samsin.alpha.conversation.info`, `org.samsin.alpha.conversation.part`, and `org.samsin.alpha.profile`. When they are stable, `alpha` is dropped, with no stage in between.
+  
+  `conversation` is now only a group, holding `info` for the conversation's own record and `part` for its pieces.
+  
+  Agree to that wording?
+
+❯ Does app.bsky.feed hold anything or is that just a group?
+
+⏺ Just a group. There is no `app.bsky.feed` record or definition of any kind. The name exists only as the prefix of the things inside it: the records `post`, `like`, `repost`, `generator`, `threadgate`, and `postgate`, the shared definitions in `app.bsky.feed.defs`, and the queries such as `getTimeline`.
+  
+  That's the pattern across all of Bluesky's Lexicons: the research scanned every record name and found none that is also a prefix of another.
+  
+  So `org.samsin.alpha.conversation` as a pure group, holding `info` and `part`, has the same structure as `app.bsky.feed` holding `post` and `like`. The only difference from Bluesky's habit is what the group stands for: theirs are topics (feed, graph, actor), and yours is a thing (a conversation), which is what atproto's own Spaces Lexicons do with `com.atproto.space`.
+  
+  The naming entry is still open:
+  
+  > Under a new heading **Lexicons**, as the first entry:
+  >
+  > > **While they are experimental, the Lexicons are named under `org.samsin.alpha`.** The Space types are `org.samsin.alpha.space.assistant` and `org.samsin.alpha.space.person`. The records are `org.samsin.alpha.assistant`, `org.samsin.alpha.conversation.info`, `org.samsin.alpha.conversation.part`, and `org.samsin.alpha.profile`. When they are stable, `alpha` is dropped, with no stage in between.
+  
+  Agree to that wording?
+
+❯ Yes.
+
+  (used Bash)
+
+⏺ Written. The spec now has ten entries under **Data** and one under **Lexicons**, and the prose layer covers everything we need to start on the files themselves.
+  
+  **Where we are**
+  
+  - Agreed and in the spec: what an assistant is, its Space, conversations as chains of part records, branching, deleting, participants, the profile, the working setup, sealed provider data, changing providers, and the names.
+  - Agreed and in the diary: the goal and the seven checks.
+  - Not yet started: the Lexicon files, field by field. Six of them, of which four are needed for the prototype: the assistant's Space type, `assistant`, `conversation.info`, and `conversation.part`.
+  - Independent of all that: a builder could already prove the local PDS setup works, since that needs no Lexicons of ours.
+  
+  **What's unsaved**
+  
+  Everything since the first commit exists only in my worktree: the spec entries, the diary with four steps, and three memories and the Lexicon rule in `AGENTS.md`. That's a lot of agreed design sitting in uncommitted files.
+  
+  Want me to commit the spec, the diary, and `AGENTS.md` on the `worktree-cli-prototype` branch and push that branch to GitHub?
