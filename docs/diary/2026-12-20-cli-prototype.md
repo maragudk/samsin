@@ -690,3 +690,77 @@ The rules the schema cannot express and an app must check: a part has clear cont
 Tests for the part and the persona, by a fresh builder. The Go validator needs atproto's definition of a strong link available offline.
 
 Which branch of a conversation is current. The caching experiments. The decisions waiting before the prototype's builder starts: a Node script to start a local PDS for the automated checks, and how the prototype reaches the models.
+
+## Step 10: Tests for the part and the persona, and the part's rules
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-part-tests/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Make `make test` pass again by bringing the suite up to the same standard for `org.samsin.alpha.conversation.part` and `org.samsin.alpha.persona` as for the first three record types: offline resolution of `com.atproto.repo.strongRef`, example records, record cases, planted faults, Hegel properties where there is a real property, and a separate check for the three rules the part states in prose. Change no Lexicon and not the spec.
+**Inferred intent:** Every constraint Markus agreed in the two new files is guarded by a test, and the prototype gets the check it calls before writing a part.
+
+### What I did
+
+Added the package `/atprotolex/`, which embeds atproto's `com.atproto.repo.strongRef` Lexicon, copied unmodified from the atproto repository at commit `3cacbcf`, with its licence (`/atprotolex/LICENSE.txt`) and a README naming the source. `atprotolex.AddTo(catalog)` adds every embedded Lexicon the catalog has no definition of yet. `lexicons.NewValidator` and `lexicons.NewValidatorFromDir` both call it after loading samsin's files, so a directory that holds its own copy of an atproto Lexicon uses that copy. Nothing new is under `/lexicons/`, and `make lint-lexicons` still lints only samsin's files.
+
+Wrote eight example parts under `/examples/org.samsin.alpha.conversation.part/`, `01-message.json` to `08-message.json`, which tell one conversation about the allotment: a person's question, their photo of seed packets (clear content as an `image/jpeg` blob), a thought with only opaque text, two tool calls in parallel (`get_frost_dates` with text arguments, `look_up_sowing_windows` with arguments as an `application/json` blob), their results in the other order (the second call's result first, and failed), and the answer with clear text and an opaque `application/octet-stream` blob. Every address is an `at:space/` address in one made-up assistant Space, the record keys are TIDs that decode to each record's `createdAt`, and every content hash in a strong link is the real DAG-CBOR CID of the example it names. A generator in the scratchpad wrote them; it is not committed. Added `/examples/org.samsin.alpha.persona/persona.json` ("Robin").
+
+Extended `/lexicons/lexicons_test.go`: the persona in every assistant-style case, the Devanagari test, and the two-limit property; 120 part cases (each required field missing, addresses of both kinds and six non-addresses, every strong link without `uri`, without `cid`, with a malformed one, a CIDv0, or as a bare address, the four kinds, both forms in both content fields, the 256 and 20,480 byte limits at and one over, `failed` true, false, absent, and four non-booleans, blobs of nine MIME types, an empty and an absent MIME type, and what the open unions do with a `$type` they do not list); Hegel properties for a tool's name and for text in both content fields; a test that pins every record and Space type's `key` and the refs of the three unions; a test that the part examples form one chain, with every link naming an example by address and content hash, a result's call an earlier tool call with the same model and participant, and the person's parts naming `brain` from `human`; and the planted-fault test now plants faults in `strongRef.json` too and drops blob `accept` lists. `notYetWritten` is gone.
+
+Added `/lexicons/rules.go` with `lexicons.CheckRules(nsid, record)`, which checks the part's three prose rules and nothing else, and `/lexicons/rules_test.go`. Saved `/docs/research/open-unions-and-strong-links-2026-12-21.md`.
+
+### Why
+
+The rules in the descriptions bind samsin's own writes, but another app's validator only knows the schema, so a caller has to be able to tell the two apart. A separate function makes that plain: `Validate` says what every validator says, and `CheckRules` says what only samsin checks.
+
+### What worked
+
+Real content hashes in the examples. The chain test recomputes them, so changing a word in `03-thought.json` fails with "04-tool-call.json: the content hash in parent", and the examples cannot drift out of step with each other.
+
+Running every record case through `goat lex validate -c lexicons` as well: all 203 gave the same verdict as the Go validator, with the network allowed.
+
+The planted-fault test needed little extension. The part uses only `required`, `max*`, and `format`, which it already planted, plus a blob `accept` list. 24 new faults (15 in the part, 5 in the persona, 4 in the strong link), and every one is caught.
+
+Checking the new properties' teeth in a throwaway test against a copy with each limit raised by one: Hegel failed both and shrank to 20,481 and 257 bytes.
+
+### What didn't work
+
+`goat` cannot validate a part offline. Under `sandbox-exec -p '(version 1)(allow default)(deny network*)'`, `goat lex validate -c lexicons examples/org.samsin.alpha.conversation.part/06-tool-result-failed.json` fails with "error: NSID resolution mechanism failed: lookup _lexicon.repo.atproto.com on [fd7a:115c:a1e0::53]:53: dial udp [fd7a:115c:a1e0::53]:53: connect: operation not permitted". It fetches `com.atproto.repo.strongRef` over DNS and HTTPS each time.
+
+The first `CheckRules` decoded `kind.call` as a strong link for every kind. Three reviewers found that a kind the schema does not know with `"call": "local-id"` was then rejected with "error parsing record: json: cannot unmarshal JSON string into Go lexicons.strongRef within "/kind/call"", though `Validate` accepts it. It now reads `call` only in a tool result.
+
+My test that `CheckRules` matches field names case-sensitively passed for the wrong reason: `json.Marshal` sorts map keys, so `"By"` came before `"by"` and a case-insensitive decoder would have been overwritten by the right one. The test now writes the wrong-case field last and expects a rejection.
+
+The first story asked for a 21-day frost forecast in December and got a last frost in April. It now asks for the allotment's average frost dates.
+
+### What I learned
+
+An open union in indigo is looser than it looks. A listed `$type` is checked; any other `$type` that a loaded Lexicon defines is checked against that definition, listed or not (so `kind` can be the `#text` form); one that nothing defines is accepted without a check, unless `lexicon.StrictRecursiveValidation` is passed. A misspelt `#toolcall`, or the short form `#toolCall`, passes without a `name`. goat behaves the same. Removing a ref from an open union changes no verdict, so the refs are now pinned by a written-out table instead.
+
+`accept: ["*/*"]` accepts any non-empty MIME type, even "not a MIME type", and rejects an empty one, which no `accept` at all would let through.
+
+`encoding/json/v2` is in Go 1.27 and matches names case-sensitively, which `CheckRules` relies on so that a field such as `By` that the schema ignores cannot decide a rule.
+
+### What was tricky
+
+The set-level example test wants one example with only the required fields, but a part with only the required fields breaks the rule that it has content. The minimal example for the part is the required fields plus `clearContent`, and the test says why. "Every field" cannot be one part either, so for a record type with unions the examples together must show every field, every choice in each union, and every field of each choice.
+
+Planting faults in the strong link needed a way to swap the embedded copy for a broken one. That is why `atprotolex.AddTo` skips a Lexicon the catalog already has: the planted-fault test writes the broken copy into the directory.
+
+### What warrants review
+
+`lexicons.CheckRules` in `/lexicons/rules.go`: it accepts any record key under the right collection, so `…/org.samsin.alpha.persona/3n56a…` passes as `by` though a persona's key is always `self`. Checking keys would be a fourth rule, which the brief ruled out.
+
+The examples, which are documentation for other apps. The answer in `08-message.json` and the failed lookup in `06-tool-result-failed.json` are made up.
+
+Run `make test` and `make lint-lexicons`; both pass.
+
+### Future work
+
+The record `key` of a record is not validated anywhere, since `Validate` takes no record key; the new test only pins what the files say. The prototype's write path should check the key it writes under.
+
+The TODO item "Where does `com.atproto.repo.strongRef` come from when validating offline?" is answered by `/atprotolex/` and can be removed.
+
+Markus's decisions on what the open unions mean for samsin: whether samsin's own `Validate` should pass `StrictRecursiveValidation`, and so reject kinds it does not know.
