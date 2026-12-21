@@ -170,6 +170,9 @@ func TestValidator_Validate(t *testing.T) {
 		{partNSID, "text of the clear content", 20480, func(s string) map[string]any {
 			return with(answer, "clearContent", map[string]any{"$type": partNSID + "#text", "text": s})
 		}, 500},
+		{partNSID, "text of the opaque content", 20480, func(s string) map[string]any {
+			return with(answer, "opaqueContent", map[string]any{"$type": partNSID + "#text", "text": s})
+		}, 500},
 	} {
 		t.Run(fmt.Sprintf("accepts %v %v exactly when within %v bytes", f.nsid, f.field, f.maxBytes), func(t *testing.T) {
 			hegel.Test(t, func(ht *hegel.T) {
