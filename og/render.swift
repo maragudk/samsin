@@ -1,6 +1,6 @@
 // Renders an HTML card to a PNG of an exact pixel size with WebKit.
 //
-// Usage: swift og/render.swift og/card.html site/og.png
+// Usage: swift render.swift <input.html> <output.png>
 //
 // The page is rendered at twice the target size and scaled down, so text and
 // thin strokes are smooth at the final size whatever the screen's scale.
@@ -16,9 +16,6 @@ guard args.count == 3 else {
   FileHandle.standardError.write("usage: swift render.swift <input.html> <output.png>\n".data(using: .utf8)!)
   exit(2)
 }
-let input = URL(fileURLWithPath: args[1]).standardizedFileURL
-let output = URL(fileURLWithPath: args[2]).standardizedFileURL
-
 func fail(_ message: String) -> Never {
   FileHandle.standardError.write("render: \(message)\n".data(using: .utf8)!)
   exit(1)
@@ -26,6 +23,13 @@ func fail(_ message: String) -> Never {
 
 final class Renderer: NSObject, WKNavigationDelegate {
   let view = WKWebView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+  let input: URL
+  let output: URL
+
+  init(input: URL, output: URL) {
+    self.input = input
+    self.output = output
+  }
 
   func start() {
     view.navigationDelegate = self
@@ -34,7 +38,8 @@ final class Renderer: NSObject, WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     // Wait for fonts before taking the picture.
-    webView.evaluateJavaScript("document.fonts.ready.then(() => true)") { _, _ in
+    webView.callAsyncJavaScript("await document.fonts.ready", arguments: [:], in: nil, in: .page) { result in
+      if case .failure(let error) = result { fail("fonts: \(error.localizedDescription)") }
       let config = WKSnapshotConfiguration()
       config.rect = NSRect(x: 0, y: 0, width: width, height: height)
       config.snapshotWidth = NSNumber(value: width * 2)
@@ -48,6 +53,10 @@ final class Renderer: NSObject, WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
     fail("load: \(error.localizedDescription)")
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    fail("the web content process ended unexpectedly")
   }
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -77,6 +86,8 @@ final class Renderer: NSObject, WKNavigationDelegate {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
-let renderer = Renderer()
+let renderer = Renderer(
+  input: URL(fileURLWithPath: args[1]).standardizedFileURL,
+  output: URL(fileURLWithPath: args[2]).standardizedFileURL)
 renderer.start()
 app.run()
