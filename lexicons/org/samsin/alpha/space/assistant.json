@@ -1,0 +1,18 @@
+{
+  "lexicon": 1,
+  "id": "org.samsin.alpha.space.assistant",
+  "defs": {
+    "main": {
+      "type": "space",
+      "description": "The private Space of one assistant. It holds the assistant's own record, the models it has used, and every conversation with it.",
+      "key": "tid",
+      "title": "Assistant",
+      "collections": [
+        "org.samsin.alpha.assistant",
+        "org.samsin.alpha.model",
+        "org.samsin.alpha.conversation.meta",
+        "org.samsin.alpha.conversation.part"
+      ]
+    }
+  }
+}
