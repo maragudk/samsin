@@ -2,6 +2,7 @@ package lexicons_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ func TestCheckRules(t *testing.T) {
 	t.Run("accepts every example record", func(t *testing.T) {
 		paths, err := filepath.Glob(filepath.Join(examplesDir, "*", "*.json"))
 		is.NotError(t, err)
+		is.True(t, len(paths) > 0, "no example records found")
 		for _, path := range paths {
 			b := readFile(t, path)
 			is.NotError(t, lexicons.CheckRules(filepath.Base(filepath.Dir(path)), b), path)
@@ -48,11 +50,13 @@ func TestCheckRules(t *testing.T) {
 		is.True(t, lexicons.CheckRules(partNSID, []byte(`not json`)) != nil)
 	})
 
+	// The field in another case comes last, so that a decoder that matched names in any case would take it.
 	t.Run("reads only the fields as named, not in another case", func(t *testing.T) {
-		record := with(readExample(t, partNSID, "01-message.json"), "By", spaceAddress(modelNSID, "3n56a46uu422b"))
+		record := with(readExample(t, partNSID, "01-message.json"), "by", spaceAddress(modelNSID, "3n56a46uu422b"))
 		b, err := json.Marshal(record)
 		is.NotError(t, err)
-		is.NotError(t, lexicons.CheckRules(partNSID, b))
+		b = append(b[:len(b)-1], fmt.Sprintf(`, "By": %q}`, spaceAddress(personaNSID, "self"))...)
+		is.True(t, lexicons.CheckRules(partNSID, b) != nil, "by in another case was read")
 	})
 }
 
@@ -151,12 +155,17 @@ func ruleCases(t *testing.T) []ruleCase {
 		reject("a tool result's call as the address of "+other, withCall(spaceAddress(other, "3n56a6dk4m22b")))
 	}
 	reject("a tool result's call as the address of an account", withCall("at://did:plc:k3m7q2xw5vjd4nrf6tyhb2lc"))
+	reject("a tool result's call as the address of the collection, not a record in it", withCall(strings.TrimSuffix(spaceAddress(partNSID, "x"), "/x")))
 
 	// Only a tool result has a call to check. A kind the schema does not know is not checked, whatever it holds.
 	accept("a call in a kind the schema does not know, whatever it names", with(result, "kind", map[string]any{
 		"$type": partNSID + "#summary",
 		"call":  strongRef(spaceAddress(modelNSID, "3n56a46uu422b")),
 	}))
+	for _, call := range []any{"local-id", 42, map[string]any{"uri": 42}, []any{"a", "b"}} {
+		accept(fmt.Sprintf("a call of %#v in a kind the schema does not know", call), with(result, "kind", map[string]any{"$type": "com.example.kind", "call": call}))
+		accept(fmt.Sprintf("a call of %#v in a message, which has no such field", call), with(message, "kind", map[string]any{"$type": partNSID + "#message", "call": call}))
+	}
 
 	return cases
 }

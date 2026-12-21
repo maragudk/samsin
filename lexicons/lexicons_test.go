@@ -344,6 +344,50 @@ func TestLexicons(t *testing.T) {
 		}
 	})
 
+	// The keys and the choices in each union are written out here, as the limits are in [recordCases], because no record
+	// case catches a change to them: Validate is given no record key, and an open union accepts any member whose $type
+	// no loaded Lexicon defines, and checks one that a loaded Lexicon defines against that definition, listed or not.
+	t.Run("every record and Space type has the agreed key, and every union the agreed choices", func(t *testing.T) {
+		keys := map[string]string{
+			"org.samsin.alpha.space.assistant": "tid",
+			assistantNSID:                      "literal:self",
+			personaNSID:                        "literal:self",
+			modelNSID:                          "tid",
+			conversationMetaNSID:               "tid",
+			partNSID:                           "tid",
+		}
+		unions := map[string][]string{
+			partNSID + " kind":          {"#message", "#thought", "#toolCall", "#toolResult"},
+			partNSID + " clearContent":  {"#text", "#blob"},
+			partNSID + " opaqueContent": {"#text", "#blob"},
+		}
+
+		catalog := newCatalog(t, "org")
+		var ids []string
+		found := map[string][]string{}
+		for _, f := range files {
+			ids = append(ids, f.id)
+			main := f.raw["defs"].(map[string]any)["main"].(map[string]any)
+			is.Equal(t, any(keys[f.id]), main["key"], f.id+" key")
+
+			record, ok := resolveMain(t, catalog, f.id).(lexicon.SchemaRecord)
+			if !ok {
+				continue
+			}
+			for name, def := range record.Record.Properties {
+				if union, ok := def.Inner.(lexicon.SchemaUnion); ok {
+					found[f.id+" "+name] = union.Refs
+					is.True(t, union.Closed == nil, f.id+" "+name+" is closed")
+				}
+			}
+		}
+		is.EqualSlice(t, slices.Sorted(maps.Keys(keys)), slices.Sorted(slices.Values(ids)))
+		is.EqualSlice(t, slices.Sorted(maps.Keys(unions)), slices.Sorted(maps.Keys(found)))
+		for name, refs := range unions {
+			is.EqualSlice(t, refs, found[name], name)
+		}
+	})
+
 	// A record type whose fields are all plain has one example with every field. One with a union field cannot show
 	// every choice in one record, so its examples together show every field, every choice in each union, and every
 	// field of each choice.
@@ -482,7 +526,18 @@ func TestLexicons(t *testing.T) {
 			kind := part["kind"].(map[string]any)
 			if call, ok := kind["call"].(map[string]any); ok {
 				checkLink(path, "call", call["uri"].(string), call["cid"].(string), partNSID)
+				callPath := filepath.Join(examplesDir, byAddress[call["uri"].(string)])
+				is.True(t, slices.Index(paths, callPath) < i, path+": the call comes after its result")
+				callPart := readJSON(t, callPath)
+				is.Equal(t, any(partNSID+"#toolCall"), callPart["kind"].(map[string]any)["$type"], path+": the call is not a tool call")
+				is.Equal(t, callPart["model"].(map[string]any)["uri"], model["uri"], path+": the result names another model than its call")
+				is.Equal(t, callPart["by"], part["by"], path+": the result is by another participant than its call")
 			}
+
+			// A part by the person names their model, brain from human, and a part by the assistant another.
+			modelExample := readJSON(t, filepath.Join(examplesDir, byAddress[model["uri"].(string)]))
+			isPerson := filepath.Dir(byAddress[part["by"].(string)]) == personaNSID
+			is.Equal(t, isPerson, modelExample["provider"] == "human", path+": by and model disagree about who wrote it")
 		}
 	})
 
@@ -759,18 +814,21 @@ func partCases(t *testing.T) []recordCase {
 	for _, mimeType := range []string{"image/jpeg", "image/png", "audio/ogg", "video/mp4", "application/json", "text/markdown", "application/pdf", "application/x-seed-catalogue", "not a MIME type"} {
 		accept("a blob of "+mimeType, with(answer, "clearContent", blobForm(mimeType)))
 	}
-	reject("a blob without a MIME type", with(answer, "clearContent", blobForm("")))
+	reject("a blob with an empty MIME type", with(answer, "clearContent", blobForm("")))
+	noMIMEType := blobForm("image/png")
+	noMIMEType["blob"] = without(noMIMEType["blob"].(map[string]any), "mimeType")
+	reject("a blob without a MIME type", with(answer, "clearContent", noMIMEType))
 
-	// The unions are open, so that kinds and forms can be added later. A $type that the catalog cannot resolve is
-	// accepted without being checked, whether it is a new kind, another app's, or a misspelt one. A $type that it can
-	// resolve is checked against that definition, whether or not the union lists it.
+	// The unions are open, so that kinds and forms can be added later. A $type that no loaded Lexicon defines is
+	// accepted without being checked, whether it is a new kind, another app's, or a misspelt one. A $type that a loaded
+	// Lexicon defines is checked against that definition, whether or not the union lists it.
 	accept("a kind the schema does not know", with(answer, "kind", map[string]any{"$type": partNSID + "#summary"}))
 	accept("a kind of another app", with(answer, "kind", map[string]any{"$type": "com.example.kind", "anything": 42}))
 	accept("a misspelt tool call without name", with(answer, "kind", map[string]any{"$type": partNSID + "#toolcall"}))
 	accept("a tool call without name, with $type in the short form", with(answer, "kind", map[string]any{"$type": "#toolCall"}))
 	accept("a kind that is the text form", with(answer, "kind", textForm("Sow broad beans in March.")))
 	reject("a kind that is the text form without text", with(answer, "kind", without(textForm(""), "text")))
-	reject("a kind that is a record type", with(answer, "kind", map[string]any{"$type": assistantNSID}))
+	reject("a kind that is a record type, even a whole valid record", with(answer, "kind", readExample(t, assistantNSID, "assistant.json")))
 	reject("a kind without $type", with(answer, "kind", map[string]any{"name": "get_frost_forecast"}))
 	reject("a kind with $type as a number", with(answer, "kind", map[string]any{"$type": 42}))
 	accept("clear content of a form the schema does not know", with(answer, "clearContent", map[string]any{"$type": partNSID + "#video"}))

@@ -11,7 +11,7 @@
   },
   "clearContent": {
     "$type": "org.samsin.alpha.conversation.part#text",
-    "text": "Found these in the shed. Which of them can still go in this March?"
+    "text": "Found these in the shed. Which of them can I sow in March?"
   },
   "createdAt": "2026-12-21T09:32:10.000Z"
 }
