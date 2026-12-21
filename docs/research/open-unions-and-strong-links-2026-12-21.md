@@ -34,6 +34,8 @@ goat gives the same verdict as indigo on every case below (verified, with the ne
 
 Unknown forms of `clearContent` and `opaqueContent` behave the same way: `#video` and `com.example.sealed` are accepted.
 
+**The two disagree where goat can fetch a Lexicon that the Go validator does not have.** goat resolves an unknown `$type` over the network, so it rejects `{"$type": "app.bsky.feed.post"}` as a kind ("unhandled schema type: lexicon.SchemaRecord"), while samsin's `Validate`, which has only samsin's Lexicons and the strong link, accepts it unchecked (both verified). Which verdict a validator gives for another app's `$type` depends on which Lexicons it has, and for goat on whether it is online.
+
 What follows (inference from the above, verified only for indigo and goat):
 
 - **A kind added later is accepted by a validator that predates it**, unchecked. So "more kinds can be added later" holds for these validators: an older app accepts a part of a new kind, and has to decide for itself what to do with a kind it does not know.
