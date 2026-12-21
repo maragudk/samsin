@@ -1,4 +1,4 @@
-Conversation trace saved by fabrik on request, 2026-12-21 11:04 UTC. Session d1c2c4aa-8c4e-49b6-bf57-1697a1b0fd0e.
+Conversation trace saved by fabrik on request, 2026-12-21 12:08 UTC. Session d1c2c4aa-8c4e-49b6-bf57-1697a1b0fd0e.
 
 ❯ /model
 
@@ -1282,3 +1282,323 @@ Conversation trace saved by fabrik on request, 2026-12-21 11:04 UTC. Session d1c
   Everything since the first commit exists only in my worktree: the spec entries, the diary with four steps, and three memories and the Lexicon rule in `AGENTS.md`. That's a lot of agreed design sitting in uncommitted files.
   
   Want me to commit the spec, the diary, and `AGENTS.md` on the `worktree-cli-prototype` branch and push that branch to GitHub?
+
+❯ yes, along with the trace
+
+  (used Bash ×4)
+
+⏺ Committed and pushed to `worktree-cli-prototype` on GitHub. It took two commits, because my first attempt left the trace in `drafts/`, so the second moves it:
+  
+  - `6d73bd9` Add first design rules, task diary, and kickoff conversation
+  - `866603a` Move kickoff conversation out of drafts
+  
+  The trace is at `docs/conversations/2026-12-20-kickoff-and-lexicon-design.txt`, saved as a new file since it's the first export of this conversation. I checked it for your email address and for credentials before pushing to a public repo, and found neither. `main` is untouched, and nothing is merged.
+  
+  Two things can move from here, and they don't depend on each other:
+  
+  - **The Lexicon files**, field by field, with you. Four are needed for the prototype. I'd start with the smallest, the assistant's Space type, to settle the conventions on something simple before `conversation.part`, which is where the real decisions are.
+  - **Proving the local PDS setup.** Everything we know about Spaces on a local PDS comes from reading source, not from running it. A builder can check it for real now, using a throwaway record type of its own, so no Lexicon of ours is involved: start a local PDS, create a private Space with a password login, write and read back a record and an image. If any of that fails, we want to know before the design leans on it further.
+  
+  The second runs in its own tab and needs nothing from you until it reports, so we can carry on with the files meanwhile.
+  
+  Want me to start a builder on proving the local PDS setup?
+
+❯ Also, when we subagent-research, that should be kept in docs/research/ like we do in ../s4ql
+
+  (used Bash ×3, Agent)
+
+⏺ Both done.
+  
+  **Research.** I looked at how s4ql does it: one note per topic in `docs/research/`, with who asked, when, why, and the findings with their sources. I've written the rule into `AGENTS.md`, and a sub-agent is now turning the six research reports from this session into notes there, keeping every finding, source, and confidence marker as reported:
+  
+  - Spaces on a local PDS
+  - Provider conversation formats, and what gai can carry
+  - Prior art on atproto, with my reading of gel.chat's raw files added
+  - Grok Bot
+  - Reading within a Space
+  - Lexicon naming
+  
+  It's also copying the raw gel.chat and Languid Lexicon files into `docs/research/prior-art/`, since they currently sit in a scratch directory that won't survive a reboot. I'll review the notes when they're written, before anything is committed.
+  
+  **Memory.** Saved **Markus's email address is public**: no scrubbing it from exports, diary, or research, and no checking for it before a push. I limited it to files in this repository, since that's what you were responding to. It doesn't cover sending the address to outside services, which I'd still ask about.
+  
+  The `AGENTS.md` changes are uncommitted for now and will go in with the research notes.
+  
+  Still open from before: want me to start a builder on proving the local PDS setup?
+
+❯ We could also use https://pds.rip ?
+
+  (used Agent)
+
+⏺ Possibly. I don't know pds.rip well enough to say, so I'm having it looked up instead of guessing: who runs it, whether it's on the live network or isolated, how accounts and data lifetime work, whether its PDS version supports Spaces, and whether it accepts password logins.
+  
+  What would decide it, once the answers are in:
+  
+  - **If it supports Spaces and password logins,** it would spare the builder the heavy local setup, which starts half a dozen services to get one PDS. Conversations would also outlive a restart of your machine, which the local dev environment doesn't give us.
+  - **If it's on the live network,** that changes one thing in our goal. We put the live network out of scope and said "a real PDS run locally". Private Space data never reaches relays, so the practical exposure is small, but the account and its DID would be real and public, and whoever runs the PDS can read what's stored there. Spaces are access control, not encryption.
+  - **Either way, the automated checks still want something disposable and local,** so they can run anywhere without depending on someone else's server being up.
+  
+  So my guess at the outcome is "both": local for the checks an agent runs, and pds.rip, if it fits, for your own trial. But that's a guess until the lookup lands.
+
+  (used Bash)
+
+⏺ The lookup is back, and my guess holds: useful for your own trial, not a replacement for a local PDS in the automated checks. The findings are saved in `docs/research/pds-rip-2026-12-21.md`. Nothing was created or logged into, so everything about how it behaves once signed in is unconfirmed.
+  
+  **What pds.rip is**
+  
+  - A sandbox PDS: "Accounts are issued on request and destroyed on schedule." The operator isn't named.
+  - It's on the live network. Their own words: "This is the real AT Protocol network, not a testnet."
+  - It says it runs Spaces, and its health endpoint shows a Spaces block. It's a pre-release build "updated without notice", with a version number that differs from the reference PDS, so whether its Space methods behave the same is something to test, not assume.
+  - Password logins appear to be served.
+  
+  **How accounts work**
+  
+  - You sign in on their dashboard with your existing atproto handle and issue up to three sandbox accounts.
+  - Each is deleted after 7 days, extendable to 28. No backups, no export.
+  - I saw no way to create one by script.
+  
+  **Why it fits your trial**
+  
+  - No local setup, and a conversation survives a restart of your machine, which the local dev environment can't offer.
+  - Check 7 is exactly a short-lived trial with made-up content.
+  
+  **Why it doesn't fit the automated checks**
+  
+  - Creating an account needs a person at a dashboard.
+  - It can change or vanish under us, and checks 1 to 5 should run anywhere, any time.
+  - Check 4, privacy, asks whether anything leaks to the public event stream. I'd want that run against a PDS we fully control before pointing it at one that's connected to real relays.
+  
+  **Two things to accept if you use it**
+  
+  - The account and its DID are real and public, and the operator can read what's stored. So made-up conversations only. Their terms say the same: "Not for personal accounts."
+  - It moves the live network from "out of scope" to "touched during your trial". I think that's fine, and worth saying out loud because the goal currently says otherwise.
+  
+  So I'd have the builder prove the setup on a local PDS first, then repeat the same steps against a pds.rip account you issue, and report any difference.
+  
+  Want me to start that builder, local first and pds.rip second?
+
+❯ I haven't installed Docker and would rather not, because of the Linux VM on Mac weirdness. But maybe we can run the PDS container somehow, subagent-research that.
+
+  (used Agent)
+
+⏺ Good that you said so before a builder went and assumed Docker. Research is running, and this time it's allowed to try the most promising route for real, in a scratch directory.
+  
+  What it's weighing:
+  
+  - **No container at all.** The PDS is a Node program that keeps its data in SQLite. The dev environment that "needs Docker" needs it for the other services it starts, not for the PDS. So the question is whether we can start just a PDS and an in-memory identity directory as a plain Node process. If that works, it's the cleanest answer: nothing to install beyond Node, and it starts and stops like any test fixture.
+  - **Apple's own container tool,** which ships with recent macOS. It could run the PDS image without Docker. It still uses a small Linux VM per container, so it may not escape what you dislike. I've asked it to say so plainly.
+  - **Other container runtimes.** All of them use a Linux VM on a Mac. Listed for completeness.
+  - **A PDS written in Go or Rust** that runs natively. Only worth anything if it has Spaces, which I doubt, three weeks into the beta.
+  
+  If the Node route looks viable, it will try the whole chain we care about: start it, create an account, log in with a password, create a private Space, write a record, and list it back. That would settle most of what I wanted a builder to prove, before any builder starts.
+  
+  The note goes to `docs/research/` as agreed. I'll report when it lands.
+
+  (used Bash)
+
+⏺ The six research notes are written, in `docs/research/`:
+  
+  - `spaces-on-a-local-pds-2026-12-20.md`
+  - `provider-conversation-formats-2026-12-20.md`
+  - `atproto-conversation-prior-art-2026-12-20.md`, ending with my reading of gel.chat's raw files
+  - `grok-bot-2026-12-21.md`
+  - `reading-within-a-space-2026-12-21.md`
+  - `lexicon-naming-2026-12-21.md`
+  
+  Together with the pds.rip note that makes seven. The raw Lexicon files are saved beside them in `docs/research/prior-art/`: nine from gel.chat and eighteen from Languid, unmodified, with a short README saying where and when they were fetched.
+  
+  Each note opens with who asked, when, and why, in your words where you asked, and then gives the sub-agent's report whole, with its sources and its verified-or-inferred markers. I spot-checked two and they read as intended. The one edit beyond formatting: two reports referred to labels that only existed in my brief, such as "layout (A)", so those definitions were added to the notes' openings and credited to the brief.
+  
+  All of this is uncommitted, along with the `AGENTS.md` changes (the research rule and the email memory). I'd commit it together with the Docker research when that lands, unless you want it in sooner.
+  
+  The research on running a PDS without Docker is still going.
+
+❯ Are we allowed to copy those Lexicons? What are their licenses, or does that not even apply to atproto lexicons?
+
+⏺ Good question to ask before they're committed, and they aren't yet. I'm not a lawyer, so take this as a careful reading and not as advice.
+  
+  **Does copyright even apply?**
+  
+  Partly, and nobody has tested it for Lexicons.
+  
+  - The structural side of a schema, which fields exist and what types they have, is close to an interface. Protection for that is thin and contested.
+  - The written descriptions inside them are ordinary prose, and gel's are long and carefully written. Those are plainly someone's text.
+  - So a Lexicon file is a mix. Assuming "it's just a schema, copyright doesn't apply" would be wishful.
+  
+  **What license do they carry?**
+  
+  None that I know of. A published Lexicon is a record in the author's atproto repo, and the record format has no license field. Being publicly readable isn't the same as being licensed for redistribution. With no license stated, the default is that all rights are reserved. Bluesky's own Lexicons are different: they live in a GitHub repository with an explicit open-source license. I haven't checked whether gel or Languid publish theirs anywhere with a license attached.
+  
+  **What's clearly fine**
+  
+  - Reading them, learning from them, and using the same ideas. Ideas aren't protected, and you're designing your own anyway.
+  - Describing them and quoting short passages in our research notes, as commentary.
+  - Fetching them from the network whenever we want. That's what the protocol is for.
+  
+  **What's doubtful**
+  
+  - Committing verbatim copies of 27 files to a public GitHub repository. That's redistribution, and it's the one thing here that needs a license we don't have.
+  
+  **What I'd do**
+  
+  Not commit the copies. Replace them with a short note listing each Lexicon by name, the publisher's DID and server, the date fetched, and the one command that fetches them again. We lose nothing, since the network is the durable copy, and the question never arises.
+  
+  Shall I remove the copied Lexicon files from `docs/research/prior-art/` and keep only that pointer note?
+
+⏺ The Docker research is back with the best possible answer: **no container is needed at all, and it has been run for real.**
+  
+  **What works**
+  
+  The reference PDS runs as a plain Node process. A published package, `@atproto/dev-env`, has a mode that starts only an in-memory identity directory and one PDS, with nothing else beside them. Docker was only ever needed for the other services the full dev environment starts.
+  
+  **What was actually run**
+  
+  A 25-line start script had both up in about four seconds. Then, by hand with curl, the whole chain we care about succeeded:
+  
+  - Create an account, and log in with its password.
+  - Create a private Space with the personal policy.
+  - Write a record of a made-up type into it. The PDS accepted it and marked it "unknown", as the earlier source reading predicted.
+  - List the records, and list the Spaces.
+  
+  Every process it started is stopped again. The note is at `docs/research/local-pds-without-docker-2026-12-21.md`.
+  
+  **What it needs**
+  
+  - Node 24 or later, which isn't installed on this Mac. The sub-agent used an official Node download unpacked into a scratch directory, with nothing installed system-wide.
+  
+  **What to know**
+  
+  - **It listens on all network interfaces,** not just localhost. On your trusted home network that's fine, and worth knowing.
+  - **Data is disposable by design.** The identity directory lives in memory, so each run should start fresh. That suits the automated checks exactly.
+  - **There is a Go PDS with Spaces,** called Cocoon, since October. It still needs an identity directory beside it, so it's no simpler today. Worth remembering for later, given that everything else here is Go.
+  - **Apple's container tool and all the alternatives still run a Linux VM,** so none of them would have spared you what you dislike about Docker.
+  
+  **What this changes**
+  
+  Most of what I wanted a builder to prove is now proven. What's left unproven is images in a Space, and doing it from Go instead of curl, and both of those belong to building the prototype proper. So I'd drop the separate setup-proving builder. One decision does come out of it for you: the project would gain a small Node script and a Node dependency, used only to start the PDS for tests. The prototype itself stays pure Go.
+  
+  My earlier question is still open, and it's the one to answer first: shall I remove the copied gel.chat and Languid Lexicon files from `docs/research/prior-art/` and keep only a pointer note?
+
+❯ <task-notification>
+  <task-id>a72cb317cc9c896b9</task-id>
+  <tool-use-id>toolu_01VscewPSMa4j3XATbw6Lqai</tool-use-id>
+  <output-file>/private/tmp/claude-502/-Users-maragubot-Developer-samsin--claude-worktrees-cli-prototype/d1c2c4aa-8c4e-49b6-bf57-1697a1b0fd0e/tasks/a72cb317cc9c896b9.output</output-file>
+  <status>completed</status>
+  <summary>Agent "Research PDS without Docker" finished</summary>
+  <note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+  <result>This agent's report was delivered to you as a message from "a72cb317cc9c896b9" (its SubagentHandback call). Read it there; it is not repeated here.
+  </result>
+  <usage><subagent_tokens>91643</subagent_tokens><tool_uses>41</tool_uses><duration_ms>298101</duration_ms></usage>
+  </task-notification>
+
+❯ Yes, remove the Lexicons. Also, I don't want their designs to guide ours, and I don't want to see them.
+
+  (used Bash)
+
+⏺ Removed. The copied Lexicon files are gone from `docs/research/prior-art/`, along with the folder and its README, and I deleted the scratch copies too. None of them was ever committed. I saved a memory, **Other projects' Lexicon designs stay out of ours**, with your words: no copies in the repo, not shown to you, not used as a model. Facts about the protocol, the PDS, and the providers remain fair research.
+  
+  **What has already happened, so you can judge it**
+  
+  I read gel.chat's files yesterday, and I showed you a summary of their design and a list of "what I'd take from them". That can't be undone, so here is where each spec entry came from:
+  
+  - **Parts as records, no stored turn, the chain of predecessors, the conversation record, the assistant as name, conversations, and memory, the profile, one Space per assistant:** yours, each in your own words.
+  - **Sealed provider data:** from the research on what providers demand back, and it matches your own unmerged gai branch.
+  - **Changing provider continues the conversation:** yours.
+  - **`conversation.info`:** this one is theirs. I suggested `info` over your `meta` and cited their design as the precedent.
+  
+  So one name carries their fingerprint. If you'd rather it didn't, `meta` was your word and I'll propose the change.
+  
+  **What's still in the repo**
+  
+  - The research note on prior art is uncommitted. About half of it describes other projects' designs in detail, including my "worth borrowing" list. The other half is protocol fact we rely on: what a Space costs, how listing works, how experimental names are handled.
+  - The diary and the exported conversation are committed and pushed, and both describe their designs. Those are the record of what was said, and the design process being public was your intent.
+  
+  I'd cut the descriptions of other projects' designs out of the research note, keeping the protocol facts, and leave the diary and the conversation alone as history.
+  
+  Shall I do that?
+
+❯ Yes. I'm not trying to hide anything, I just want to not let it guide us.
+
+  (used Agent)
+
+⏺ Understood, and I've taken it that way: it's about what steers the design, not about what's on record. The memory says the same in your words.
+  
+  A sub-agent is trimming the two research notes now:
+  
+  - **The prior-art note** keeps a short paragraph naming the similar efforts that exist, and everything the research found about the protocol itself: what a Space costs, how listing and paging work, what changes when a Space's access policy changes, how experimental names are handled. The descriptions of how other projects shaped their records are cut, along with my "worth borrowing" list.
+  - **The naming note** keeps the style guide, Bluesky's own conventions, and the publishing facts, and loses the references to gel.chat.
+  
+  The diary and the exported conversation stay as they are, as history.
+  
+  I still owe you a decision point from my last message: `conversation.info` is the one name in the spec that I argued for by pointing at their design. Your own word was `meta`. Given what you've just said, I think that's worth settling on its merits alone.
+  
+  On the merits: `info` and `meta` mean the same here, and neither is established enough on atproto for convention to decide it. `meta` is the more precise word, since the record holds data about the conversation, namely its working setup. `info` is the plainer one.
+  
+  Do you want to keep `conversation.info`, or change it to `conversation.meta`?
+
+❯ Change to meta
+
+  (used Bash)
+
+⏺ Changed. The naming entry now reads, in the one place it differed:
+  
+  > The records are `org.samsin.alpha.assistant`, `org.samsin.alpha.conversation.meta`, `org.samsin.alpha.conversation.part`, and `org.samsin.alpha.profile`.
+  
+  Nothing else in the entry moved, and no `info` is left in the spec.
+  
+  That closes the prose layer for now: ten entries under **Data**, one under **Lexicons**, every word of them yours or agreed by you.
+  
+  **What's uncommitted**
+  
+  - The `meta` change in the spec.
+  - The research notes, two of which are still being trimmed.
+  - `AGENTS.md`: the research rule and three memories (email is public, other designs stay out, and the earlier ones).
+  
+  I'll hold the commit until the trimming is done and I've checked the result, so it goes in as one piece.
+  
+  **What comes next**
+  
+  The Lexicon files, field by field. Four are needed for the prototype. I'd take them in this order, smallest first, so the conventions get settled where little is at stake:
+  
+  1. `org.samsin.alpha.space.assistant`, the Space type. Three fields.
+  2. `org.samsin.alpha.assistant`, the record. Little more than a name.
+  3. `org.samsin.alpha.conversation.meta`.
+  4. `org.samsin.alpha.conversation.part`, where most of the decisions are.
+  
+  Shall we start on the Space type?
+
+  (used Bash)
+
+⏺ The trimming is done, and I've checked the result.
+  
+  - **The prior-art note** now names the similar efforts in one paragraph and says outright that it doesn't describe their designs, and why. What's left is the protocol: what a Space costs, how listing and paging behave, what changing a Space's access policy does, and how experimental names are handled. Four lessons remain, each a consequence of a protocol fact.
+  - **The naming note** keeps the style guide, Bluesky's conventions, and the publishing facts. No reference to gel.chat is left in it.
+  
+  So the uncommitted work is now in a state I'd stand behind:
+  
+  - `docs/spec.md`: the `meta` rename.
+  - `docs/research/`: eight notes.
+  - `AGENTS.md`: the research rule, and the memories about your email, about not publishing Lexicons, and about other designs staying out.
+  
+  The diary isn't up to date with today's later decisions yet (assistant instead of agent, the names, the Node-based local PDS, and the removal of the prior-art designs). I'll add a step for those first so the commit carries the narrative with it.
+  
+  Want me to bring the diary up to date, then commit all of this on `worktree-cli-prototype` and push?
+
+❯ Yes
+
+  (used Bash)
+
+⏺ Committed and pushed as `9740e1d` on `worktree-cli-prototype`: "Add research notes, rename agent to assistant, and name the Lexicons". The working tree is clean.
+  
+  It carries the spec with ten entries under **Data** and the naming entry under **Lexicons**, the eight research notes, the updated `AGENTS.md`, and a fifth diary step covering today's later decisions, including the two things I got wrong along the way. `main` is still at the first commit, and nothing is merged.
+  
+  Two decisions are waiting that aren't Lexicon design, so they don't get lost:
+  
+  - **A Node script and dependency in the project,** used only to start the local PDS for the automated checks. The prototype itself stays pure Go.
+  - **How the prototype reaches the models,** since gai's main branch can't yet carry thought signatures, image output, or the newer OpenAI API.
+  
+  Neither blocks the Lexicon files, and both need settling before a builder starts.
+  
+  The next step is the first of the four files, the Space type `org.samsin.alpha.space.assistant`. It has three fields, and one of them is a real decision: how an assistant's Space is keyed, which decides how many assistants a person can have and how they're told apart.
+  
+  Shall we start there?
