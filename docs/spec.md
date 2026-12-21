@@ -17,4 +17,4 @@ This document holds only what Markus and maragubot have explicitly agreed to wri
 
 ## Lexicons
 
-- **While they are experimental, the Lexicons are named under `org.samsin.alpha`.** The Space types are `org.samsin.alpha.space.assistant` and `org.samsin.alpha.space.person`. The records are `org.samsin.alpha.assistant`, `org.samsin.alpha.conversation.info`, `org.samsin.alpha.conversation.part`, and `org.samsin.alpha.profile`. When they are stable, `alpha` is dropped, with no stage in between.
+- **While they are experimental, the Lexicons are named under `org.samsin.alpha`.** The Space types are `org.samsin.alpha.space.assistant` and `org.samsin.alpha.space.person`. The records are `org.samsin.alpha.assistant`, `org.samsin.alpha.conversation.meta`, `org.samsin.alpha.conversation.part`, and `org.samsin.alpha.profile`. When they are stable, `alpha` is dropped, with no stage in between.

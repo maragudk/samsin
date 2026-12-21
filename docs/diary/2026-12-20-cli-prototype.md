@@ -323,3 +323,69 @@ The style guide advises against `org.samsin.conversation` as a record together w
 ### Future work
 
 Still to agree: sealed provider data on parts, large tool results and media as blobs, the kinds of part, per-part facts about a model call, names and the experimental marker, and then the Lexicon files field by field. The feasibility spike on a local PDS can go to a builder independently of the Lexicons.
+
+## Step 5: Names, the assistant, research notes, and a PDS without Docker
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** Also, when we subagent-research, that should be kept in docs/research/ like we do in ../s4ql
+**Interpretation:** Research done by sub-agents is to be saved as notes in `/docs/research/`, one per topic, in the form the s4ql project uses.
+**Inferred intent:** The evidence behind the design should be in the repository, not only in a conversation.
+
+### What I did
+
+Agreed further spec changes with Markus, each written after his explicit yes:
+
+- Two more entries under **Data**: a part can carry sealed data from the provider of the model that produced it, and changing model or provider continues the same conversation and is not a branch. On the second he said: "not every provider gets every part when continuing a conversation. Either that, or switching providers is a conversation fork. I lean the former."
+- The list of kinds of part gained "a summary" and "More kinds can be added later."
+- The word "agent" became "assistant" throughout the spec. His reason: "Assistant reads friendlier." Mine, which he accepted: "agent" already means the client object in atproto SDKs.
+- A new heading **Lexicons** with one entry: the names under `org.samsin.alpha`, with Space types `org.samsin.alpha.space.assistant` and `org.samsin.alpha.space.person`, and records `org.samsin.alpha.assistant`, `org.samsin.alpha.conversation.meta`, `org.samsin.alpha.conversation.part`, and `org.samsin.alpha.profile`. He chose `alpha` over the style guide's example `temp`, nesting under `conversation` over siblings, and `meta` over `info`.
+
+He set three working rules, saved as memories in `/AGENTS.md`: nothing is published to atproto repos or directories until he explicitly accepts (GitHub is fine, and the design process is public on purpose); his email address is public; and other projects' Lexicon designs are not to guide ours or be shown to him. He also said the spec may change as we learn.
+
+Research, now saved under `/docs/research/`:
+
+- A sub-agent wrote up the six earlier research reports as notes from the sub-agents' transcripts, keeping findings, sources, and confidence markers.
+- `pds-rip-2026-12-21.md`: https://pds.rip is a sandbox PDS on the live network, with accounts issued from a dashboard and deleted after 7 to 28 days, running a pre-release PDS that says it has Spaces. Nothing was logged into.
+- `lexicon-naming-2026-12-21.md`: Bluesky and most others name a container and its items as siblings in a topical group; no Bluesky name is both a record and a prefix of others; atproto's own Space Lexicons use a group as the container with a record inside.
+- `local-pds-without-docker-2026-12-21.md`: Markus has not installed Docker and would rather not. The sub-agent ran the reference PDS as a plain Node process: the published `@atproto/dev-env` 0.10.2 has `TestNetworkNoAppView`, which starts an in-memory PLC and one PDS (`@atproto/pds` 0.7.2) with no AppView, Postgres, or Redis. It needs Node 24 or later, which is not installed on this machine; an official Node tarball unpacked locally worked. With curl it created an account, logged in with a password, created a Space with `com.atproto.personalspace.policy`, wrote a record of a made-up type (`validationStatus: "unknown"`), and listed records and Spaces. Both servers listen on all interfaces. Cocoon, a Go PDS, has Spaces since October but still needs a PLC.
+
+Markus asked whether we may copy other projects' Lexicons. No license is attached to a published Lexicon record, so verbatim copies in a public repository would be redistribution without one. The copies of gel.chat's and Languid's Lexicons, which had been placed in `/docs/research/prior-art/` and never committed, were removed. Then, at his request, the descriptions of other projects' designs were cut from the prior-art and naming notes, which keep the protocol facts and name the similar efforts.
+
+### Why
+
+The spec is the agreed design and every word of it is Markus's to decide. The research notes hold the evidence, and he wants the design shaped by samsin's values and protocol facts, not by what others built.
+
+### What worked
+
+Running the PDS for real, instead of reading more source, settled most of what a separate setup-proving builder would have done.
+
+Asking about copying before committing meant nothing had to be removed from history.
+
+### What didn't work
+
+My first commit of the exported conversation left it in `/docs/conversations/drafts/`: `git mv -k` on an untracked file does nothing and exits 0, so the fallback `mv` never ran. A second commit moved it.
+
+I recommended `conversation.info` over Markus's `meta` by citing another project's design. Once he said other designs should not guide ours, I raised it, and he changed it back to `meta`.
+
+### What I learned
+
+"Needs Docker" was true of the full dev environment and false of the PDS. The PDS is a Node program with SQLite, and Docker only served the AppView's Postgres and Redis.
+
+Markus is not hiding other projects' work: "I'm not trying to hide anything, I just want to not let it guide us." The diary and the exported conversation keep what was said.
+
+### What was tricky
+
+Deciding what counts as another project's design and what counts as protocol fact. Bluesky's naming conventions and atproto's own Space Lexicons were kept as convention and protocol; community projects' record shapes were cut.
+
+### What warrants review
+
+`/docs/spec.md` against what Markus agreed. The trimmed notes `/docs/research/atproto-conversation-prior-art-2026-12-20.md` and `/docs/research/lexicon-naming-2026-12-21.md`, for anything left that describes another project's design.
+
+The Node-based PDS was exercised with curl only. Images in a Space, and all of it from Go, remain unproven.
+
+### Future work
+
+The four Lexicon files needed for the prototype, field by field with Markus: `org.samsin.alpha.space.assistant`, `org.samsin.alpha.assistant`, `org.samsin.alpha.conversation.meta`, and `org.samsin.alpha.conversation.part`. Then the builder's brief. The prototype would bring a small Node script and dependency for starting the test PDS, which Markus has not yet accepted. How the prototype reaches the models, given the gaps in gai, is also undecided.
