@@ -6,7 +6,7 @@ samsin (from Danish "sam", together, and "sind", mind; domain samsin.org) is to 
 
 A simple interactive command-line prototype that holds a conversation with an AI agent, one turn at a time, and writes each turn as it happens into a private Space in the person's own atproto account, using a first experimental set of samsin Lexicons.
 
-The records carry the whole session: the system prompt, what the person and the AI said, the AI's tool calls and their results, its thought parts, and images in both directions (the person sends one, the AI produces one). They are the only state. The prototype keeps nothing that can't be rebuilt from the records, so a conversation can be continued later, from another machine, with a different model, from the records alone.
+The records carry the whole session: what the person and the AI said, the AI's tool calls and their results, its thought parts, and images in both directions (the person sends one, the AI produces one). They are the only state. The prototype keeps nothing that can't be rebuilt from the records, so a conversation can be continued later, from another machine, with a different model, from the records alone.
 
 Out of scope:
 
@@ -24,13 +24,13 @@ Checks 1 to 5 run against a real PDS run locally, with a scripted stand-in for t
 
 1. **The Lexicons are valid, and the records obey them.** The Lexicons pass the atproto linter, and every record the prototype wrote into the Space validates against them. Fails on any invalid Lexicon or record.
 2. **The records are the only state.** Run a scripted conversation twice: once in a single sitting, once with the prototype restarted between every turn from an empty home directory, holding only the account's credentials. What gets sent to the model at each turn must be identical in both runs. Fails if anything lives outside the records.
-3. **The whole session is in there.** One scripted conversation uses a system prompt, text both ways, a tool call with its result, thought parts, an image from the person, and an image from the AI. Each shows up in the records, and both images come back from the PDS intact. Fails on any missing kind.
+3. **The whole session is in there.** One scripted conversation uses text both ways, a tool call with its result, thought parts, an image from the person, and an image from the AI. Each shows up in the records, and both images come back from the PDS intact. Fails on any missing kind.
 4. **It is private.** Without the owner's access, the records and images cannot be fetched, and none of it appears in the account's public repo or on the PDS's public event stream. Fails on any leak.
 5. **Another app can read it.** A fresh agent gets the Lexicons and access to the Space, and nothing else: not the prototype's code, not the defining conversation. It writes its own small reader and reproduces the conversation. Fails if the Lexicons only make sense to the program that wrote them.
 6. **A different model continues.** With real models: start a conversation with one provider's model, including a tool call. Resume it with another provider's model and ask about something from the first half, including what the tool returned. Fails on an API error or a wrong answer.
 7. **It's usable.** Run by Markus: start the prototype, talk for a few turns, have it use a tool, send it an image, and get one back. Quit, resume with another model, and carry on. Then look at the raw records in the Space. Fails if any step doesn't work, or if the records look wrong to him.
 
-A check that each turn survives a kill mid-conversation was proposed and dropped by Markus as not important right now.
+A check that each turn survives a kill mid-conversation was proposed and dropped by Markus as not important right now. The system prompt was part of the goal and of check 3 until 2026-12-21, when Markus took it out; whether it belongs in the design is an open question in `/docs/TODO.md`.
 
 ## Step 1: Define the task
 
@@ -389,3 +389,240 @@ The Node-based PDS was exercised with curl only. Images in a Space, and all of i
 ### Future work
 
 The four Lexicon files needed for the prototype, field by field with Markus: `org.samsin.alpha.space.assistant`, `org.samsin.alpha.assistant`, `org.samsin.alpha.conversation.meta`, and `org.samsin.alpha.conversation.part`. Then the builder's brief. The prototype would bring a small Node script and dependency for starting the test PDS, which Markus has not yet accepted. How the prototype reaches the models, given the gaps in gai, is also undecided.
+
+## Step 6: The first Lexicon files, the model record, and the shape of a part
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** "Yes. Are there different kinds of IDs to choose from, or is it always a tid?", and then one decision per message, among them: "Yes. Also set up a Makefile that lints lexicons.", "Remove the field for now.", "I'm unsure whether keeping the system prompt out of the design would be a better idea. Make a docs/TODO.md and put it there for consideration, but remove from the goal, spec, and lexicons.", "Take out the tool definitions too, I'm not sure about that part", "Yes, a strong ref for previous part, and plain ref (or whatever it's called) for the conversation, so we can update title etc.", "Leave out summary for now", "I think an embed (something that's to be shown) is different from what's handed to a model. I lean "blob" with MIME type.", "Then text -> message, and the content is either text or blob?", "Keep thought", "No. I think it makes more sense to use refs/links for this. We could model the human as a "provider" too, maybe rename it "source" or something?", "I think bringing in the tools is a step too far. I think tool calls and tool results are effectively from the model.", "Maybe the model is actually "brain" and the provider is "human"?", "model, with the joke intact", "We could also do `name` and `displayName`?", "I don't want that fireworks string in there.", "Add "local" to knownValues?", and "Should we set up a small test suite (Go?) for testing our lexicons? With proper unit testing, maybe also fuzz-testing and property-based testing? (Your Hegel skill, but use it in a builder.)"
+**Interpretation:** Write the Lexicon files one at a time, each field agreed with Markus before it is written, and change the spec first wherever a file would go beyond it.
+**Inferred intent:** Get the data layer right by hand, slowly, since it is the part that is expensive to change, and have checks that run on every change instead of by hand.
+
+### What I did
+
+Wrote four Lexicon files, each shown whole to Markus and agreed before writing: `/lexicons/org/samsin/alpha/space/assistant.json`, `/lexicons/org/samsin/alpha/assistant.json`, `/lexicons/org/samsin/alpha/conversation/meta.json`, and `/lexicons/org/samsin/alpha/model.json`. Added a `/Makefile` with a `lint-lexicons` target that runs `goat lex lint --lint-level info`.
+
+Removed the system prompt and the tool definitions from the goal, from check 3, from the spec, and from `conversation.meta`, and recorded both as open questions in a new `/docs/TODO.md`. The summary kind is listed there as agreed but not built.
+
+Changed `/docs/spec.md` three times, each with Markus's agreement on the exact wording: a part is one of four kinds (a message, a thought, a tool call, a tool result) whose content is text in the record or a blob beside it; every part names its model, a record of its own, where a person's model is named `brain` from the provider `human`; and `org.samsin.alpha.model` joined the list of records. With the second of these, the long-text question in `/docs/TODO.md` was settled, and I removed it.
+
+Agreed in conversation, for the part file that is not yet written: a plain link to the conversation's `meta` record, a strong link to the part before it, an explicit and required participant, and a strong link to the model.
+
+Moved the trace that fabrik saved before a compaction to `/docs/conversations/2026-12-20-kickoff-and-lexicon-design.txt`, where it replaced the earlier export it fully covers (the earlier one is its first 1,604 lines), and committed that file alone.
+
+### Why
+
+Markus takes part in all Lexicon design, and a published Lexicon cannot change its constraints. So each field, required flag, and limit is his decision, taken one at a time.
+
+### What worked
+
+Showing a whole file and asking for agreement to it as written. Markus changed something in most of them, and the changes were better than what I showed.
+
+Checking the linter and the validator by hand after each file, with records that should pass and records that should fail. `goat lex validate -c lexicons <file>` accepted a model named `brain` from `human` and a model from a provider outside the suggested list, and rejected one without a name with "required field missing: name".
+
+Reading Markus's earlier schema when he pointed at it (`sql/migrations/1727342892-conversations.up.sql` in his goat project). It explained in a minute what several messages of questions had not: models with a name and a type, the human among them, and speakers that use a model.
+
+### What didn't work
+
+`goat lex lint` failed on an `instructions` field with `maxLength: 300000`: `[large-string]: large max length`. By trial, 20,480 bytes passes and 20,481 is flagged. Markus had the field removed, and then the system prompt with it.
+
+`goat lex validate` without `-c lexicons` tries to resolve the Lexicon over the network and fails with "NSID not associated with a DID", since nothing is published.
+
+My names for a long-text pair of kinds (`text` and `textBlob`) implied that `image` and `audio` were misnamed, which Markus saw at once: "Then we would have audioBlob etc. as well?" The pairs went away when he separated what a part means from the form its content takes.
+
+I proposed recording the provider and the model's identifier as two text fields on each part. Markus said no and wanted links. I then stretched his idea to make tools a third sort of source, and he cut that back: "I think tool calls and tool results are effectively from the model."
+
+I proposed `utterance` for the kind that became `message`. It does not fit a photo, as Markus pointed out.
+
+### What I learned
+
+Bluesky's Lexicons have no general attachment kind. They name each medium an app displays (`app.bsky.embed.images`, `app.bsky.embed.video`), each with fields for display such as alt text and aspect ratio. Markus's answer was that something shown is different from something handed to a model, which is why samsin has one blob form with a MIME type and no kinds per medium.
+
+OpenAI's Responses API is a flat list of items of four types, `message`, `reasoning`, `function_call`, and `function_call_output`, which match the four kinds one for one. In the older container style (Anthropic's Messages API, gai) a message is a whole turn.
+
+A strong link suits a target that never changes and breaks on one that does. Parts and model records are written once, so links to them are strong. Conversation and assistant records can be renamed, so links to them are plain.
+
+A model's name as its provider knows it can contain a slash, which a record key cannot hold, so model records have generated keys and duplicates in one Space are possible.
+
+### What was tricky
+
+Telling a kind from a form. For a while the list of kinds mixed what a part means (a thought, a tool call) with what it is made of (text, an image, a file). Once the two were apart, long text, images in both directions, and tools that return files all needed nothing of their own.
+
+Keeping the model apart from the participant. The assistant is who speaks, and the model is what produced the words. Calling the model a "speaker" would have made an assistant a different speaker each time it changed model, against two entries of the spec.
+
+Every assistant's Space holds its own `brain` record for the person, because all links stay inside the Space. There is no single record that is the person's brain across assistants.
+
+### What warrants review
+
+The four files under `/lexicons/` against what Markus agreed, and the three changed entries in `/docs/spec.md`.
+
+Names have two limits, 64 graphemes and 640 bytes (128 and 1,280 for a conversation's title). I set the ratio by the style guide's rule of thumb and have not tested where it rejects a name a person would count as short.
+
+### Future work
+
+The part file: the sealed provider data (an optional `sealed` field in the same two forms as content is proposed and not yet answered), what a tool call and a tool result hold besides content, and the creation time. How two apps would read each other's sealed data is unsolved.
+
+A Go test suite for the Lexicons, which Markus asked for and a builder starts on next: unit tests with example records, and a property-based test of the name limits. Fuzzing waits until the project has its own code that reads records.
+
+The uncommitted work in the worktree (the Lexicon files, `/Makefile`, `/docs/TODO.md`, and the spec and diary changes) is committed when Markus says so.
+
+## Step 7: A Go test suite for the Lexicons
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-lexicon-tests/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Build a Go module with a small package that embeds the Lexicons and validates a record against them with indigo, unit tests with example records for the three record types, set-level checks, a Hegel property for the name limits, a `make test` target, and proof that loosening any required flag, limit, or format makes a test fail. Change no Lexicon and not the spec.
+**Inferred intent:** Turn the checks the lead ran by hand after each Lexicon change into checks that run on every change, and give the prototype the validation code it will call before it writes a record.
+
+### What I did
+
+Created the module `maragu.dev/samsin` (`/go.mod`, `/go.sum`) with indigo, `hegel.dev/go/hegel` v0.11.3, `maragu.dev/is`, and `github.com/clipperhouse/uax29/v2` v2.7.0 as an independent grapheme counter.
+
+Wrote `/lexicons/lexicons.go`, package `lexicons`, beside the JSON files. It embeds `org/` with `//go:embed`, and has `NewValidator()`, `NewValidatorFromDir(path)` for a changed copy, and `(*Validator).Validate(nsid, recordJSON)`. `Validate` checks the NSID's syntax, checks that the input is strict JSON with `encoding/json/jsontext` (valid UTF-8 and escapes, no name given twice), parses with `atdata.UnmarshalJSON`, and calls `lexicon.ValidateRecord`.
+
+Put the accepted examples in `/examples/<nsid>/`, outside `/lexicons/` because goat and indigo would both read any JSON there as a Lexicon: `org.samsin.alpha.assistant/assistant.json`, `org.samsin.alpha.model/brain.json` (the minimal record: a person's model `brain` from `human`) and `local-model.json` (every field), and `org.samsin.alpha.conversation.meta/untitled.json` and `titled.json`.
+
+Wrote `/lexicons/lexicons_test.go`:
+
+- 66 record cases as data, built from the examples: each required field missing, each field as a number, three accepted and six malformed `createdAt` values per record type, each two-limit field at both limits, one grapheme over, one byte over in the most graphemes allowed, and one byte over in a single grapheme, the identifier fields at and one byte over their limit, and every known provider plus one that is not on the list. The required fields and limits are written out in the test, not read from the Lexicons.
+- Malformed input (invalid UTF-8, a lone surrogate escape, a name given twice, not JSON, not an object), a `$type` that is missing or another Lexicon's, an NSID with `#main`, an unknown NSID, and the Space type's NSID.
+- `NewValidator` run from a temporary directory without any Lexicon files, and `NewValidatorFromDir` giving the same verdict as the embedded Lexicons on every record case.
+- Set-level checks: every file loads on its own and its id matches its path, every `ref` and union ref resolves (shown to catch a dangling one in a temporary directory, since the Lexicons have no refs yet), every collection in a Space type is a record Lexicon, every record Lexicon is in a Space type, and every record Lexicon has an example with only the required fields and one with every field.
+- An automated planted-fault test. It walks each Lexicon's JSON, and for every `required` entry, every `max*` and `min*` number, and every `format`, `enum`, and `const`, writes a copy of all the Lexicons with that one constraint loosened, loads it, and requires that some case that must be rejected is now accepted and that every case that must be accepted still is. It finds 17 faults today, and every one is caught.
+- Hegel properties, 2,000 cases each: a person's text in `name`, `displayName`, and `title` is accepted exactly when within both its grapheme and byte limit, and the model's `name` and `provider` exactly when within their byte limit, whatever the characters.
+
+Added a `test` target to `/Makefile` (`go test -coverprofile cover.out -shuffle on ./...`) and a `/.gitignore` for `cover.out` and Hegel's `.hegel/` directory, which a failing run leaves in `/lexicons/`. Saved the grapheme findings to `/docs/research/grapheme-counting-2026-12-21.md`.
+
+### Why
+
+The tests are the second record of what Markus agreed, so a limit or required flag changed in a Lexicon file without his agreement fails a test. The planted-fault test is automated so that the part Lexicon gets the same check when its builder adds it, without anyone listing its constraints by hand.
+
+### What worked
+
+Hegel embeds its native library in the Go module, so the property tests need no install, runtime, or network. The whole suite runs in about two and a half seconds.
+
+Writing the record cases as data. The same list drives the unit tests, the planted-fault test, the directory-against-embedded check, and a comparison with goat: dumping all 66 cases to files and running `goat lex validate -c lexicons` on each gave the same verdict for every one.
+
+Hegel's labelled events showed that the first generator was useless on one side: "over the grapheme limit only" was 0% of cases and "over both limits" 80%, because the pieces were too heavy on average. Splitting the generator into light and mixed values brought the four classes to about 40%, 13%, 9%, and 38%.
+
+Checking that the properties have teeth on their own, apart from the unit cases: in a scratch copy of the module pointed at Lexicons with each limit raised by one, every property failed, and Hegel shrank each to the boundary, such as "aaa…a" (65 graphemes, 65 bytes) and "é" with 320 more combining accents (1 grapheme, 641 bytes).
+
+### What didn't work
+
+The first planted-fault restore was wrong: after `delete(n, key)` it put back `n[key]`, which is nil. Caught while writing it, before a run.
+
+`go vet` failed on `is.Equal(t, d.Name(), readJSON(t, path)["$type"], path)` with "type any of readJSON(t, path)["$type"] does not match inferred type string for T", fixed with `any(d.Name())`. golangci-lint flagged `!(withinBytes && withinGraphemes)` with "QF1001: could apply De Morgan's law"; a `within` variable reads better anyway.
+
+A first scratch run of the raised-limit check passed every property against faults that were never planted: `cp -R lexicons/org m` put the files directly in `m/`, the Python mutator failed with `FileNotFoundError: [Errno 2] No such file or directory: 'm/org/samsin/alpha/assistant.json'`, and the script went on to test the unchanged copy. Rerun with `mkdir m; cp -R lexicons/org m/`.
+
+I tried to narrow the property's skip to strings containing the six Indic viramas that Unicode 15.1 joins into conjuncts, as two reviewers suggested. A check of each virama between two consonants showed the Myanmar virama, U+1039, joining too under Unicode 17.0 (uax29 counts "ခ္ခ" as 1, uniseg as 2), so a hand-written list would already be incomplete. The skip stays on any disagreement between the two Unicode versions.
+
+### What I learned
+
+indigo counts graphemes with `rivo/uniseg` v0.4.7, which follows Unicode 15.0 and has no Indic conjunct rule (GB9c, from Unicode 15.1). So indigo and goat count "क्ष" as two graphemes where current Unicode counts one, and reject 22 copies of "स्त्री" (22 graphemes, 396 bytes) as an assistant name. Go 1.27's `unicode` tables are at 17.0.0, and uax29 v2.7.0 follows 17.0.0.
+
+The byte limits bite first only for long emoji sequences, or for one letter stacked with combining marks: 19 copies of 👩🏻‍❤️‍💋‍👨🏼 (35 bytes each) are rejected as a name or display name, and 37 as a title.
+
+`atdata.UnmarshalJSON` accepts invalid UTF-8 and lone surrogate escapes (they become U+FFFD) and lets the last of two duplicate names win; goat accepts both kinds of record. It also accepts `1.0000000000000001` as an integer, since it parses to the float 1 first. indigo accepts a `createdAt` offset of `+24:00`, accepts `#main` on the NSID when `$type` carries it too, and accepts fields the Lexicon does not name, which is atproto's rule.
+
+`encoding/json/jsontext` is in the standard library in Go 1.27, without an experiment flag, and `jsontext.Value.IsValid` checks UTF-8, escapes, and duplicate names in one call.
+
+### What was tricky
+
+The brief asks that every collection in the Space type names a record Lexicon that exists, but `org.samsin.alpha.conversation.part` is listed and not yet written. The test keeps a `notYetWritten` list holding only that NSID, and fails if it ever resolves, so the exception has to be removed when the part arrives.
+
+Choosing what the property may skip. Where the Unicode 15.0 and 17.0 counts disagree about a limit, either verdict is defensible, because the Lexicon does not say which version to count by. Skipping those cases makes the property blind to a bug in uniseg that happens to look like a version difference; a separate test pins the conjunct behaviour for all three fields, so the day indigo upgrades, a test fails and says so.
+
+Strings with exact byte and grapheme counts. A test helper builds them from "a" and an "e" carrying two-byte combining accents, plus one three-byte enclosing circle when the count is odd, and asserts both counts with both counters.
+
+### What warrants review
+
+`/lexicons/lexicons.go`: the extra strictness in `Validate` (NSID syntax and strict JSON) goes beyond what goat checks, on purpose.
+
+The planted-fault walker in `/lexicons/lexicons_test.go` (`plantFaults`): it loosens only the constraint kinds listed in its comment. Integer bounds and array lengths are covered by the `max*` and `min*` rule, but `nullable`, `closed` unions, and blob `accept` lists are not planted.
+
+The examples' content, which is made up and is documentation for other apps: the assistant "Pip", the local model "clockwork-7b-q4" ("Clockwork 7B"), and the conversation "Planning the allotment for spring".
+
+Run `make test` and `make lint-lexicons`; both pass, with 125 passing tests and subtests.
+
+### Future work
+
+The part Lexicon's builder adds its examples under `/examples/org.samsin.alpha.conversation.part/` (the set-level test says which fields each needs), adds its cases to `recordCases`, takes it out of `notYetWritten`, and checks that `plantFaults` knows every constraint kind it uses. If the part refers to `com.atproto.repo.strongRef`, the catalog needs that Lexicon offline as well, since nothing under `/lexicons/` provides it.
+
+The findings about the Lexicons (empty strings accepted, grapheme counting by Unicode 15.0, the byte limits for emoji) wait on Markus.
+
+## Step 8: Clear and opaque content, tool calls, a teaser site, and caching
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** "Hmm, so we would have text, blob, and sealed?", "content -> plain?", "Maybe openContent and sealedContent?", "Where does the term "sealed" come from? I would normally say "encrypted" or opaque.", "clearContent and opaqueContent?", "Could you add a small teaser website on Github Pages in the same repo in a new builder? Use codex/Astra 6.3", "I guess arguments could also not fit in content in a record? Depending on what it is.", "Why the provider's ID?", "But there's an interesting wrinkle re. provider tool ID: it may have an impact on caching on the conversation on the provider side. We need to check that fairly early, because it has a large impact on cost/token usage.", "Merge teaser-site into main and push", "Add the results from the tests to TODO.md", and "Merge into main when you like at this stage".
+**Interpretation:** Keep designing the part one decision at a time while two builders and a research sub-agent work, and land what is finished.
+**Inferred intent:** Let the design conversation go on without waiting for the building, and get the project visible early.
+
+### What I did
+
+Settled more of the part with Markus. Its readable content is the field `clearContent` and the provider's data is the optional field `opaqueContent`, each either text in the record or a blob. `/docs/spec.md` now says "opaque data" where it said "sealed data", with his agreement on the wording. A tool call holds the tool's name, with its arguments as clear content, kept as JSON text. A tool result holds a strong link to its call and a failure flag, with its output as clear content. The provider's own ID for a call is left out for now.
+
+Started a builder (Claude, in a Rex tab) on the Lexicon test suite; its work is Step 7. I ran `make test` and `make lint-lexicons` myself afterwards, and both pass. Its findings went into `/docs/TODO.md` at Markus's request: empty strings, the name limits and how graphemes are counted, where the strong-link Lexicon comes from offline, and what validation does not catch.
+
+Started a second builder (codex, GPT-6.3-Astra) in its own worktree on a branch `teaser-site` made from `main`, for a one-page teaser site. Showed Markus the copy and screenshots, and on his instruction pushed the branch to `main` as a fast-forward. The workflow run passed and https://www.samsin.org serves the page. That work has its own diary, `/docs/diary/2026-12-21-teaser-site.md`. Removed the builder's tab, worktree, and branch.
+
+Had a sub-agent research prompt caching and made-up tool call IDs from the providers' documentation; the note is `/docs/research/prompt-caching-and-tool-call-ids-2026-12-21.md`.
+
+Recorded in `/AGENTS.md` that merging into `main` is at my discretion at this stage.
+
+### Why
+
+The names of the two content fields and the tool fields are permanent once published, so each was Markus's decision. The site and the tests were independent of the design conversation, so they could run beside it.
+
+### What worked
+
+Running builders in tabs while the design conversation went on. Neither needed an answer from me, because each brief listed what it must ask about and both found nothing on that list.
+
+Asking the test builder to plant each fault in a copy of the Lexicons. It automated that as a test: 17 faults, all caught.
+
+Giving the site builder a closed list of facts it could use. The copy claims nothing that is not true.
+
+### What didn't work
+
+`git -C /Users/maragubot/Developer/samsin ...` is refused in this session: "a worktree-isolated session's git commands must stay in its own worktree". So I could not merge on the local `main`. I pushed `teaser-site:main` from my own worktree instead, which is the same fast-forward, and the local `main` in the main checkout stays behind until someone pulls there.
+
+codex opened with a "Trust this folder?" dialog for the new worktree, which the delegation skill does not mention for codex. I accepted it.
+
+I proposed keeping the provider's tool call ID as insurance against a problem nobody had seen, and withdrew it when Markus asked why. His next thought, that IDs may affect caching, turned out to point at something real, though not at the cache.
+
+`sealed` was my word, and I had put it in the spec without saying so. Markus asked where it came from.
+
+### What I learned
+
+From the caching note, documentation only and not yet tested: all three providers key their cache on the request as the client sends it, so a made-up ID that is the same every time should hit. The larger risk is that Anthropic's and OpenAI's newest models check the earlier history when their own reasoning comes back. A changed ID then gets the request rejected or the reasoning dropped. So every app would have to derive the same ID from the same record, and OpenAI may need its item IDs stored as opaque data.
+
+Caching also requires rebuilding the request byte for byte, which is a second reason to keep tool arguments as the JSON text that was received.
+
+GitHub Pages was already set up by Markus with the domain `www.samsin.org`; `gh api repos/maragudk/samsin/pages` showed it.
+
+### What was tricky
+
+The two content fields went through `content`, `plain`, `openContent` with `sealedContent`, and `content` with `opaqueContent` before `clearContent` and `opaqueContent`. Each candidate fixed one fault and brought another: `plain` echoes plain text, `open` reads like a flag, `openContent` looks like `opaqueContent`. `clearContent` can be read as an instruction, which Markus accepted.
+
+Opaque data cannot be a third form of content beside text and blob, because a part often has both: a thought with a readable summary and a signature, or a tool call with a signature attached.
+
+### What warrants review
+
+`/docs/spec.md`, the entry on opaque data. `/docs/TODO.md`, which now holds nine open questions. The caching note's claims about the newest models, which come from documentation and need the experiments it lists.
+
+On the site: `http://www.samsin.org` does not redirect to HTTPS, and `https://samsin.org` without `www` does not answer. Both are settings of Markus's.
+
+### Future work
+
+How the kind sits in the record (an object with its own fields, or a word with flat fields) is asked and not yet answered. Then the creation time, and the part file itself.
+
+The caching experiments, which need API keys, before the part's design is final.
+
+The decisions from the test suite's findings in `/docs/TODO.md`.

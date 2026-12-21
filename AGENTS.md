@@ -29,3 +29,7 @@ Do not scrub Markus's email address from conversation exports, diary entries, re
 ### Other projects' Lexicon designs stay out of ours
 
 Do not copy other projects' Lexicons into this repository, do not show their designs to Markus, and do not model samsin's Lexicons on them. On 2026-12-21, after research had turned up similar efforts (gel.chat, Languid) and their Lexicon files had been fetched, he had the copies removed and said "I don't want their designs to guide ours, and I don't want to see them." Earlier the same day: "I have my own taste and opinions that I want to shape the design with." Facts about the protocol, the PDS, and provider APIs are still fair research. maragubot's reading: when a design question comes up, argue from samsin's values and those facts, not from what another project did.
+
+### Merging into main is at maragubot's discretion for now
+
+Commit, merge into `main`, and push when the work is in a good state, without asking first and without a pull request. On 2026-12-21, asked whether to commit and push the prototype branch, Markus said "Merge into main when you like at this stage." Earlier that day he had the teaser site merged straight into `main`. maragubot's reading: "this stage" is the early one, with design work and a prototype and nobody depending on `main`; when that changes, ask again. It does not cover publishing Lexicons, which has its own entry above.

@@ -1,0 +1,7 @@
+{
+  "$type": "org.samsin.alpha.model",
+  "name": "clockwork-7b-q4",
+  "displayName": "Clockwork 7B",
+  "provider": "local",
+  "createdAt": "2026-12-21T09:31:05.000Z"
+}
