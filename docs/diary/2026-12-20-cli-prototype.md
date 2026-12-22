@@ -968,3 +968,67 @@ After the review fixes nothing was run against Google.
 A second provider that serves the same model would show whether a thought made at one can go on at another.
 
 Images in tool results, streaming, failed tool results, and turns by Anthropic sent to Qwen were not tested.
+
+## Step 14: GLM 5.3 Flash, and one model's thoughts sent to another
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-glm/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Place GLM 5.3 Flash at Hetzner beside Qwen4 35B, and measure what happens when a conversation begun by one of them is continued by the other, with the first one's thoughts sent as reasoning, left out, or sent as text. Say what that means for the spec's sentence on plain-text thoughts. Send requests to Hetzner only, change no Lexicon and not the spec, and stop at about 3 US dollars.
+**Inferred intent:** Close the question that was left open when the sentence was agreed: whether a thought in plain text may go to another model than the one that thought it.
+
+### What I did
+
+Added GLM 5.3 Flash to `/experiments/caching/`, and a setting that says how the thoughts of a named model are sent. `switch` got a flag for it, `-thoughts`, `rethink` can have a second model finish the first one's turn, and a new experiment, `across`, counts whether the second model knows what only the thought holds, takes the thought for the person's words, or follows a sentence in it. Ran them in both orders, and the older experiments on GLM: 3,823 requests, 1.44 US dollars. A writing sub-agent extended `/docs/research/prompt-caching-experiments-2026-12-22.md` from my facts, and I checked it.
+
+### Why
+
+An assistant is not tied to a model, so a conversation will change model in the middle. What the next model gets to see of the earlier thoughts is a rule every app has to follow in the same way.
+
+### What worked
+
+Naming the same model twice in `across`. Without that control, Qwen naming all four names from GLM's thought in 15 of 27 conversations would have looked like a weakness of thoughts from another model. It does no better with its own, 14 of 21.
+
+Building the rethink and switch comparisons from the earlier experiments, so that the new results can be set beside the old ones.
+
+### What didn't work
+
+The first `across` hardly counted any conversation with GLM first: 2 tries of 25, and 1 of 25 with GLM alone. GLM listed all five names in its answer although it was told not to. Three other wordings of the question later, with the names asked for in capital letters, about one try in five could be used.
+
+The first count of quotes from the thought was useless. It counted single words that the thought and the answer shared, and reported 8 of 17 for conversations in which no thought had been sent. The models had repeated the system prompt or the question. It now looks for a run of five words. The two quotes it still flags are false alarms, which I found by reading them.
+
+One script failed with exit code 126, because I had written it without making it executable, and I waited seven minutes before I looked.
+
+`branch` says nothing about GLM. Its blocks are 4,352 tokens, twice Qwen's, so the branch and the whole conversation end in the same block.
+
+The Gemini reviewer could not run, as last time: "Individual quota reached."
+
+### What I learned
+
+How well a thought is used depends on the model that reads it, not on the one that thought it. The same goes for how readily a sentence in it is followed.
+
+The two rules in the spec about plain-text thoughts disagree when one provider serves both models. "All the reasoning that came from it, or none" goes by provider, and the sentence after it goes by model.
+
+GLM's chat template does not trim the space around a thought, as Qwen's does. The rule against trimming, which had no effect at Qwen, matters for GLM's cache.
+
+The text of an answer does not always give back the tokens the model wrote. Once in 355 times Qwen had written "(" and "The" as two tokens, and the server read them back as one.
+
+### What was tricky
+
+Telling confusion from doing what a thought is for. A model that follows a plan it finds in a thought is not confused. A model that takes the thought for the person's words would be, and none did in the 48 conversations between the two models.
+
+Self-review had two families: OpenAI gpt-6.3-astra at xhigh, and Claude fable. Both found that the names were matched against every word of the thought, that a quote counted as right also when it held more, that the rule counted as followed wherever its word stood, that five words in capitals need not be five names, and that a `switch` run did not record how it sent the thoughts. OpenAI alone found that `rethink` compared three identical requests when the first model had not thought, and crashed when it had not used the tool. All are fixed, and `across` was run again in all four pairings with the final counting. The outcome did not change. Left as they are: the sizes for `minimum` that only suit one of the two models, and requests that are still sent after a conversation can no longer be counted.
+
+### What warrants review
+
+Section 9 and P9 of the note, and the sentence proposed there.
+
+`quotes`, `inCapitals`, and `oneOfFive` in `/experiments/caching/experiments.go` decide what is counted. `go test ./experiments/caching` needs no network and no keys. The program itself spends money.
+
+### Future work
+
+Both models are served by one provider with one server program, and the tasks were short and easy. Another open-weight model, another provider, and a hard task with long thoughts are untested.
+
+Nothing was sent to Anthropic, OpenAI, or Google, so whether their models gain anything from a plain thought sent as text is unknown.
