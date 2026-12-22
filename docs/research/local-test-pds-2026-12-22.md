@@ -2,22 +2,24 @@
 
 A local atproto network with a Spaces-capable PDS, in Docker, for the prototype's automated checks. This note is for whoever builds against it. Everything here was verified by running it on 2026-12-22 against `@atproto/pds` 0.7.2, unless it is marked *read in source* or *inferred*. Source means the published npm packages as installed in the image.
 
+The smoke check repeats the main claims on every run: the round trips of records and blobs, dangling links, missing blobs, `validationStatus`, and all of [Who can read a Space](#who-can-read-a-space). The rest were tried once by hand, so check those again after moving to a newer PDS.
+
 ## Start, check, and stop
 
 ```sh
 make testnet-up      # builds the image if needed, starts the network, returns when it takes requests
-make testnet-smoke   # 31 checks against the running network, about 6 seconds
+make testnet-smoke   # 34 checks against the running network, about 8 seconds
 make testnet-down    # stops it; all data is gone
 ```
 
-Only Docker is needed, plus `curl` and `jq` for the smoke check, which macOS ships in `/usr/bin`. The files are in `/testnet/`. On this Mac mini, `testnet-up` took 29 seconds with no image or build cache, 2.4 seconds after that, and `testnet-down` took half a second. The image takes 831 MB of disk.
+Only Docker is needed, plus tools that macOS ships for the smoke check (`curl`, `jq`, `xxd`, and `shasum` among them). The files are in `/testnet/`. On this Mac mini, `testnet-up` took 29 seconds with no image or build cache, 2.4 seconds after that, and `testnet-down` took half a second. The image takes 831 MB of disk.
 
 | | URL |
 |---|---|
 | PDS | `http://localhost:32583` |
 | PLC | `http://localhost:32582` |
 
-`/testnet/addresses.env` holds these as `PDS_URL` and `PLC_URL`, one `NAME=value` per line, and is what Compose and the smoke check read. A Go test can read that file too. The PDS writes its own URL into every DID document, so its port has to be the same inside the container and outside.
+`/testnet/addresses.env` holds these as `PDS_URL` and `PLC_URL`, and the ports as `PDS_PORT` and `PLC_PORT`. Each line is `NAME=value` or a comment that starts with `#`. Compose and the smoke check read that file, and a Go test can too. The PDS writes its own URL into every DID document, so its port has to be the same inside the container and outside.
 
 There is one network per machine: the Compose project is always called `samsin-testnet`, so a second worktree that runs `make testnet-up` takes over the first one's network. Tests can share a running network by creating accounts with random handles, as the smoke check does.
 
@@ -34,12 +36,12 @@ One container, built from `node:24.24.0-bookworm-slim` (pinned by digest), with 
 **Nothing reaches the live network**, for three reasons:
 
 1. The PDS is configured with the local PLC, no relays to notify, and no email server. Its AppView and moderation addresses are `https://appview.invalid` and `https://moderator.invalid` (*read in source*).
-2. No public name resolves inside the container: its DNS server is set to an address where nothing answers. A raw IP address could still be reached, but no public atproto service is configured by address. An `internal` Docker network would block those too, but Docker Desktop then does not publish the ports. Turning off the bridge's masquerading did not block anything.
-3. A packet capture in the container during a full smoke run showed traffic with this machine and with itself only. The single name looked up was the smoke check's own test of point 2. The capture began about a second after the servers started.
+2. No public name resolves inside the container: its DNS server is set to an address where nothing answers. A connection to a bare IP address would still go out, but no public atproto service is configured by address. An `internal` Docker network would block those too, but Docker Desktop then does not publish the ports. Turning off the bridge's masquerading did not block anything.
+3. The servers do not try. A packet capture during a full smoke run showed traffic only within the container and with this machine, and the single name looked up was the smoke check's own test of point 2. That capture began about a second after the servers started. A second one, running before they started and through creating an account, a Space, and records, showed no name lookups at all, and no connections out.
 
 ## Calls
 
-`$PDS` is the PDS's URL, `$TOKEN` an `accessJwt`, `$DID` the account's DID, and `$SPACE` the Space's address. Long values are shortened with `…`. Send `content-type: application/json` with every JSON body.
+`$PDS` is the PDS's URL, `$TOKEN` an `accessJwt`, `$DID` the account's DID, and `$SPACE` the Space's address. Long values are shortened with `…`. The responses are real, but come from several accounts, so the DIDs and Space keys differ from one to the next. Send `content-type: application/json` with every JSON body.
 
 ### Create an account and open a session
 
@@ -53,7 +55,7 @@ curl -X POST $PDS/xrpc/com.atproto.server.createSession -H 'content-type: applic
 {"accessJwt":"eyJ0…","refreshJwt":"eyJ0…","did":"did:plc:2pdt2gt6wozrrj2htg7ttbg5","handle":"alice.test","email":"alice@example.com","emailConfirmed":false,"emailAuthFactor":false,"active":true}
 ```
 
-`createAccount` returns `handle`, `did`, `didDoc`, and both tokens, so the session call is only needed to log in again. The access token lasts two hours. Handles end in `.test`, and the part before it can be at most 18 characters (`InvalidHandle`, "Handle too long"). No invite code or email confirmation is needed.
+`createAccount` returns `handle`, `did`, `didDoc`, and both tokens, so the session call is only needed to log in again. The access token lasts two hours. Use handles that end in `.test` (`.example` is also offered, but the dev-env's source says it does not work), and the part before it can be at most 18 characters (`InvalidHandle`, "Handle too long"). No invite code or email confirmation is needed.
 
 An app password does not work for Spaces: `{"error":"InvalidToken","message":"Bad token scope"}`, status 400.
 
@@ -93,7 +95,7 @@ curl -G $PDS/xrpc/com.atproto.space.getRecord -H "authorization: Bearer $TOKEN" 
 - `putRecord` takes the same body, needs `rkey`, and creates or replaces.
 - `deleteRecord` takes `space`, `repo`, `collection`, and `rkey`, and answers `{}`. Reading the record then gives `RecordNotFound`, status 400.
 - Values come back the same, but fields come back in another order, so compare values, not bytes.
-- The CID is the one our Go tests compute: `brain.json` gets the CID that `examples/` already uses for it.
+- The CID is the one that `examples/` already uses, which our Go tests compute.
 - A decimal number is refused: `Invalid number (got 1.5)`.
 
 `applyWrites` does several writes in one commit, at most 200 (*read in source*). Each item is `{"$type":"com.atproto.space.applyWrites#create","collection":…,"rkey":…,"value":…}`: note `value`, not `record`. It answers `{"results":[{"$type":"com.atproto.space.applyWrites#createResult","uri":…,"cid":…,"validationStatus":"unknown"}]}`.
@@ -104,7 +106,7 @@ curl -G $PDS/xrpc/com.atproto.space.getRecord -H "authorization: Bearer $TOKEN" 
 {"cursor":"at:space/…/org.samsin.alpha.model/3n56a424bc22d","records":[{"collection":"org.samsin.alpha.model","rkey":"3n5apk4licl2g","cid":"bafy…","value":{…}},{…}]}
 ```
 
-Records come in descending key order. A full page always has a cursor, even when it is the last one, so the end is a response without a cursor.
+Within one collection, records come in descending key order. Without `collection`, they are ordered by collection first (*read in source*). A full page always has a cursor, even when it is the last one, so the end is a response without a cursor.
 
 ### Store and fetch a blob
 
@@ -179,12 +181,12 @@ for (const { id, defs } of docs.filter((d) => d.defs.main?.type === 'record')) {
 
 | Who | How | Answer |
 |---|---|---|
-| Nobody in particular | any `com.atproto.space` read, without a token | 401 `AuthMissing` |
+| Nobody in particular | reads records or blobs, lists them, or exports the Space, without a token | 401 `AuthMissing` |
 | Another account | the same, with its own token | 400 `RepoNotFound`, as if there were nothing |
 | Another account | asks for a Space credential, the way an app reads someone else's Space | 400 `SpaceNotFound` |
 | Anyone | the blob, through the public `com.atproto.sync.getBlob` | 400 `BlobNotFound` |
 
-Nothing from the Space is in `repo.listRecords`, `repo.describeRepo`, `sync.listBlobs`, the repository's export (`sync.getRepo`), or the event stream. The smoke check reads the stream from the start with `com.atproto.sync.subscribeRepos?cursor=0`. It writes a public record last and waits to see it there, so that an empty stream cannot pass for a private one.
+Nothing from the Space is in `repo.listRecords`, `repo.describeRepo`, `sync.listBlobs`, the repository's export (`sync.getRepo`), or the event stream. The smoke check reads the stream from the start with `com.atproto.sync.subscribeRepos?cursor=0`. It writes one public record before the private ones and another after, and expects to see both, so that an empty or partial stream cannot pass for a private one. For the owner it makes the same calls and expects them to work.
 
 The PDS's administrator can read every Space (*read in source*). On the test network the administrator's password is `admin-pass`, fixed by the dev-env.
 

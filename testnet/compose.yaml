@@ -1,5 +1,4 @@
 # A local atproto network for tests: an in-memory PLC and one PDS with Spaces, in one container.
-# Start and stop it with `make testnet-up` and `make testnet-down`.
 name: samsin-testnet
 
 services:
@@ -14,11 +13,13 @@ services:
       PLC_PORT: ${PLC_PORT:?}
       PDS_PORT: ${PDS_PORT:?}
     # Both servers listen on every interface in the container, so only publish them on this machine.
+    # The PDS puts its own URL in every DID document, so each port is the same inside and outside.
     ports:
       - "127.0.0.1:${PLC_PORT:?}:${PLC_PORT:?}"
       - "127.0.0.1:${PDS_PORT:?}:${PDS_PORT:?}"
-    # No public name resolves in the container, so nothing in it can reach plc.directory, a relay,
-    # or any other public service. It needs none: the PLC and the PDS talk over localhost.
+    # No public name resolves in the container, so nothing in it can look up plc.directory, a relay,
+    # or any other public service. It needs none: the PLC and the PDS talk over localhost. This does
+    # not block a connection to a bare IP address.
     dns: 127.0.0.1
     # Everything the servers store is in memory, and is gone when the container stops.
     read_only: true

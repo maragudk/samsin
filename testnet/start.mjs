@@ -20,10 +20,9 @@ const shutdown = async () => {
   await network.close()
   process.exit(0)
 }
-process.on('SIGINT', shutdown)
-process.on('SIGTERM', shutdown)
+process.once('SIGINT', shutdown)
+process.once('SIGTERM', shutdown)
 
-// The PDS answers requests slightly before the network is fully set up, so the health check waits
-// for this file as well.
+// The PDS answers requests slightly before the network is fully set up. This file says that it is.
 await writeFile('/tmp/ready', '')
 console.log(`ready: PLC ${network.plc.url}, PDS ${network.pds.url}`)
