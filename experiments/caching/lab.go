@@ -173,8 +173,11 @@ func (l *lab) send(ctx context.Context, provider, model, label string, body raw)
 			// The response is left out, since it can quote a part of the key.
 			return answer{}, entry{}, fmt.Errorf("status %d: the provider does not accept %s", status, providers[provider].keyName)
 		}
-		if status == http.StatusServiceUnavailable && sent.Sub(begun) < providers[provider].coldStart {
+		if limit := providers[provider].coldStart; status == http.StatusServiceUnavailable && limit > 0 {
 			// The server is starting. That is no failure, so it does not count as an attempt.
+			if sent.Sub(begun) >= limit {
+				break
+			}
 			if waited == 0 {
 				fmt.Println("  (status 503, waiting for the server to start)")
 			}
@@ -240,7 +243,7 @@ func (l *lab) send(ctx context.Context, provider, model, label string, body raw)
 		return answer{}, entry{}, err
 	}
 	l.print(e)
-	// A key in the response is caught when the response is written, but not if it is spelled with escapes there.
+	// A key in the response is caught when the response is written, but not if it is spelled with escapes in a stream.
 	for _, p := range a.Pieces {
 		for name, key := range l.keys {
 			if key != "" && strings.Contains(p.Clear, key) {
@@ -276,12 +279,25 @@ func (l *lab) post(ctx context.Context, provider, model string, body raw) (int, 
 	return res.StatusCode, resBody, err
 }
 
+// keyIn is the name of a key that data holds, or "". A key that JSON data spells with escapes counts.
+func (l *lab) keyIn(data []byte) string {
+	var value any
+	unescaped := ""
+	if json.Unmarshal(data, &value) == nil {
+		unescaped = fmt.Sprint(value)
+	}
+	for name, key := range l.keys {
+		if key != "" && (bytes.Contains(data, []byte(key)) || strings.Contains(unescaped, key)) {
+			return name
+		}
+	}
+	return ""
+}
+
 // write a file that must not hold a key.
 func (l *lab) write(file string, data []byte) error {
-	for name, key := range l.keys {
-		if key != "" && bytes.Contains(data, []byte(key)) {
-			return fmt.Errorf("refusing to write %s: it holds %s", file, name)
-		}
+	if name := l.keyIn(data); name != "" {
+		return fmt.Errorf("refusing to write %s: it holds %s", file, name)
 	}
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
@@ -290,10 +306,8 @@ func (l *lab) write(file string, data []byte) error {
 }
 
 func (l *lab) append(name string, line []byte) error {
-	for key, value := range l.keys {
-		if value != "" && bytes.Contains(line, []byte(value)) {
-			return fmt.Errorf("refusing to write %s: it holds %s", name, key)
-		}
+	if key := l.keyIn(line); key != "" {
+		return fmt.Errorf("refusing to write %s: it holds %s", name, key)
 	}
 	f, err := os.OpenFile(filepath.Join(l.out, name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {

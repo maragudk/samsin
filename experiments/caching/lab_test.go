@@ -28,6 +28,7 @@ func TestLab(t *testing.T) {
 		l := newTestLab(t)
 		is.True(t, l.write(filepath.Join(l.out, "a"), []byte("x not-a-real-key x")) != nil)
 		is.True(t, l.append("b", []byte("x not-a-real-key x")) != nil)
+		is.True(t, l.write(filepath.Join(l.out, "a"), []byte(`{"a":["not-a-re\u0061l-key"]}`)) != nil)
 		is.NotError(t, l.write(filepath.Join(l.out, "a"), []byte("OTHER=1")))
 	})
 
@@ -103,7 +104,7 @@ func TestLab(t *testing.T) {
 			_, e, err := l.send(t.Context(), modal, ours, "x", "{}")
 			is.NotError(t, err)
 			is.Equal(t, http.StatusServiceUnavailable, e.Status)
-			is.True(t, time.Since(begun) < 25*time.Minute)
+			is.Equal(t, 20*time.Minute, time.Since(begun))
 		})
 	})
 

@@ -137,8 +137,9 @@ def chat(c, model, limit):
             content = []
             for p in run:
                 # The file holds a blob in base64 already.
-                if p.get("mime", "").startswith("audio/"):
-                    content.append({"type": "input_audio", "input_audio": {"data": p["blob"], "format": "wav"}})
+                if "blob" in p and p["mime"].startswith("audio/"):
+                    sound = {"data": p["blob"], "format": p["mime"].removeprefix("audio/")}
+                    content.append({"type": "input_audio", "input_audio": sound})
                 elif "blob" in p:
                     content.append({"type": "image_url", "image_url": {"url": f"data:{p['mime']};base64,{p['blob']}"}})
                 else:
