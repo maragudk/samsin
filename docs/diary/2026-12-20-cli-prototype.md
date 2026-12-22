@@ -1032,3 +1032,73 @@ Section 9 and P9 of the note, and the sentence proposed there.
 Both models are served by one provider with one server program, and the tasks were short and easy. Another open-weight model, another provider, and a hard task with long thoughts are untested.
 
 Nothing was sent to Anthropic, OpenAI, or Google, so whether their models gain anything from a plain thought sent as text is unknown.
+
+## Step 15: Two models on servers of our own, and sound
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-modal/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Serve Gemma 4, and then Inkling 2 Mini, on GPUs of our own at Modal, behind a token and scaling to zero. Put both through the experiments the other providers had been through, and find what is particular to a server we run: its cache, its cold start, and what a stop does to the cache. I stopped with questions first, since the server the brief named cannot serve a chat model. The lead passed on Markus's answers: vLLM ("Use whatever is the industry standard for production grade hosting."), Gemma 4 12B, and "it also does native audio!", so sound was to be tested as images had been. Later he allowed Google's image and speech models for the test media.
+**Inferred intent:** Find out whether samsin's records also hold for a model a person runs themselves, where nobody else's rules or infrastructure are in the way.
+
+### What I did
+
+Wrote two Modal apps in `/experiments/modal/`, one for each model, with vLLM 0.35.0 on an L40S. Taught `/experiments/caching/` about them: a provider `modal` that shares its requests with Hetzner's, waiting for a server that starts, cost by the hour, an `audio` experiment, and an arm that asks for old thoughts to be kept. Made a drawing and a spoken clip for `/testdata/media/`. Ran about 1,800 requests by the program and 174 by hand. A writing sub-agent wrote the two READMEs and extended the research note from my facts, and I checked them.
+
+### Why
+
+With Hetzner we could only infer what happens on the server. Here the flags, the template, and the log are ours to read.
+
+### What worked
+
+The proxy token at Modal's edge. A request without one gets a 401 and starts no container, in 4 of 4 rounds.
+
+Asking vLLM for the token IDs it made. Decoding them at the place where two prompts part showed each cause in one look: a dropped thought, a newline the template adds, a text moved behind a tool call.
+
+Testing the hearing with a fresh `cache_salt` for each request, before blaming the cache.
+
+### What didn't work
+
+A right token got a 401, "Webhook token not found". Tokens in this workspace are limited to environments, and mine was allowed in none. `modal workspace proxy-tokens allow <id> main` fixed it.
+
+The first spoken clip was 8.6 seconds, most likely because the model read my instruction aloud. With only the sentence as the prompt it was 4.
+
+`builders` stopped for Gemma in 2 of 7 runs, and `audio` in 1 of 4, with "the answer is empty or cut off": Gemma thought, or wrote, until it reached 6,000 tokens. `order` needs two calls in one answer, and stopped in 3 of 7 runs with "1 calls, want 2". `rethink` with Inkling first and Gemma second was cut off too, so that direction has no result.
+
+`across` with 20 tries was far too slow at Gemma's 26 tokens a second. I stopped it and ran six shorter ones side by side.
+
+The first Gemini review failed with "Individual quota reached". It ran when the quota was back.
+
+### What I learned
+
+Gemma's template drops the thoughts of finished turns, and Google's model card asks for it. So each message by the person makes the last turn be read again, and an earlier thought is lost on Gemma, its own as well as another model's.
+
+In the middle of a turn it is the other way round. Without its reasoning Gemma did not think again, and got 1 answer of 16 right, against 13 of 16 with it. Nothing refuses such a request.
+
+The cache can only be resumed where an earlier request ended, as with Qwen. A follow-up reads up to the end of the last prompt and never the last answer.
+
+An image must be the same file for the cache, and a sound need not be: vLLM looks at the samples.
+
+Gemma writes down the clip rightly in a short prompt, and never in one longer than about 760 tokens.
+
+### What was tricky
+
+Telling the made-up cargo in Gemma's answers from a fault in the test. The clip was fine, and so was the server. It was the length of the prompt.
+
+The program counts time by request, and requests ran side by side, so it says far more than Modal billed.
+
+Self-review had three families: Claude fable, OpenAI gpt-6.3-astra at xhigh, and Gemini. Two or three of them found that `rethink` sent the first model's requests to the second's provider, that only the whole proxy token was guarded and not its halves, that a key spelled with escapes would be written down, that a server that never starts was asked four times more, and that the second builder wrote `wav` for any sound. All are fixed. Claude asked for `max_containers` and `unauthenticated` to be stated and not left to defaults, and for a server that dies while starting not to hold the GPU for 20 minutes. Both are in, and the 401s, the stops, and the starts were shown again after that deploy. Left as they are: a request that never gets an answer is not counted in the budget, and a stopping container does not wait for vLLM to end.
+
+### What warrants review
+
+The settings on `@app.server` in `/experiments/modal/gemma4.py` and `/experiments/modal/inkling2_mini.py`, and the proposals P11 and P12 in the note.
+
+`go test ./experiments/caching` needs no network and no keys. `modal container list` should be empty.
+
+### Future work
+
+Whether Gemma's hearing fails in the model or in vLLM is unknown. Video, other GPUs, and a cache that runs full are untested.
+
+What `provider` should say for a model on a rented server is for Markus to decide.
