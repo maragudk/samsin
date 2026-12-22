@@ -51,7 +51,7 @@ a {
   text-underline-offset: 0.25em;
 }
 
-section a {
+section a, footer a {
   font: inherit;
 }
 
