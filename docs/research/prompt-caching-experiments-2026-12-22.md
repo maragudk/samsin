@@ -912,16 +912,16 @@ The fourth run, from 15:50 to 17:51 UTC, went to our own servers, and is counted
 
 Of these requests, 8 of Gemma's and 7 of Inkling's were answered with a 400. Another 174 went to Gemma by hand; they are in the bill and not in the counts. The test picture and the spoken clips, made with 3 requests to Google, cost about 0.04 US dollars more.
 
-The fifth run, from 18:55 to 22:00 UTC, went to our own servers, and is counted by model. Its dollars are what Modal billed for the machines' time: 2.7 GPU hours for the 26B, 1.3 for the 12B, and 0.7 for Inkling.
+The fifth run, from 18:55 to 22:20 UTC, went to our own servers, and is counted by model. Its dollars are what Modal billed for the machines' time: 2.8 GPU hours for the 26B, 1.3 for the 12B, and 0.7 for Inkling.
 
 | Model | Requests | Input tokens | Read from cache | Written to cache | Output tokens | US dollars |
 |---|---|---|---|---|---|---|
-| Gemma 4 26B A4B | 1,139 | 4,655,786 | 3,504,768 | 1,084,672 | 1,116,445 | 7.73 |
+| Gemma 4 26B A4B | 1,139 | 4,655,786 | 3,504,768 | 1,084,672 | 1,116,445 | 7.92 |
 | Gemma 4 12B | 80 | 333,275 | 270,336 | 52,992 | 152,713 | 2.65 |
 | Inkling 2 Mini | 217 | 481,312 | 310,144 | 164,608 | 191,151 | 1.37 |
-| Total | 1,436 | 5,470,373 | 4,085,248 | 1,302,272 | 1,460,309 | 11.75 |
+| Total | 1,436 | 5,470,373 | 4,085,248 | 1,302,272 | 1,460,309 | 11.94 |
 
-Of the 26B's requests, 15 were answered with a 400, and one of the 12B's ended in a 502. Another 26 went to the 26B by hand, 90 to the 12B for its hearing, and 27 to the 12B only to keep its server from stopping; they are in the bill and not in the counts. The 26B's bill also holds 0.10 for the check of the 12B through transformers, which ran under its app, and 9 starts that failed for lack of the weights.
+Of the 26B's requests, 15 were answered with a 400, and one of the 12B's ended in a 502. Another 27 went to the 26B by hand, 90 to the 12B for its hearing, and 27 to the 12B only to keep its server from stopping; they are in the bill and not in the counts. The 26B's bill also holds 0.10 for the check of the 12B through transformers, which ran under its app, and 9 starts that failed for lack of the weights.
 
 ## Sources
 
