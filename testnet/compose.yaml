@@ -1,0 +1,32 @@
+# A local atproto network for tests: an in-memory PLC and one PDS with Spaces, in one container.
+# Start and stop it with `make testnet-up` and `make testnet-down`.
+name: samsin-testnet
+
+services:
+  testnet:
+    build:
+      context: .
+      # Without this, every build makes a new image and leaves the previous one behind.
+      provenance: false
+    image: samsin-testnet
+    init: true
+    environment:
+      PLC_PORT: ${PLC_PORT:?}
+      PDS_PORT: ${PDS_PORT:?}
+    # Both servers listen on every interface in the container, so only publish them on this machine.
+    ports:
+      - "127.0.0.1:${PLC_PORT:?}:${PLC_PORT:?}"
+      - "127.0.0.1:${PDS_PORT:?}:${PDS_PORT:?}"
+    # No public name resolves in the container, so nothing in it can reach plc.directory, a relay,
+    # or any other public service. It needs none: the PLC and the PDS talk over localhost.
+    dns: 127.0.0.1
+    # Everything the servers store is in memory, and is gone when the container stops.
+    read_only: true
+    tmpfs: /tmp
+    healthcheck:
+      test: ["CMD", "node", "healthcheck.mjs"]
+      start_period: 60s
+      start_interval: 500ms
+      interval: 10s
+      timeout: 5s
+      retries: 3
