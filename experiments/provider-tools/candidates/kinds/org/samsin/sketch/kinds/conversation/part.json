@@ -1,0 +1,170 @@
+{
+  "lexicon": 1,
+  "id": "org.samsin.sketch.kinds.conversation.part",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "One piece of a conversation: a message, a thought, a tool call, a tool result, or a call or a result of a tool that the provider ran. A part is written once and never changed.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": [
+          "conversation",
+          "by",
+          "model",
+          "kind",
+          "createdAt"
+        ],
+        "properties": {
+          "conversation": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "The conversation this part belongs to: the address of its org.samsin.sketch.kinds.conversation.meta record."
+          },
+          "parent": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "The part before this one. Absent on the first part of a conversation. A part whose parent already has another part after it starts a branch."
+          },
+          "by": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "The participant this part is by: the address of an org.samsin.sketch.kinds.assistant record or of an org.samsin.sketch.kinds.persona record."
+          },
+          "model": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "What produced this part: an org.samsin.sketch.kinds.model record. A tool call and its result name the model that made the call."
+          },
+          "tools": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "The tools the model was offered when it produced this part: an org.samsin.sketch.kinds.tools record. Absent on a part by a person, and when no tools were on offer. A tool call and its result name the set the call was chosen from."
+          },
+          "kind": {
+            "type": "union",
+            "description": "What this part is.",
+            "refs": [
+              "#message",
+              "#thought",
+              "#toolCall",
+              "#toolResult",
+              "#providerCall",
+              "#providerResult"
+            ]
+          },
+          "clearContent": {
+            "type": "union",
+            "description": "What anyone with access can read: what was said or handed over, the thought, the arguments of a tool call as JSON, or the output of a tool. A part has clear content, opaque content, or both.",
+            "refs": [
+              "org.samsin.sketch.kinds.defs#text",
+              "org.samsin.sketch.kinds.defs#blob"
+            ]
+          },
+          "opaqueContent": {
+            "type": "union",
+            "description": "Data that only the provider of this part's model can read. It is kept exactly as received and sent back only to that provider.",
+            "refs": [
+              "org.samsin.sketch.kinds.defs#text",
+              "org.samsin.sketch.kinds.defs#blob"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the part was written. The order of a conversation comes from the chain of parents, not from this."
+          }
+        }
+      }
+    },
+    "message": {
+      "type": "object",
+      "description": "Something a participant said or handed over.",
+      "properties": {}
+    },
+    "thought": {
+      "type": "object",
+      "description": "The model's reasoning.",
+      "properties": {}
+    },
+    "toolCall": {
+      "type": "object",
+      "description": "The assistant asking for a tool to be run. The arguments are the part's clear content, as JSON.",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name of the tool.",
+          "maxLength": 256
+        }
+      }
+    },
+    "toolResult": {
+      "type": "object",
+      "description": "What a tool returned. The output is the part's clear content.",
+      "required": [
+        "call"
+      ],
+      "properties": {
+        "call": {
+          "type": "ref",
+          "ref": "com.atproto.repo.strongRef",
+          "description": "The tool call part this is the result of."
+        },
+        "failed": {
+          "type": "boolean",
+          "description": "True if the result given to the model is a failure. The clear content then says what went wrong. An attempt that was retried without the model seeing it is not written."
+        }
+      }
+    },
+    "providerCall": {
+      "type": "object",
+      "description": "The assistant calling a tool that the provider of its model runs, such as a web search. The app runs nothing and writes no result of its own. The arguments are the part's clear content, as the provider sent them.",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name of the tool, as the provider gives it, or as its type fixes it.",
+          "maxLength": 256
+        },
+        "providerType": {
+          "type": "string",
+          "description": "The provider's own type for the call, such as 'web_search_call', which says what form to send it back in.",
+          "maxLength": 256
+        },
+        "caller": {
+          "type": "ref",
+          "ref": "com.atproto.repo.strongRef",
+          "description": "The provider call part that made this call, when the call was made by code that another call ran. Absent when the model made the call itself."
+        }
+      }
+    },
+    "providerResult": {
+      "type": "object",
+      "description": "What a tool that the provider ran returned. What anyone can read of it is the part's clear content, and what only the provider can read is its opaque content.",
+      "required": [
+        "call"
+      ],
+      "properties": {
+        "call": {
+          "type": "ref",
+          "ref": "com.atproto.repo.strongRef",
+          "description": "The provider call part this is the result of."
+        },
+        "providerType": {
+          "type": "string",
+          "description": "The provider's own type for the result, such as 'web_search_tool_result'.",
+          "maxLength": 256
+        },
+        "failed": {
+          "type": "boolean",
+          "description": "True if the result given to the model is a failure."
+        }
+      }
+    }
+  }
+}

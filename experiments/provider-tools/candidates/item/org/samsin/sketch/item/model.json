@@ -1,0 +1,39 @@
+{
+  "lexicon": 1,
+  "id": "org.samsin.sketch.item.model",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "What produced a part: a model, identified by its name and its provider. A person's model is named 'brain', from the provider 'human'. A model record is written once and never changed.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["name", "provider", "createdAt"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "How the provider knows the model, exactly as sent to it, such as 'claude-fable-5-2'. For a person, 'brain'.",
+            "maxLength": 256
+          },
+          "displayName": {
+            "type": "string",
+            "description": "The model's name for display, such as 'Claude Fable 5.2'.",
+            "maxGraphemes": 64,
+            "maxLength": 640
+          },
+          "provider": {
+            "type": "string",
+            "description": "How the model is reached. For a person, 'human'.",
+            "maxLength": 128,
+            "knownValues": ["human", "anthropic", "openai", "google", "local"]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the record was written."
+          }
+        }
+      }
+    }
+  }
+}
