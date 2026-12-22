@@ -12,7 +12,7 @@ make testnet-smoke   # 34 checks against the running network, about 8 seconds
 make testnet-down    # stops it; all data is gone
 ```
 
-Only Docker is needed, plus tools that macOS ships for the smoke check (`curl`, `jq`, `xxd`, and `shasum` among them). The files are in `/testnet/`. On this Mac mini, `testnet-up` took 29 seconds with no image or build cache, 2.4 seconds after that, and `testnet-down` took half a second. The image takes 831 MB of disk.
+Only Docker is needed, plus tools that macOS ships for the smoke check (`curl`, `jq`, `xxd`, and `shasum` among them). The files are in `/testnet/`. On this Mac mini, `testnet-up` took 29 seconds with no image or build cache, 2.4 seconds after that, and `testnet-down` took half a second. The image takes 828 MB of disk.
 
 | | URL |
 |---|---|
@@ -28,6 +28,22 @@ There is one network per machine: the Compose project is always called `samsin-t
 One container, built from `node:24.24.0-bookworm-slim` (pinned by digest), with `@atproto/dev-env` 0.10.2 and everything below it pinned by `/testnet/package-lock.json`. `start.mjs` starts that package's `TestNetworkNoAppView`: an in-memory PLC and one PDS, with no AppView, relay, Postgres, or Redis.
 
 **Why not an official image.** There is an official PDS image, `ghcr.io/bluesky-social/pds:0.4.7001`, for arm64, with Spaces (`@atproto/pds` 0.7.1). It needs a PLC, and no official PLC image was usable: the newest one that can be pulled without a login, `ghcr.io/bluesky-social/did-method-plc`, is from 2023-09-26, for amd64 only, and its entry point needs Postgres. No official image of the dev-env was found. Newer PLC source can run without Postgres, but its image registry refuses anonymous access.
+
+**Newer versions than the packages ask for.** On 2026-12-22, GitHub had 54 open security alerts for packages below the dev-env, whose newest release still asks for the affected versions. The `overrides` in `/testnet/package.json` put newer versions in their place, which clears 53 of the 54. The smoke check passes with them. How each package is used was *read in source*:
+
+| Package | Alerts | Without the override | With it | Used by the test network |
+|---|---|---|---|---|
+| `@aws-sdk/s3-request-presigner` | 9, for the `fast-xml-parser` 5.2.5 it brings | 3.879.0 | 3.1195.0, which does not bring it | Loaded, but blobs are not stored in S3 |
+| `undici`, below `@connectrpc/connect-node` | 16, and 2 for the `@fastify/busboy` 2.1.1 it brings | 5.29.0 | 6.29.2, which does not bring it | Loaded, but only used on a Node.js without `Headers` |
+| `sharp` | 3 | 0.33.5 | 0.35.6 | Loaded by the AppView's code, which does not run |
+| `kysely`, below `@did-plc/server` | 1 | 0.23.5 | 0.29.10 | Not loaded. The PLC server has an old copy built into its own files, which the override does not change. That copy is only used with Postgres, and this PLC is in memory |
+| `nodemailer` | 22 | 6.10.1 | 10.6.10 | Yes, but without an email server it only turns mail into JSON |
+
+The smoke check does not cover mail. By hand, the PDS's six account mails and one moderation mail came out the same with both versions of `nodemailer`, and the three calls tried that send mail (`requestEmailConfirmation`, `requestAccountDelete`, and `requestPasswordReset`) answered 200.
+
+Each override applies only below one package, and only while that package asks for the old version. When moving to a newer dev-env, remove the overrides, run `npm install --package-lock-only --ignore-scripts` so that the lockfile follows, then `npm audit`, and put back those still needed. Without the second step, the lockfile keeps the newer versions and the audit does not show what the overrides were for.
+
+**One alert remains, for `zod`** (GHSA-mrhx-c7xc-m3w5), which stays at 3.25.76 and 3.23.8. Parsing a large array of invalid items takes a lot of memory. The advisory names 4.6.6 as the first fixed version, and with 4.6.7 the PDS stops at startup with `z.string(...).refinement is not a function`. What makes it tolerable is that only this machine can reach the servers. The flaw itself can be reached without logging in, for example through `authorization_details` in a request to `/oauth/par`. The PDS's OAuth endpoints and the PLC refuse a body over 100 KiB (*read in source*, and tried on `/oauth/par`). One body of 78 KiB with 40,000 invalid items was answered in 0.13 seconds, the container's memory use, as Docker reports it, went from 207 to 260 MiB, and the network stayed healthy. Many such requests at once were not tried.
 
 **Not covered by the lockfile.** `better-sqlite3` downloads its compiled binary from GitHub when the image is built. Its version is pinned, but npm does not check the download's hash. If the download fails, the build fails, since the image has no compiler (*inferred*).
 
