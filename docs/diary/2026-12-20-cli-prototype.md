@@ -828,3 +828,73 @@ The prototype must validate a record and check its key before writing, since the
 The PDS refuses a blob over 5 MB, its default. The prototype needs an answer for a larger photo.
 
 There is one network per machine, so two worktrees that both run `make testnet-up` share it, or replace each other's.
+
+## Step 12: What the providers need from a rebuilt conversation, measured
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-caching/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Run the experiments the note of 2026-12-21 listed, against the real APIs of Anthropic, OpenAI, and Google. Find out whether a conversation rebuilt from stored parts with made-up tool call IDs is accepted, keeps the model's reasoning, and hits the prompt cache, and what is the least that must be stored. Leave code that can be run again, a note, and proposals. Change no Lexicon and not the spec.
+**Inferred intent:** Settle, before the prototype is built, whether the design can do without the providers' own IDs, since caching decides what a long conversation costs.
+
+### What I did
+
+Wrote `/experiments/caching/`: a Go program on the standard library that holds a made-up conversation about a harbour, builds every request from stored pieces, and then sends the finished conversation again with one change at a time. `/experiments/caching/rebuild.py` is a second builder that shares no code with it. Ran it on nine models, 1,611 requests for about 12.09 US dollars. The findings and proposals are in `/docs/research/prompt-caching-experiments-2026-12-22.md`, which a writing sub-agent drafted from my figures and I checked and corrected.
+
+Stopped once with a question, when Anthropic refused three requests. Markus's answers: finish without that experiment and send Anthropic nothing more, and "Just publish what we need." So the experiment on thoughts after a tool call, and the probes that changed a signature's bytes or a thought's text, are not in the repository. Their results are in the note in a sentence each.
+
+### Why
+
+The earlier note answered from documentation and marked the decisive points Likely or Unknown.
+
+### What worked
+
+Made-up IDs cost nothing: in 18 conversations at Anthropic and OpenAI, all 91 follow-up requests read everything the one before had cached, as with the providers' own IDs.
+
+Writing down every request, response, and usage figure outside the repository. After each change to the program, the saved responses could be parsed again and the saved conversations built again, and compared with what was sent, without paying for a request.
+
+A random line at the start of each system prompt, so that no conversation could read another's cache.
+
+### What didn't work
+
+Anthropic answered three requests with `stop_reason: "refusal"`, category `reasoning_extraction`: "This request was blocked as it seems to violate Anthropic's Terms of Service restrictions on reverse engineering or duplicating model outputs." They asked for two tool calls in one answer with work between them, at effort `high`. My program printed them as ordinary short answers, and I saw them only when I read the responses. It now stops at any unusual ending.
+
+The first run on four models crashed with an index out of range in the open-turn probes, because the models had not thought before calling the tool and there was no reasoning to leave out. The page numbers became something to work out.
+
+OpenAI returned a usage of all zeros for some answers cut off at 16 tokens while thinking, and my first summary counted those as full cache reads.
+
+The first two streaming runs could not show what I took them to show: the answer lay within the last 2,050 tokens, which Gemini never reads from the cache. Two more runs with a longer message after it settled it.
+
+Two runs started in the same second got the same directory, and one wrote over the other's saved bodies. The ledger had both. Directory names now end in random characters.
+
+### What I learned
+
+IDs are not part of the prompt at any of the three, but they are part of what Anthropic and OpenAI check reasoning against. A made-up ID is safe only if it is used from the first replay and never changes.
+
+OpenAI's `phase` on a message matters: without it, GPT-6.2 Sol and GPT-6.3 Astra drop all later reasoning.
+
+A Gemini signature can be larger than the text a part can hold: one was 23,232 characters.
+
+### What was tricky
+
+Telling a real miss from a cache that was never written or a best-effort miss. The unchanged conversation is sent at the start and the end of the probes, and Gemini's figures have to be read against its 2,050-token tail. Probes also share a cache, so a later one can read what an earlier one wrote.
+
+Self-review with the panel (Claude fable, OpenAI gpt-6.3-astra at xhigh, Gemini through agy) found two results that said more than they showed: a probe that changed nothing for Google but was reported as "no effect", and the streaming runs above. It also found that two probes changed more than their names said, that answers were averaged without a look at their status, that a response that could not be parsed was missing from the ledger, that a redirect would have taken the key along, and that the output directory was checked against the working directory and not the repository. All are fixed, and the first two are corrected in the note. A new test checks that every probe changes the request and leaves the conversation alone.
+
+### What warrants review
+
+The proposals at the end of the note, above all the rule for the ID and what goes in a part's opaque content.
+
+The probes in `/experiments/caching/probes.go`: each should make the one change it is named after. `go test ./experiments/caching` needs no network and no keys. The program itself spends money.
+
+After the review fixes the changed code was run only against Google. For the other two it was checked against the saved requests and responses.
+
+### Future work
+
+Whether a thought that comes after a tool call in the same answer survives a made-up ID is unknown: no answer had one in 64 tries.
+
+A provider that serves an open-weight model is to be tested with the same program. `/experiments/caching/provider.go` says what to add.
+
+Images, failed tool results, a changed effort, and the providers' other APIs were not tested.
