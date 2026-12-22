@@ -71,6 +71,21 @@ svg {
   height: auto;
 }
 
+/* The drawing's animation is inside the SVG, so reduced motion swaps in a still copy. */
+.still {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .moving {
+    display: none;
+  }
+
+  .still {
+    display: inline;
+  }
+}
+
 .details {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
