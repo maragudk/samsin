@@ -37,3 +37,7 @@ Commit, merge into `main`, and push when the work is in a good state, without as
 ### samsin is on Bluesky
 
 The project's account is `samsin.org`, at https://bsky.app/profile/samsin.org. Markus set it up and mentioned it on 2026-12-21. maragubot's reading: it is his to post from, so do not post there or change it unless he asks.
+
+### samsin.org is for the open design, samsin.ai for the app
+
+On 2026-12-22 Markus said: "samsin.org is for the open spec, ATproto design, lexicons etc. The app will live on samsin.ai, not yet live." So `www.samsin.org`, served from `site/`, is the home of the open side: the spec, the design on atproto, and the Lexicons, whose names are under `org.samsin`. The assistant product belongs on samsin.ai. maragubot's reading: when writing for samsin.org, write about the open design, and keep the product pitch for samsin.ai.
