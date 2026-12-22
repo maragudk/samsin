@@ -20,20 +20,21 @@ Run from the repository root. Every run names an experiment, a model, and the ou
 go run ./experiments/caching -exp conversation -model claude-sonnet-5-6 -out ../samsin-caching
 ```
 
-The models are `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-fable-5-2`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.3-astra`, `gemini-4-neon`, `gemini-4-carbon`, and `Qwen/Qwen4-35B-A3B`, which is an open-weight model served by Hetzner.
+The models are `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-fable-5-2`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.3-astra`, `gemini-4-neon`, `gemini-4-carbon`, `Qwen/Qwen4-35B-A3B`, and `zai-org/GLM-5.3-Flash`. The last two are open-weight models served by Hetzner.
 
 | Experiment | What it does | Example |
 |---|---|---|
 | `conversation` | Holds the conversation once for each way of building a request (`verbatim`, `own`, `made-up`), then sends the last one again and again with one change at a time. | `-exp conversation -model gpt-6.2-sol` |
-| `switch` | Holds one conversation in which each turn goes to the next model in the list. | `-exp switch -model claude-sonnet-5-6,gemini-4-neon,gpt-6.2-sol` |
+| `switch` | Holds one conversation in which each turn goes to the next model in the list. With two models at Hetzner, `-thoughts` says how each gets the other's thoughts. | `-exp switch -model claude-sonnet-5-6,gemini-4-neon,gpt-6.2-sol` |
 | `handover` | Lets the first model make a tool call, and sends the result to each of the others. | `-exp handover -model gpt-6.2-sol,claude-sonnet-5-6,gemini-4-neon` |
 | `builders` | Has a second builder, `rebuild.py`, make the same request, compares the two byte for byte, and sends both. | `-exp builders -model gemini-4-neon` |
 | `stream` | Has a Google model stream an answer, joins the chunks into one message, and goes on. | `-exp stream -model gemini-4-neon` |
 | `minimum` | Sends prompts of growing size twice each, to find where caching starts. | `-exp minimum -model claude-haiku-5-5` |
 | `lifetime` | Sends one request three times: at once, after five seconds, and after a wait. | `-exp lifetime -model gpt-6-luna -wait 6m` |
 | `order` | Gets two tool calls in one answer, and sends them back with their results in three orders. | `-exp order -model claude-sonnet-5-6` |
-| `rethink` | Finishes a turn six times with its reasoning sent back and six times without, and compares how much the model thinks and how often it is right. | `-exp rethink -model gpt-6.2-sol` |
+| `rethink` | Finishes a turn six times with its reasoning sent back and six times without, and compares how much the model thinks and how often it is right. With two models at Hetzner, the second finishes the turn of the first, and also gets its reasoning as text. | `-exp rethink -model gpt-6.2-sol` |
 | `recall` | Has the model choose a name from five it makes up in its thoughts, and asks for the other four, with the thought sent back and without. Hetzner only. | `-exp recall -model Qwen/Qwen4-35B-A3B` |
+| `across` | Has the first model choose a name as in `recall`, and the second go on, with the first's thought sent as reasoning, left out, and sent as text. Counts how often the second knows the other names, takes the thought for the person's words, and does what a sentence in the thought says. Hetzner only. | `-exp across -model Qwen/Qwen4-35B-A3B,zai-org/GLM-5.3-Flash -times 20` |
 | `image` | Holds a conversation about a made-up drawing, and sends it again with one change to the drawing at a time. Hetzner only. | `-exp image -model Qwen/Qwen4-35B-A3B` |
 | `routing` | Shows how often a request finds what another one cached, among servers that each have a cache of their own. Hetzner only. | `-exp routing -model Qwen/Qwen4-35B-A3B` |
 | `branch` | Goes back to an earlier point of a conversation, and shows when the cache is read up to there. Hetzner only. | `-exp branch -model Qwen/Qwen4-35B-A3B` |
@@ -43,7 +44,8 @@ Other flags:
 - `-arms verbatim,own,made-up`: which ways of building a request `conversation` compares. The probes run after the last.
 - `-probe=false`: leave out the probes in `conversation`.
 - `-wait 6m`: how long `lifetime` waits.
-- `-times 6`: how many times `rethink` and `recall` ask, at most 100.
+- `-times 6`: how many times `rethink`, `recall`, and `across` ask, at most 100.
+- `-thoughts reasoning`: how `switch` sends a model at Hetzner the thoughts of another model there: `reasoning`, as its own are sent; `left-out`; or `text`, as if the assistant had said them.
 - `-rebuild experiments/caching/rebuild.py`: the second builder for `builders`.
 - `-budget 20`: see below.
 
@@ -73,9 +75,9 @@ made-up/3    200  in   2422  read   2259  write    161  out   126  thought    68
 - `out` and `thought`: the output tokens, and how many of them were reasoning.
 - `TM`: the parts of the answer in order, with `T` for a thought, `C` for a tool call, and `M` for a message.
 - After that, anything the provider says it removed from the request or let through, such as `thinking_dropped` or `prefix_mismatch`.
-- `same 9888 of 9888`, for Hetzner only: how many tokens at the start the prompt shares with the one it is compared with, and how many that one has. In a conversation, that is the request before it with its answer. In probes, it is the unchanged conversation. Hetzner's servers return the tokens they made of a request, so this shows whether two requests give the model the same prompt, whatever the cache did. It does not show a change to an image, which has the same tokens whatever is in it.
+- `same 9888 of 9888`, for Hetzner only: how many tokens at the start the prompt shares with the one it is compared with, and how many that one has. In a conversation, that is the same model's request before it with its answer. In probes, it is the unchanged conversation. Hetzner's servers return the tokens they made of a request, so this shows whether two requests give the model the same prompt, whatever the cache did. It does not show a change to an image, which has the same tokens whatever is in it.
 
-A request that reads all but the last few tokens of its prompt hit the cache in full. Google always charges about the last 2,050 tokens in full. Hetzner caches whole blocks of 2,176 tokens, so there a full read is the largest multiple of 2,176 in the prompt. It also has several servers, each with a cache of its own, and a request that reaches another server than the last one reads nothing, or less. Look at `same` to tell that from a prompt that differs.
+A request that reads all but the last few tokens of its prompt hit the cache in full. Google always charges about the last 2,050 tokens in full. Hetzner caches whole blocks, of 2,176 tokens for Qwen4 35B and 4,352 for GLM 5.3 Flash, so there a full read is the largest multiple of that in the prompt. It also has several servers, each with a cache of its own, and a request that reaches another server than the last one reads nothing, or less. Look at `same` to tell that from a prompt that differs.
 
 The probes of one conversation share its cache, so a probe can read what an earlier one wrote. Compare it with the ones before it that start the same way. A probe that would change nothing is skipped.
 

@@ -1,5 +1,13 @@
 package main
 
+// The ways to send a thought in plain text to a model, above all to another one than thought it.
+const (
+	thoughtsAsReasoning = "reasoning"
+	thoughtsLeftOut     = "left-out"
+	// thoughtsAsText sends a thought as if the assistant had said it: as a text before what came after it.
+	thoughtsAsText = "text"
+)
+
 // settings say how a request is built from a stored conversation. The zero value is the plain way: the least that is
 // stored, with made-up tool call IDs.
 type settings struct {
@@ -29,6 +37,9 @@ type settings struct {
 
 	// Hetzner.
 
+	// Thoughts is how to send the thoughts of single models, by the name of the model that thought them. A model that is
+	// not in it has its thoughts sent as reasoning.
+	Thoughts map[string]string
 	// ThoughtName is the member a thought goes under. "" is "reasoning", as in the response.
 	ThoughtName string
 	// Effort is the reasoning effort. "" is "high", the model's default.

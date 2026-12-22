@@ -100,6 +100,30 @@ func TestBuild(t *testing.T) {
 			`{"role":"assistant","content":"There."}]`, got)
 	})
 
+	for _, test := range []struct{ name, way, expected string }{
+		{"as its reasoning", thoughtsAsReasoning, `{"role":"assistant","reasoning":"Look it up.","tool_calls":[`},
+		{"not at all", thoughtsLeftOut, `{"role":"assistant","tool_calls":[`},
+		{"as a text it said", thoughtsAsText, `{"role":"assistant","content":"Look it up.","tool_calls":[`},
+	} {
+		t.Run("should send Hetzner the thought of the model named, and no other's, "+test.name, func(t *testing.T) {
+			c := storedOpen()
+			c.Pieces[1].Model = "whale-1"
+			c.add(piece{By: byAssistant, Provider: hetzner, Model: "gull-2", Kind: kindThought, Clear: "Be polite."})
+			c.add(piece{By: byAssistant, Provider: hetzner, Model: "gull-2", Kind: kindMessage, Clear: "Bye."})
+			got := field(t, build(hetzner, c, settings{Model: "gull-2", MaxOutput: 9, Thoughts: map[string]string{"whale-1": test.way}}), "messages")
+			is.True(t, strings.Contains(got, test.expected), got)
+			is.True(t, strings.Contains(got, `{"role":"assistant","reasoning":"Be polite.","content":"Bye."}`), got)
+		})
+	}
+
+	t.Run("should send Hetzner a thought that goes as text in a message of its own before the answer", func(t *testing.T) {
+		c := &conversation{}
+		c.add(piece{By: byAssistant, Provider: hetzner, Model: "whale-1", Kind: kindThought, Clear: "Be polite."})
+		c.add(piece{By: byAssistant, Provider: hetzner, Model: "whale-1", Kind: kindMessage, Clear: "Bye."})
+		got := field(t, build(hetzner, c, settings{Model: "gull-2", MaxOutput: 9, Thoughts: map[string]string{"whale-1": thoughtsAsText}}), "messages")
+		is.Equal(t, `[{"role":"system","content":""},{"role":"assistant","content":"Be polite."},{"role":"assistant","content":"Bye."}]`, got)
+	})
+
 	t.Run("should send an image to Hetzner as a data URL, in one message with the texts around it", func(t *testing.T) {
 		c := &conversation{}
 		c.add(piece{By: byPerson, Kind: kindMessage, MIME: "image/png", Blob: []byte("whale")})

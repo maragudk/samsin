@@ -41,8 +41,9 @@ type provider struct {
 //
 // The filler puts every request above the provider's minimum for caching. Gemini 4 also always charges the last 2,050
 // tokens in full, so there each tool result is made longer than that. OpenAI sometimes reports no usage at all for an
-// answer that is cut off while the model thinks, so its probes get more room. Hetzner caches in blocks of 2,176 tokens
-// and, as seen on 2026-12-22, has several servers, each with a cache of its own. A request found the server of an earlier
+// answer that is cut off while the model thinks, so its probes get more room. Hetzner caches in blocks, of 2,176 tokens
+// for Qwen4 35B and of 4,352 for GLM 5.3 Flash, which is why it has two sets of sizes to look for the smallest prompt with.
+// As seen on 2026-12-22, it has several servers, each with a cache of its own. A request found the server of an earlier
 // one every time only if they shared about 36,000 characters at the start, so the system prompt alone is longer than that.
 var providers = map[string]provider{
 	anthropic: {
@@ -87,7 +88,7 @@ var providers = map[string]provider{
 		authorize: func(header http.Header, key string) { header.Set("Authorization", "Bearer "+key) },
 		build:     buildHetzner, parse: parseHetzner,
 		stops: []string{"stop", "tool_calls", "length"}, capped: "length",
-		probeOutput: 1, systemLines: 320, resultLines: 85, minimumLines: []int{60, 65, 67, 70},
+		probeOutput: 1, systemLines: 320, resultLines: 85, minimumLines: []int{60, 65, 67, 70, 145, 150, 155, 160},
 	},
 }
 
@@ -125,7 +126,8 @@ var models = map[string]model{
 	"gemini-4-carbon":   {provider: google, input: 4, read: 0.20, write: 4, output: 20},
 	"gemini-4-neon":     {provider: google, input: 3, read: 0.15, write: 3, output: 15},
 
-	"Qwen/Qwen4-35B-A3B": {provider: hetzner, input: 0.055 * 1.0707, read: 0.01 * 1.0707, write: 0.055 * 1.0707, output: 0.33 * 1.0707},
+	"Qwen/Qwen4-35B-A3B":    {provider: hetzner, input: 0.055 * 1.0707, read: 0.01 * 1.0707, write: 0.055 * 1.0707, output: 0.33 * 1.0707},
+	"zai-org/GLM-5.3-Flash": {provider: hetzner, input: 0.10 * 1.0707, read: 0.025 * 1.0707, write: 0.10 * 1.0707, output: 0.40 * 1.0707},
 }
 
 func providerOf(name string) string {

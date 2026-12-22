@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -27,12 +28,13 @@ func main() {
 
 func start(ctx context.Context) error {
 	experiment := flag.String("exp", "", "the experiment to run")
-	model := flag.String("model", "", "the model to run it with, or several with commas between for switch and handover")
+	model := flag.String("model", "", "the model to run it with, or several with commas between for switch, handover, rethink, and across")
 	rebuild := flag.String("rebuild", "experiments/caching/rebuild.py", "the second builder, for the builders experiment")
 	wait := flag.Duration("wait", 6*time.Minute, "how long the lifetime experiment waits")
 	arms := flag.String("arms", "verbatim,own,made-up", "the ways of building a request that the conversation experiment compares")
 	probe := flag.Bool("probe", true, "send the finished conversation again with one change at a time, in the conversation experiment")
-	times := flag.Int("times", 6, "how many times the rethink and recall experiments ask")
+	times := flag.Int("times", 6, "how many times the rethink, recall, and across experiments ask")
+	thoughts := flag.String("thoughts", thoughtsAsReasoning, "how the switch experiment sends a Hetzner model the thoughts of another one: reasoning, left-out, or text")
 	env := flag.String("env", ".env", "the file with the API keys")
 	out := flag.String("out", "", "the directory to write requests, responses, and results to; keep it outside the repository")
 	budget := flag.Float64("budget", 20, "stop when this many US dollars are spent, counting earlier runs with the same -out")
@@ -52,8 +54,11 @@ func start(ctx context.Context) error {
 			return fmt.Errorf("unknown model %q", name)
 		}
 	}
-	if len(names) > 1 && *experiment != "switch" && *experiment != "handover" {
+	if len(names) > 1 && !slices.Contains([]string{"switch", "handover", "rethink", "across"}, *experiment) {
 		return fmt.Errorf("the %s experiment takes one model", *experiment)
+	}
+	if !slices.Contains([]string{thoughtsAsReasoning, thoughtsLeftOut, thoughtsAsText}, *thoughts) {
+		return fmt.Errorf("unknown way to send thoughts %q", *thoughts)
 	}
 	if *out == "" {
 		return fmt.Errorf("-out is required")
@@ -77,7 +82,7 @@ func start(ctx context.Context) error {
 	case "conversation":
 		err = l.conversation(ctx, *model, strings.Split(*arms, ","), *probe)
 	case "switch":
-		err = l.switches(ctx, names)
+		err = l.switches(ctx, names, *thoughts)
 	case "handover":
 		err = l.handover(ctx, names)
 	case "builders":
@@ -91,9 +96,11 @@ func start(ctx context.Context) error {
 	case "order":
 		err = l.order(ctx, *model)
 	case "rethink":
-		err = l.rethink(ctx, *model, *times)
+		err = l.rethink(ctx, names, *times)
 	case "recall":
 		err = l.recall(ctx, *model, *times)
+	case "across":
+		err = l.across(ctx, names, *times)
 	case "image":
 		err = l.image(ctx, *model)
 	case "branch":

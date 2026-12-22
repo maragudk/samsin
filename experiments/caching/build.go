@@ -297,9 +297,13 @@ func buildHetzner(c *conversation, s settings) raw {
 					}
 					continue
 				}
-				switch p.Kind {
+				kind := p.Kind
+				if kind == kindThought && p.Provider == hetzner && s.Thoughts[p.Model] == thoughtsAsText {
+					kind = kindMessage
+				}
+				switch kind {
 				case kindThought:
-					if p.Provider != hetzner {
+					if p.Provider != hetzner || s.Thoughts[p.Model] == thoughtsLeftOut {
 						continue
 					}
 					if thought != "" || content != "" || len(callList) > 0 {
