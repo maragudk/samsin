@@ -51,6 +51,10 @@ a {
   text-underline-offset: 0.25em;
 }
 
+section a {
+  font: inherit;
+}
+
 a:hover {
   text-decoration-thickness: 2px;
 }
