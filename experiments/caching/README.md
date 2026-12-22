@@ -98,7 +98,7 @@ Roughly, per run, at the prices of 2026-12-22:
 | `order` | 0.01 on Sonnet and Sol; 0.06 on Neon |
 | `rethink` | 0.01 to 0.03 on Sonnet and Sol; 0.29 on Neon |
 
-On Hetzner, `conversation` and `image` cost 0.02 to 0.04, and nothing costs more than that.
+On Hetzner nothing costs more than 0.04 with Qwen4 35B, or 0.08 with GLM 5.3 Flash. `across` costs 0.03 for 25 tries.
 
 Google costs most, because its prompts must be larger to be cached and its models think longer.
 
