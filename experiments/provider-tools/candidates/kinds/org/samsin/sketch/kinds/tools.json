@@ -1,0 +1,87 @@
+{
+  "lexicon": 1,
+  "id": "org.samsin.sketch.kinds.tools",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A set of tools offered to a model. A set is written once and never changed.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": [
+          "tools",
+          "createdAt"
+        ],
+        "properties": {
+          "tools": {
+            "type": "array",
+            "description": "The tools, in the order they are sent to the model.",
+            "items": {
+              "type": "union",
+              "refs": [
+                "#tool",
+                "#providerTool"
+              ]
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the set was written."
+          }
+        }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "description": "One tool that the app defined: a name, a description, and the shape of its arguments.",
+      "required": [
+        "name",
+        "schema"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name of the tool, exactly as sent to the model.",
+          "maxLength": 256
+        },
+        "description": {
+          "type": "string",
+          "description": "What the tool does, exactly as sent to the model.",
+          "maxLength": 20480
+        },
+        "schema": {
+          "type": "union",
+          "description": "The shape of the tool's arguments, as a JSON Schema in JSON text.",
+          "refs": [
+            "org.samsin.sketch.kinds.defs#text",
+            "org.samsin.sketch.kinds.defs#blob"
+          ]
+        }
+      }
+    },
+    "providerTool": {
+      "type": "object",
+      "description": "One tool that the provider of the model defined, declared the provider's own way. It can stand for several tools, and it has no schema to store.",
+      "required": [
+        "provider",
+        "declaration"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "The provider whose tool this is, as in the model record. Only that provider can be sent the declaration.",
+          "maxLength": 128
+        },
+        "declaration": {
+          "type": "union",
+          "description": "The provider's declaration of the tool, exactly as sent to it, as JSON text. An app leaves out of it whatever is a secret.",
+          "refs": [
+            "org.samsin.sketch.kinds.defs#text",
+            "org.samsin.sketch.kinds.defs#blob"
+          ]
+        }
+      }
+    }
+  }
+}

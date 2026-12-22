@@ -1,0 +1,109 @@
+// Command provider-tools tries out ways of storing providers' built-in tools in samsin's records, against the real APIs.
+// See the README beside it.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	exp := flag.String("exp", "", "the experiment: conversation, cross, ids, secrets, or raw")
+	names := flag.String("model", "", "the model, or for cross the model that starts and those that go on, with commas between")
+	tool := flag.String("tool", toolSearch, "the kind of tool: search, code, or shell")
+	candidateNames := flag.String("candidate", "plain,kinds,item", "the candidates to try, with commas between")
+	env := flag.String("env", ".env", "the file with the API keys")
+	out := flag.String("out", "", "the directory for requests, responses, records, and the ledger; it must be outside the repository")
+	budget := flag.Float64("budget", 12, "the most to spend in US dollars, across all runs with the same -out")
+	body := flag.String("body", "", "for raw: the file with the request body")
+	lexicons := flag.String("lexicons", "experiments/provider-tools/candidates", "the directory with the candidates' Lexicon sketches")
+	flag.Parse()
+
+	if *out == "" {
+		return errors.New("-out is required")
+	}
+	if err := outsideRepository(*out); err != nil {
+		return err
+	}
+	l, err := newLab(*env, *out, *budget)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	modelNames := strings.Split(*names, ",")
+	for _, name := range modelNames {
+		if _, ok := models[name]; !ok {
+			return fmt.Errorf("no model %q", name)
+		}
+	}
+
+	switch *exp {
+	case "models":
+		// The names of the models a provider lists, to check that the ones used here are current.
+		return l.list(ctx, modelNames[0])
+	case "raw":
+		data, err := os.ReadFile(*body)
+		if err != nil {
+			return err
+		}
+		l.group = "raw"
+		_, e, err := l.send(ctx, modelNames[0], filepath.Base(*body), raw(data))
+		fmt.Println(e.File + ".res.json")
+		if err != nil {
+			return err
+		}
+	default:
+		if err := experiment(ctx, l, *exp, modelNames, *tool, strings.Split(*candidateNames, ","), *lexicons); err != nil {
+			return err
+		}
+	}
+
+	spent, err := l.spent()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("spent so far, all runs: %.2f US dollars\n", spent)
+	return nil
+}
+
+// outsideRepository is an error if the directory at path is inside the repository that the program is run from, since
+// what is written there holds whole conversations and the providers' opaque data.
+func outsideRepository(path string) error {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	root, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(root, "go.mod")); err == nil {
+			break
+		}
+		parent := filepath.Dir(root)
+		if parent == root {
+			return errors.New("run this from inside the repository")
+		}
+		root = parent
+	}
+	if rel, err := filepath.Rel(root, abs); err == nil && !strings.HasPrefix(rel, "..") {
+		return fmt.Errorf("-out %s is inside the repository", path)
+	}
+	return nil
+}

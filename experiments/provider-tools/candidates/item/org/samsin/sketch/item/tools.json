@@ -1,0 +1,89 @@
+{
+  "lexicon": 1,
+  "id": "org.samsin.sketch.item.tools",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A set of tools offered to a model. A set is written once and never changed.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": [
+          "tools",
+          "createdAt"
+        ],
+        "properties": {
+          "tools": {
+            "type": "array",
+            "description": "The tools that have a name and a schema, in the order they are sent to the model. Tools that the provider defined are only in what was sent.",
+            "items": {
+              "type": "ref",
+              "ref": "#tool"
+            }
+          },
+          "sent": {
+            "type": "ref",
+            "ref": "#sent",
+            "description": "The tools exactly as one provider was sent them, its own tools included. Absent when the set was sent as the list alone."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the set was written."
+          }
+        }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "description": "One tool the model was offered.",
+      "required": [
+        "name",
+        "schema"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name of the tool, exactly as sent to the model.",
+          "maxLength": 256
+        },
+        "description": {
+          "type": "string",
+          "description": "What the tool does, exactly as sent to the model.",
+          "maxLength": 20480
+        },
+        "schema": {
+          "type": "union",
+          "description": "The shape of the tool's arguments, as a JSON Schema in JSON text.",
+          "refs": [
+            "org.samsin.sketch.item.defs#text",
+            "org.samsin.sketch.item.defs#blob"
+          ]
+        }
+      }
+    },
+    "sent": {
+      "type": "object",
+      "description": "The whole list of tools as one provider was sent it.",
+      "required": [
+        "provider",
+        "tools"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "The provider that was sent the list, as in the model record. Only that provider can be sent it again.",
+          "maxLength": 128
+        },
+        "tools": {
+          "type": "union",
+          "description": "The list, exactly as sent, as JSON text. An app leaves out of it whatever is a secret.",
+          "refs": [
+            "org.samsin.sketch.item.defs#text",
+            "org.samsin.sketch.item.defs#blob"
+          ]
+        }
+      }
+    }
+  }
+}
