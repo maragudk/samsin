@@ -41,3 +41,7 @@ The project's account is `samsin.org`, at https://bsky.app/profile/samsin.org. M
 ### samsin.org is for the open spec, samsin.ai for the app
 
 Write `/site/`, which is www.samsin.org, about the open spec: the atproto design, the Lexicons, and what they make possible. The assistant app gets its own site at samsin.ai, which was not live on 2026-12-22, when Markus said so after the copy on samsin.org had been written as a teaser for the app. maragubot's reading: text that sells the app belongs on samsin.ai, and samsin.org only says that the app is coming.
+
+### The app in `../samsin-ai` is private, and stays out of this repository
+
+Keep details of the web app out of this repository: its code, design, plans, and anything learned from its folder do not go into files, commits, diary entries, research notes, or conversation exports here. On 2026-12-22 Markus said the web app "has started in ../samsin-ai (in worktree) but that one is private and commercial, so keep details out of here." This repository is public. maragubot's reading: do not read that folder from sessions here unless he asks, and when the open design needs something from the app's side, state the need without the app's details.
