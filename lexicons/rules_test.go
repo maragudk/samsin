@@ -106,6 +106,7 @@ func ruleCases(t *testing.T) []ruleCase {
 	}
 	for _, a := range []struct{ name, address string }{
 		{"a model", spaceAddress(modelNSID, "3n56a46uu422b")},
+		{"a tool set", spaceAddress(toolsNSID, "3n56a4dngw22b")},
 		{"a conversation", repoAddress(conversationMetaNSID, "3n56a5tdd222b")},
 		{"a part", spaceAddress(partNSID, "3n56a64uio22b")},
 		{"a record of another app", repoAddress("app.bsky.actor.profile", "self")},
@@ -124,6 +125,7 @@ func ruleCases(t *testing.T) []ruleCase {
 	}{
 		{"conversation", conversationMetaNSID, false},
 		{"model", modelNSID, true},
+		{"tools", toolsNSID, true},
 		{"parent", partNSID, true},
 	} {
 		link := func(address string) any {
@@ -134,7 +136,7 @@ func ruleCases(t *testing.T) []ruleCase {
 		}
 		accept(l.field+" as the Space address of "+l.nsid, with(answer, l.field, link(spaceAddress(l.nsid, "3n56a6fh5q22b"))))
 		accept(l.field+" as the repository address of "+l.nsid, with(answer, l.field, link(repoAddress(l.nsid, "3n56a6fh5q22b"))))
-		for _, other := range []string{conversationMetaNSID, modelNSID, partNSID, assistantNSID, personaNSID} {
+		for _, other := range []string{conversationMetaNSID, modelNSID, toolsNSID, partNSID, assistantNSID, personaNSID} {
 			if other == l.nsid {
 				continue
 			}
@@ -144,6 +146,9 @@ func ruleCases(t *testing.T) []ruleCase {
 		reject(l.field+" as the address of an account", with(answer, l.field, link("at://did:plc:k3m7q2xw5vjd4nrf6tyhb2lc")))
 	}
 
+	// A part names a tool set only when one was on offer.
+	accept("a part by an assistant without tools", without(answer, "tools"))
+
 	kind := result["kind"].(map[string]any)
 	withCall := func(address string) map[string]any {
 		k := with(kind, "call", strongRef(address))
@@ -151,7 +156,7 @@ func ruleCases(t *testing.T) []ruleCase {
 	}
 	accept("a tool result's call as the Space address of a part", withCall(spaceAddress(partNSID, "3n56a6dk4m22b")))
 	accept("a tool result's call as the repository address of a part", withCall(repoAddress(partNSID, "3n56a6dk4m22b")))
-	for _, other := range []string{conversationMetaNSID, modelNSID, assistantNSID, personaNSID} {
+	for _, other := range []string{conversationMetaNSID, modelNSID, toolsNSID, assistantNSID, personaNSID} {
 		reject("a tool result's call as the address of "+other, withCall(spaceAddress(other, "3n56a6dk4m22b")))
 	}
 	reject("a tool result's call as the address of an account", withCall("at://did:plc:k3m7q2xw5vjd4nrf6tyhb2lc"))
