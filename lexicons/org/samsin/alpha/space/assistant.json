@@ -4,13 +4,14 @@
   "defs": {
     "main": {
       "type": "space",
-      "description": "The private Space of one assistant. It holds the assistant's own record, the persona of the person it belongs to, the models it has used, and every conversation with it.",
+      "description": "The private Space of one assistant. It holds the assistant's own record, the persona of the person it belongs to, the models it has used, the tool sets it has been offered, and every conversation with it.",
       "key": "tid",
       "title": "Assistant",
       "collections": [
         "org.samsin.alpha.assistant",
         "org.samsin.alpha.persona",
         "org.samsin.alpha.model",
+        "org.samsin.alpha.tools",
         "org.samsin.alpha.conversation.meta",
         "org.samsin.alpha.conversation.part"
       ]

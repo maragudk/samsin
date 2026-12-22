@@ -3,19 +3,23 @@
   "conversation": "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.conversation.meta/3n56a5tdd222b",
   "parent": {
     "uri": "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.conversation.part/3n56a6bt6s22b",
-    "cid": "bafyreigf5c44v7lcf4xeansg4ulpfzdkpbdm7ze53mu6wbdhrrnqfmnqje"
+    "cid": "bafyreie4wjfnh76vsskwfmvwwsa63wtxrgkxrc7e4an6rh67pzzu7wjdrq"
   },
   "by": "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.assistant/self",
   "model": {
     "uri": "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.model/3n56a46uu422b",
     "cid": "bafyreiai5oqdgoxls3deu6lbmwuu6xjik7xil4jn2ed5trh24dvj3dtkwa"
   },
+  "tools": {
+    "uri": "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.tools/3n56a4dngw22b",
+    "cid": "bafyreidltlahb2tgabgmkutg65t6zbmeupcqsj3zhia4yealajh336xzym"
+  },
   "kind": {
     "$type": "org.samsin.alpha.conversation.part#toolCall",
     "name": "get_frost_dates"
   },
   "clearContent": {
-    "$type": "org.samsin.alpha.conversation.part#text",
+    "$type": "org.samsin.alpha.defs#text",
     "text": "{\"location\":\"allotment 14b\"}"
   },
   "createdAt": "2026-12-21T09:32:17.000Z"

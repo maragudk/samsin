@@ -1,0 +1,30 @@
+{
+  "lexicon": 1,
+  "id": "org.samsin.alpha.defs",
+  "defs": {
+    "text": {
+      "type": "object",
+      "description": "Text held in the record.",
+      "required": ["text"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The text.",
+          "maxLength": 20480
+        }
+      }
+    },
+    "blob": {
+      "type": "object",
+      "description": "A blob beside the record: longer text, an image, audio, video, or any other file. Its MIME type says what it is.",
+      "required": ["blob"],
+      "properties": {
+        "blob": {
+          "type": "blob",
+          "description": "The blob.",
+          "accept": ["*/*"]
+        }
+      }
+    }
+  }
+}

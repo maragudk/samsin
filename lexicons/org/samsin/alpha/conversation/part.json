@@ -30,6 +30,11 @@
             "ref": "com.atproto.repo.strongRef",
             "description": "What produced this part: an org.samsin.alpha.model record. A tool call and its result name the model that made the call."
           },
+          "tools": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "The tools the model was offered when it produced this part: an org.samsin.alpha.tools record. Absent on a part by a person, and when no tools were on offer. A tool call and its result name the set the call was chosen from."
+          },
           "kind": {
             "type": "union",
             "description": "What this part is.",
@@ -38,12 +43,12 @@
           "clearContent": {
             "type": "union",
             "description": "What anyone with access can read: what was said or handed over, the thought, the arguments of a tool call as JSON, or the output of a tool. A part has clear content, opaque content, or both.",
-            "refs": ["#text", "#blob"]
+            "refs": ["org.samsin.alpha.defs#text", "org.samsin.alpha.defs#blob"]
           },
           "opaqueContent": {
             "type": "union",
             "description": "Data that only the provider of this part's model can read. It is kept exactly as received and sent back only to that provider.",
-            "refs": ["#text", "#blob"]
+            "refs": ["org.samsin.alpha.defs#text", "org.samsin.alpha.defs#blob"]
           },
           "createdAt": {
             "type": "string",
@@ -88,30 +93,6 @@
         "failed": {
           "type": "boolean",
           "description": "True if the result given to the model is a failure. The clear content then says what went wrong. An attempt that was retried without the model seeing it is not written."
-        }
-      }
-    },
-    "text": {
-      "type": "object",
-      "description": "Text held in the record.",
-      "required": ["text"],
-      "properties": {
-        "text": {
-          "type": "string",
-          "description": "The text.",
-          "maxLength": 20480
-        }
-      }
-    },
-    "blob": {
-      "type": "object",
-      "description": "A blob beside the record: longer text, an image, audio, video, or any other file. Its MIME type says what it is.",
-      "required": ["blob"],
-      "properties": {
-        "blob": {
-          "type": "blob",
-          "description": "The blob.",
-          "accept": ["*/*"]
         }
       }
     }

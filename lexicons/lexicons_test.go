@@ -29,6 +29,10 @@ const (
 	modelNSID            = "org.samsin.alpha.model"
 	conversationMetaNSID = "org.samsin.alpha.conversation.meta"
 	partNSID             = "org.samsin.alpha.conversation.part"
+	toolsNSID            = "org.samsin.alpha.tools"
+
+	// defsNSID is the Lexicon of the two forms of content, which other Lexicons share. It has no record type.
+	defsNSID = "org.samsin.alpha.defs"
 )
 
 // examplesDir holds the example records, one directory per record Lexicon, named by its NSID.
@@ -151,11 +155,17 @@ func TestValidator_Validate(t *testing.T) {
 		})
 	}
 
-	// The identifier fields on the model, a tool's name, and text held in a part have a byte limit only, and a value is
-	// accepted exactly when it is within it, whatever the characters.
+	// The identifier fields on the model, a tool's name and description, and text held in a record have a byte limit
+	// only, and a value is accepted exactly when it is within it, whatever the characters.
 	model := readExample(t, modelNSID, "local-model.json")
 	call := readExample(t, partNSID, "04-tool-call.json")
 	answer := readExample(t, partNSID, "08-message.json")
+	toolSet := readExample(t, toolsNSID, "allotment.json")
+	withTool := func(field string, value any) map[string]any {
+		tools := slices.Clone(toolSet["tools"].([]any))
+		tools[1] = with(tools[1].(map[string]any), field, value)
+		return with(toolSet, "tools", tools)
+	}
 	for _, f := range []struct {
 		nsid, field string
 		maxBytes    int
@@ -168,11 +178,14 @@ func TestValidator_Validate(t *testing.T) {
 			return with(call, "kind", with(call["kind"].(map[string]any), "name", s))
 		}, 2000},
 		{partNSID, "text of the clear content", 20480, func(s string) map[string]any {
-			return with(answer, "clearContent", map[string]any{"$type": partNSID + "#text", "text": s})
+			return with(answer, "clearContent", textForm(s))
 		}, 500},
 		{partNSID, "text of the opaque content", 20480, func(s string) map[string]any {
-			return with(answer, "opaqueContent", map[string]any{"$type": partNSID + "#text", "text": s})
+			return with(answer, "opaqueContent", textForm(s))
 		}, 500},
+		{toolsNSID, "name of a tool", 256, func(s string) map[string]any { return withTool("name", s) }, 2000},
+		{toolsNSID, "description of a tool", 20480, func(s string) map[string]any { return withTool("description", s) }, 500},
+		{toolsNSID, "text of a tool's schema", 20480, func(s string) map[string]any { return withTool("schema", textForm(s)) }, 500},
 	} {
 		t.Run(fmt.Sprintf("accepts %v %v exactly when within %v bytes", f.nsid, f.field, f.maxBytes), func(t *testing.T) {
 			hegel.Test(t, func(ht *hegel.T) {
@@ -189,6 +202,28 @@ func TestValidator_Validate(t *testing.T) {
 			}, hegel.WithTestCases(f.cases))
 		})
 	}
+
+	t.Run("accepts a tool set exactly when every tool in it is valid, wherever a faulty one is", func(t *testing.T) {
+		hegel.Test(t, func(ht *hegel.T) {
+			tools := hegel.Draw(ht, hegel.Lists(offeredTools()).MaxSize(40))
+			list := []any{}
+			var faults []string
+			for i, tool := range tools {
+				list = append(list, tool.tool)
+				if tool.fault != "" {
+					faults = append(faults, fmt.Sprintf("tool %v: %v", i, tool.fault))
+				}
+			}
+			err := validate(ht, v, toolsNSID, with(toolSet, "tools", list))
+			ht.Event(fmt.Sprintf("faulty tools: %v", min(len(faults), 2)))
+			if len(faults) == 0 && err != nil {
+				ht.Fatalf("a set of %v valid tools was rejected: %v", len(list), err)
+			}
+			if len(faults) > 0 && err == nil {
+				ht.Fatalf("a set of %v tools was accepted, with %v", len(list), faults)
+			}
+		}, hegel.WithTestCases(2000))
+	})
 }
 
 func TestNewValidator(t *testing.T) {
@@ -348,6 +383,7 @@ func TestLexicons(t *testing.T) {
 	// case catches a change to them: Validate is given no record key, and an open union accepts any member whose $type
 	// no loaded Lexicon defines, and checks one that a loaded Lexicon defines against that definition, listed or not.
 	t.Run("every record and Space type has the agreed key, and every union the agreed choices", func(t *testing.T) {
+		// keys by Lexicon, empty for one that only holds definitions for others to refer to.
 		keys := map[string]string{
 			"org.samsin.alpha.space.assistant": "tid",
 			assistantNSID:                      "literal:self",
@@ -355,31 +391,46 @@ func TestLexicons(t *testing.T) {
 			modelNSID:                          "tid",
 			conversationMetaNSID:               "tid",
 			partNSID:                           "tid",
+			toolsNSID:                          "tid",
+			defsNSID:                           "",
 		}
+		contentForms := []string{defsNSID + "#text", defsNSID + "#blob"}
 		unions := map[string][]string{
-			partNSID + " kind":          {"#message", "#thought", "#toolCall", "#toolResult"},
-			partNSID + " clearContent":  {"#text", "#blob"},
-			partNSID + " opaqueContent": {"#text", "#blob"},
+			partNSID + ".main.record.properties.kind":          {"#message", "#thought", "#toolCall", "#toolResult"},
+			partNSID + ".main.record.properties.clearContent":  contentForms,
+			partNSID + ".main.record.properties.opaqueContent": contentForms,
+			toolsNSID + ".tool.properties.schema":              contentForms,
 		}
 
-		catalog := newCatalog(t, "org")
 		var ids []string
 		found := map[string][]string{}
+		var findUnions func(path string, node any)
+		findUnions = func(path string, node any) {
+			n, ok := node.(map[string]any)
+			if !ok {
+				return
+			}
+			if n["type"] == "union" {
+				for _, ref := range n["refs"].([]any) {
+					found[path] = append(found[path], ref.(string))
+				}
+				_, hasClosed := n["closed"]
+				is.True(t, !hasClosed, path+" is closed")
+			}
+			for name, child := range n {
+				findUnions(path+"."+name, child)
+			}
+		}
 		for _, f := range files {
 			ids = append(ids, f.id)
-			main := f.raw["defs"].(map[string]any)["main"].(map[string]any)
-			is.Equal(t, any(keys[f.id]), main["key"], f.id+" key")
-
-			record, ok := resolveMain(t, catalog, f.id).(lexicon.SchemaRecord)
-			if !ok {
-				continue
+			defs := f.raw["defs"].(map[string]any)
+			main, hasMain := defs["main"].(map[string]any)
+			if keys[f.id] == "" {
+				is.True(t, !hasMain, f.id+" has a main definition")
+			} else {
+				is.Equal(t, any(keys[f.id]), main["key"], f.id+" key")
 			}
-			for name, def := range record.Record.Properties {
-				if union, ok := def.Inner.(lexicon.SchemaUnion); ok {
-					found[f.id+" "+name] = union.Refs
-					is.True(t, union.Closed == nil, f.id+" "+name+" is closed")
-				}
-			}
+			findUnions(f.id, defs)
 		}
 		is.EqualSlice(t, slices.Sorted(maps.Keys(keys)), slices.Sorted(slices.Values(ids)))
 		is.EqualSlice(t, slices.Sorted(maps.Keys(unions)), slices.Sorted(maps.Keys(found)))
@@ -389,8 +440,8 @@ func TestLexicons(t *testing.T) {
 	})
 
 	// A record type whose fields are all plain has one example with every field. One with a union field cannot show
-	// every choice in one record, so its examples together show every field, every choice in each union, and every
-	// field of each choice.
+	// every choice in one record. So the examples of a record type together show every field, every choice in each
+	// union, and every field of each choice and of each object in a list.
 	t.Run("every record Lexicon has an example with only the required fields, and examples with every field", func(t *testing.T) {
 		// minimalExtra fields in the minimal example, which a samsin rule requires and the schema cannot: a part has
 		// clear content, opaque content, or both.
@@ -420,47 +471,18 @@ func TestLexicons(t *testing.T) {
 			}
 			is.True(t, hasMinimal, fmt.Sprintf("add an example under %v with only the fields %v", filepath.Join(examplesDir, f.id), required))
 
-			var unions []string
-			for _, name := range slices.Sorted(maps.Keys(record.Properties)) {
-				if _, ok := record.Properties[name].Inner.(lexicon.SchemaUnion); ok {
-					unions = append(unions, name)
-				}
-			}
-			if len(unions) == 0 {
-				is.True(t, hasFull, fmt.Sprintf("add an example under %v with every field %v", filepath.Join(examplesDir, f.id), every))
-				continue
-			}
+			hasUnion := slices.ContainsFunc(slices.Collect(maps.Values(record.Properties)), func(def lexicon.SchemaDef) bool {
+				_, ok := def.Inner.(lexicon.SchemaUnion)
+				return ok
+			})
+			is.True(t, hasFull || hasUnion, fmt.Sprintf("add an example under %v with every field %v", filepath.Join(examplesDir, f.id), every))
 
-			var shown []string
+			shown := map[string]bool{}
 			for _, example := range examples {
-				for field := range example {
-					shown = append(shown, field)
-				}
+				showPaths(t, catalog, f.id, "", record, example, shown)
 			}
-			for _, field := range every {
-				is.True(t, slices.Contains(shown, field), fmt.Sprintf("add an example under %v with the field %v", filepath.Join(examplesDir, f.id), field))
-			}
-
-			for _, name := range unions {
-				for _, ref := range record.Properties[name].Inner.(lexicon.SchemaUnion).Refs {
-					choice := fullRef(f.id, ref)
-					var shownFields []string
-					var isShown bool
-					for _, example := range examples {
-						value, _ := example[name].(map[string]any)
-						if value["$type"] == choice {
-							isShown = true
-							shownFields = append(shownFields, slices.Collect(maps.Keys(value))...)
-						}
-					}
-					is.True(t, isShown, fmt.Sprintf("add an example under %v with %v as %v", filepath.Join(examplesDir, f.id), name, choice))
-
-					object, ok := resolveMain(t, catalog, choice).(lexicon.SchemaObject)
-					is.True(t, ok, choice+" is not an object")
-					for field := range object.Properties {
-						is.True(t, slices.Contains(shownFields, field), fmt.Sprintf("add an example under %v with %v as %v, with the field %v", filepath.Join(examplesDir, f.id), name, choice, field))
-					}
-				}
+			for _, path := range slices.Sorted(maps.Keys(shown)) {
+				is.True(t, shown[path], fmt.Sprintf("add an example under %v with %v", filepath.Join(examplesDir, f.id), path))
 			}
 		}
 	})
@@ -473,6 +495,7 @@ func TestLexicons(t *testing.T) {
 			filepath.Join(personaNSID, "persona.json"):            spaceAddress(personaNSID, "self"),
 			filepath.Join(modelNSID, "brain.json"):                spaceAddress(modelNSID, "3n56a424bc22b"),
 			filepath.Join(modelNSID, "local-model.json"):          spaceAddress(modelNSID, "3n56a46uu422b"),
+			filepath.Join(toolsNSID, "allotment.json"):            spaceAddress(toolsNSID, "3n56a4dngw22b"),
 			filepath.Join(conversationMetaNSID, "titled.json"):    spaceAddress(conversationMetaNSID, "3n56a5tdd222b"),
 			filepath.Join(partNSID, "01-message.json"):            spaceAddress(partNSID, "3n56a64uio22b"),
 			filepath.Join(partNSID, "02-message-image.json"):      spaceAddress(partNSID, "3n56a6aokw22b"),
@@ -523,7 +546,18 @@ func TestLexicons(t *testing.T) {
 			checkLink(path, "by", part["by"].(string), "", assistantNSID, personaNSID)
 			model := part["model"].(map[string]any)
 			checkLink(path, "model", model["uri"].(string), model["cid"].(string), modelNSID)
+			tools, hasTools := part["tools"].(map[string]any)
+			if hasTools {
+				checkLink(path, "tools", tools["uri"].(string), tools["cid"].(string), toolsNSID)
+			}
 			kind := part["kind"].(map[string]any)
+			if kind["$type"] == partNSID+"#toolCall" {
+				is.True(t, hasTools, path+": the call names no tool set")
+				set := readJSON(t, filepath.Join(examplesDir, byAddress[tools["uri"].(string)]))
+				is.True(t, slices.ContainsFunc(set["tools"].([]any), func(tool any) bool {
+					return tool.(map[string]any)["name"] == kind["name"]
+				}), path+": the tool called is not in the set")
+			}
 			if call, ok := kind["call"].(map[string]any); ok {
 				checkLink(path, "call", call["uri"].(string), call["cid"].(string), partNSID)
 				callPath := filepath.Join(examplesDir, byAddress[call["uri"].(string)])
@@ -531,6 +565,8 @@ func TestLexicons(t *testing.T) {
 				callPart := readJSON(t, callPath)
 				is.Equal(t, any(partNSID+"#toolCall"), callPart["kind"].(map[string]any)["$type"], path+": the call is not a tool call")
 				is.Equal(t, callPart["model"].(map[string]any)["uri"], model["uri"], path+": the result names another model than its call")
+				is.True(t, hasTools, path+": the result names no tool set")
+				is.Equal(t, callPart["tools"].(map[string]any)["uri"], tools["uri"], path+": the result names another tool set than its call")
 				is.Equal(t, callPart["by"], part["by"], path+": the result is by another participant than its call")
 			}
 
@@ -538,6 +574,7 @@ func TestLexicons(t *testing.T) {
 			modelExample := readJSON(t, filepath.Join(examplesDir, byAddress[model["uri"].(string)]))
 			isPerson := filepath.Dir(byAddress[part["by"].(string)]) == personaNSID
 			is.Equal(t, isPerson, modelExample["provider"] == "human", path+": by and model disagree about who wrote it")
+			is.Equal(t, isPerson, !hasTools, path+": a part names its tool set exactly when it is by the assistant")
 		}
 	})
 
@@ -626,6 +663,7 @@ func recordCases(t *testing.T) []recordCase {
 	persona := readExample(t, personaNSID, "persona.json")
 	model := readExample(t, modelNSID, "local-model.json")
 	conversationMeta := readExample(t, conversationMetaNSID, "titled.json")
+	tools := readExample(t, toolsNSID, "allotment.json")
 	answer := readExample(t, partNSID, "08-message.json")
 
 	var cases []recordCase
@@ -643,9 +681,10 @@ func recordCases(t *testing.T) []recordCase {
 	}{
 		{assistantNSID, assistant, []string{"name", "createdAt"}, []string{"name", "createdAt"}},
 		{personaNSID, persona, []string{"name", "createdAt"}, []string{"name", "createdAt"}},
-		{partNSID, answer, []string{"conversation", "by", "model", "kind", "createdAt"}, []string{"conversation", "parent", "by", "model", "kind", "clearContent", "opaqueContent", "createdAt"}},
+		{partNSID, answer, []string{"conversation", "by", "model", "kind", "createdAt"}, []string{"conversation", "parent", "by", "model", "tools", "kind", "clearContent", "opaqueContent", "createdAt"}},
 		{modelNSID, model, []string{"name", "provider", "createdAt"}, []string{"name", "displayName", "provider", "createdAt"}},
 		{conversationMetaNSID, conversationMeta, []string{"createdAt"}, []string{"title", "createdAt"}},
+		{toolsNSID, tools, []string{"tools", "createdAt"}, []string{"tools", "createdAt"}},
 	} {
 		for _, field := range r.required {
 			reject(r.nsid, "a record without "+field, without(r.record, field))
@@ -699,6 +738,7 @@ func recordCases(t *testing.T) []recordCase {
 	}
 
 	cases = append(cases, partCases(t)...)
+	cases = append(cases, toolsCases(t)...)
 
 	return cases
 }
@@ -748,7 +788,9 @@ func partCases(t *testing.T) []recordCase {
 		}
 	}
 
-	// model, parent, and a tool result's call are strong links: an address and a content hash.
+	accept("a part by an assistant without tools, as when none were on offer", without(answer, "tools"))
+
+	// model, tools, parent, and a tool result's call are strong links: an address and a content hash.
 	strongLinks := []struct {
 		name   string
 		record map[string]any
@@ -756,6 +798,7 @@ func partCases(t *testing.T) []recordCase {
 		set    func(map[string]any, any) map[string]any
 	}{
 		{"model", answer, func(r map[string]any) map[string]any { return r["model"].(map[string]any) }, func(r map[string]any, v any) map[string]any { return with(r, "model", v) }},
+		{"tools", answer, func(r map[string]any) map[string]any { return r["tools"].(map[string]any) }, func(r map[string]any, v any) map[string]any { return with(r, "tools", v) }},
 		{"parent", answer, func(r map[string]any) map[string]any { return r["parent"].(map[string]any) }, func(r map[string]any, v any) map[string]any { return with(r, "parent", v) }},
 		{"call", failed, func(r map[string]any) map[string]any { return r["kind"].(map[string]any)["call"].(map[string]any) }, func(r map[string]any, v any) map[string]any { return withKind(r, "call", v) }},
 	}
@@ -788,17 +831,6 @@ func partCases(t *testing.T) []recordCase {
 	}
 
 	// The two forms, for both kinds of content.
-	textForm := func(s any) map[string]any {
-		return map[string]any{"$type": partNSID + "#text", "text": s}
-	}
-	blobForm := func(mimeType string) map[string]any {
-		return map[string]any{"$type": partNSID + "#blob", "blob": map[string]any{
-			"$type":    "blob",
-			"ref":      map[string]any{"$link": "bafkreicwyfdj2up3jeci2bjqc7fgvd24v2wruutsdlhsfoehlnbj5pplni"},
-			"mimeType": mimeType,
-			"size":     3172,
-		}}
-	}
 	for _, field := range []string{"clearContent", "opaqueContent"} {
 		accept(field+" as text", with(answer, field, textForm("Sow broad beans in March.")))
 		accept(field+" as a blob", with(answer, field, blobForm("application/octet-stream")))
@@ -835,6 +867,91 @@ func partCases(t *testing.T) []recordCase {
 	accept("opaque content of a form the schema does not know", with(thought, "opaqueContent", map[string]any{"$type": "com.example.sealed", "data": "x"}))
 
 	return cases
+}
+
+// toolsCases for the tool set, whose tools are objects in a list.
+func toolsCases(t *testing.T) []recordCase {
+	t.Helper()
+
+	set := readExample(t, toolsNSID, "allotment.json")
+	tools := set["tools"].([]any)
+	tool := tools[0].(map[string]any)
+
+	var cases []recordCase
+	accept := func(name string, record map[string]any) {
+		cases = append(cases, recordCase{name: toolsNSID + " accepts " + name, nsid: toolsNSID, record: record, valid: true})
+	}
+	reject := func(name string, record map[string]any) {
+		cases = append(cases, recordCase{name: toolsNSID + " rejects " + name, nsid: toolsNSID, record: record, valid: false})
+	}
+	withTools := func(tools ...any) map[string]any {
+		return with(set, "tools", tools)
+	}
+
+	// The schema sets no limit on the number of tools, and does not compare them.
+	accept("a set of one tool", withTools(tool))
+	accept("a set of 200 tools", withTools(slices.Repeat([]any{tool}, 200)...))
+	accept("a set without tools in it", withTools([]any{}...))
+	accept("a set with two tools of the same name", withTools(tool, tool))
+	reject("tools as one tool, not in a list", with(set, "tools", tool))
+	reject("a tool as its name alone", withTools("get_frost_dates"))
+	reject("a tool that is null", withTools(nil))
+
+	reject("a tool without name", withTools(without(tool, "name")))
+	reject("a tool without schema", withTools(without(tool, "schema")))
+	accept("a tool without description", withTools(without(tool, "description")))
+	for _, field := range []string{"name", "description", "schema"} {
+		reject("a tool with "+field+" as a number", withTools(with(tool, field, 42)))
+		reject("a tool with "+field+" null", withTools(with(tool, field, nil)))
+	}
+	reject("a set whose last tool alone is without schema", withTools(tool, tool, without(tool, "schema")))
+
+	for _, f := range []struct {
+		field    string
+		maxBytes int
+	}{
+		{"name", 256},
+		{"description", 20480},
+	} {
+		accept(fmt.Sprintf("a tool with a %v of %v bytes", f.field, f.maxBytes), withTools(with(tool, f.field, strings.Repeat("x", f.maxBytes))))
+		reject(fmt.Sprintf("a tool with a %v of %v bytes", f.field, f.maxBytes+1), withTools(with(tool, f.field, strings.Repeat("x", f.maxBytes+1))))
+	}
+
+	// The two forms. What the text or the blob says is not checked, so a schema that is no JSON Schema is accepted.
+	withSchema := func(schema any) map[string]any {
+		return withTools(with(tool, "schema", schema))
+	}
+	accept("a schema as text", withSchema(textForm(`{"type":"object","properties":{}}`)))
+	accept("a schema as a blob", withSchema(blobForm("application/json")))
+	accept("a schema as a blob of another MIME type", withSchema(blobForm("application/schema+json")))
+	accept("a schema as text that is not JSON", withSchema(textForm("one location, please")))
+	accept("a schema as text of 20,480 bytes", withSchema(textForm(strings.Repeat("x", 20480))))
+	reject("a schema as text of 20,481 bytes", withSchema(textForm(strings.Repeat("x", 20481))))
+	reject("a schema as text without text", withSchema(without(textForm(""), "text")))
+	reject("a schema as text with text as a JSON object", withSchema(textForm(map[string]any{"type": "object"})))
+	reject("a schema as a blob without blob", withSchema(without(blobForm("application/json"), "blob")))
+	reject("a schema as a blob with an empty MIME type", withSchema(blobForm("")))
+	reject("a schema without $type", withSchema(without(textForm(`{"type":"object"}`), "$type")))
+	reject("a schema as a string", withSchema(`{"type":"object"}`))
+	reject("a schema as the JSON Schema itself", withSchema(map[string]any{"type": "object", "properties": map[string]any{}}))
+	accept("a schema of a form the schema does not know", withSchema(map[string]any{"$type": defsNSID + "#grammar"}))
+
+	return cases
+}
+
+// textForm of content: text held in the record.
+func textForm(s any) map[string]any {
+	return map[string]any{"$type": defsNSID + "#text", "text": s}
+}
+
+// blobForm of content: a blob beside the record, of the given MIME type.
+func blobForm(mimeType string) map[string]any {
+	return map[string]any{"$type": defsNSID + "#blob", "blob": map[string]any{
+		"$type":    "blob",
+		"ref":      map[string]any{"$link": "bafkreicwyfdj2up3jeci2bjqc7fgvd24v2wruutsdlhsfoehlnbj5pplni"},
+		"mimeType": mimeType,
+		"size":     3172,
+	}}
 }
 
 // text of exactly the given number of bytes and graphemes: graphemes-1 times "a", then an "e" carrying combining marks
@@ -937,6 +1054,51 @@ func anyText(maxBytes int) hegel.Generator[string] {
 	})
 }
 
+// offeredTool is a tool in a set, and what is wrong with it, which is empty for a valid tool.
+type offeredTool struct {
+	tool  map[string]any
+	fault string
+}
+
+// offeredTools with a schema of either form, with and without a description, of which about one in twenty has a fault.
+func offeredTools() hegel.Generator[offeredTool] {
+	faults := []struct {
+		name  string
+		plant func(tool map[string]any) map[string]any
+	}{
+		{"no name", func(tool map[string]any) map[string]any { return without(tool, "name") }},
+		{"no schema", func(tool map[string]any) map[string]any { return without(tool, "schema") }},
+		{"a name that is too long", func(tool map[string]any) map[string]any { return with(tool, "name", strings.Repeat("x", 257)) }},
+		{"a description that is too long", func(tool map[string]any) map[string]any {
+			return with(tool, "description", strings.Repeat("x", 20481))
+		}},
+		{"a schema whose text is too long", func(tool map[string]any) map[string]any {
+			return with(tool, "schema", textForm(strings.Repeat("x", 20481)))
+		}},
+		{"a schema without its form", func(tool map[string]any) map[string]any {
+			return with(tool, "schema", map[string]any{"type": "object"})
+		}},
+	}
+
+	return hegel.Composite(func(tc hegel.TestCase) offeredTool {
+		tool := map[string]any{
+			"name":   hegel.Draw(tc, hegel.Text().MaxSize(64)),
+			"schema": textForm(hegel.Draw(tc, hegel.Text())),
+		}
+		if hegel.Draw(tc, hegel.Booleans()) {
+			tool["schema"] = blobForm("application/json")
+		}
+		if hegel.Draw(tc, hegel.Booleans()) {
+			tool["description"] = hegel.Draw(tc, hegel.Text())
+		}
+		if hegel.Draw(tc, hegel.Integers(0, 19)) < 19 {
+			return offeredTool{tool: tool}
+		}
+		fault := faults[hegel.Draw(tc, hegel.Integers(0, len(faults)-1))]
+		return offeredTool{tool: fault.plant(tool), fault: fault.name}
+	})
+}
+
 // checkNameLimits that text in a field with a grapheme and a byte limit is accepted exactly when it is within both.
 // Graphemes are counted by Unicode 17.0 with clipperhouse/uax29, apart from the validator. The Lexicon does not say
 // which version of Unicode to count by, so where a count by Unicode 15.0 (with rivo/uniseg) disagrees about the
@@ -980,6 +1142,47 @@ func countGraphemes(s string) int {
 		n++
 	}
 	return n
+}
+
+// showPaths of the fields and union choices in a definition, each as true in shown if the value has it, and as false if
+// neither this value nor an earlier one does. The id is of the Lexicon the definition is in. A nil value has none of
+// them.
+func showPaths(t *testing.T, catalog lexicon.Catalog, id, path string, def, value any, shown map[string]bool) {
+	t.Helper()
+
+	follow := func(ref, path string, value any) {
+		full := fullRef(id, ref)
+		refID, _, _ := strings.Cut(full, "#")
+		showPaths(t, catalog, refID, path, resolveMain(t, catalog, full), value, shown)
+	}
+	switch d := def.(type) {
+	case lexicon.SchemaObject:
+		object, _ := value.(map[string]any)
+		for name, property := range d.Properties {
+			field, ok := object[name]
+			p := strings.TrimPrefix(path+"."+name, ".")
+			shown[p] = shown[p] || ok
+			showPaths(t, catalog, id, p, property.Inner, field, shown)
+		}
+	case lexicon.SchemaArray:
+		items, _ := value.([]any)
+		for _, item := range append([]any{nil}, items...) {
+			showPaths(t, catalog, id, path+"[]", d.Items.Inner, item, shown)
+		}
+	case lexicon.SchemaRef:
+		follow(d.Ref, path, value)
+	case lexicon.SchemaUnion:
+		object, _ := value.(map[string]any)
+		for _, ref := range d.Refs {
+			p := path + " as " + fullRef(id, ref)
+			var choice any
+			if object["$type"] == fullRef(id, ref) {
+				choice = value
+			}
+			shown[p] = shown[p] || choice != nil
+			follow(ref, p, choice)
+		}
+	}
 }
 
 type lexiconFile struct {
