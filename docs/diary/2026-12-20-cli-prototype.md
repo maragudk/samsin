@@ -764,3 +764,67 @@ The record `key` of a record is not validated anywhere, since `Validate` takes n
 The TODO item "Where does `com.atproto.repo.strongRef` come from when validating offline?" is answered by `/atprotolex/` and can be removed.
 
 Markus's decisions on what the open unions mean for samsin: whether samsin's own `Validate` should pass `StrictRecursiveValidation`, and so reject kinds it does not know.
+
+## Step 11: A local test PDS with Spaces, in Docker
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-test-pds/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** One command starts a small atproto network with a Spaces-capable PDS in Docker, one stops it and throws its data away, and a smoke check proves what the prototype will rely on, images in a Space above all. Leave a note exact enough to build from. Change no Lexicon and not the spec.
+**Inferred intent:** The prototype's automated checks run against a real PDS, never a fake and never the live network, with nothing but Docker installed.
+
+### What I did
+
+Added `/testnet/`: a `Dockerfile` on `node:24.24.0-bookworm-slim` pinned by digest, a `package.json` and lockfile for `@atproto/dev-env` 0.10.2 (which brings `@atproto/pds` 0.7.2), `start.mjs` around `TestNetworkNoAppView`, a health check, `compose.yaml`, and `addresses.env` with the ports and URLs (PDS 32583, PLC 32582). Added `make testnet-up`, `make testnet-down`, and `make testnet-smoke`. Wrote `/testnet/smoke.sh`, 34 checks in bash with curl and jq, and `/docs/research/local-test-pds-2026-12-22.md` with the calls and their real responses.
+
+### Why
+
+The dev-env's small network is one container that needs no Postgres or Redis. An official PDS image exists, but it needs a PLC, and the only official PLC image that can be pulled without a login is from 2023, for amd64, and wants Postgres.
+
+### What worked
+
+Images in a Space work: upload with `com.atproto.repo.uploadBlob`, name the blob in a part, fetch it with `com.atproto.space.getBlob`, and the bytes are the same. So do a JSON blob and random bytes.
+
+Giving the Space and its records the same keys that the addresses in `/examples/` use. Replacing the made-up DID then makes every link in the examples real, and only the content hashes of linked parts have to be filled in. The PDS computes the same hash for `brain.json` as our Go tests.
+
+`make testnet-up` takes 29 seconds with nothing cached and 2.4 seconds after that.
+
+Breaking things on purpose. Each of some twenty changes to the smoke check or `compose.yaml` (a blob's hash on the event stream only, a public port, a volume, DNS back on, a stream that replays only its end) made it fail with the right message.
+
+### What didn't work
+
+Turning off the bridge's masquerading (`com.docker.network.bridge.enable_ip_masquerade=false`) to cut the container off: under Docker Desktop, requests out still answered 200. An `internal` network does cut it off, but then the ports are not published. My probe for this used `https://plc.directory/_health` and `https://bsky.network/xrpc/_health`, so those two public health pages got two plain GET requests each. Nothing was sent to them, but a neutral address would have done, and I used one after that.
+
+The first event stream request got "Missing or invalid Sec-WebSocket-Key header": the key has to be 16 bytes before base64.
+
+The smoke check first failed on the JSON blob's type: the PDS returns `application/json; charset=utf-8` for a blob stored as `application/json`.
+
+Each `docker compose up --build` made a new image even with everything cached, because of the build's provenance record. `provenance: false` stops that.
+
+### What I learned
+
+The PDS never checks samsin's records: a model whose name is the number 7 is stored, and so is an assistant under the key `notself`. Publishing the Lexicons would not change it, since the PDS uses a compiled-in list. A 29-line hook can add our files to that list at startup, and with it the PDS answered `valid` and refused bad records. It is in the research note and not in the test network.
+
+In bash, `grep -q` at the end of a pipeline under `pipefail` can turn a match into a failure, because it stops reading and the command before it dies of a closed pipe. In a leak check that reads as "no leak". Errors inside an `if` condition and inside `<(...)` are swallowed too.
+
+### What was tricky
+
+Proving that something is absent. Finding nothing on an empty stream proves nothing, so the smoke check writes a public record before the private ones and another after, and wants both. The owner also makes every call that others are refused.
+
+Self-review with the panel (Claude fable, OpenAI gpt-6.3-astra at xhigh, Gemini through agy) found that the first version of the smoke check had several ways to pass or die quietly: failures inside functions printed nothing without `set -E`, the leak search took a broken tool for a clean result, `jq` failing in a process substitution skipped the blob checks, "127.0.0.1 only" looked at one binding, only the image was checked for privacy and not the other two blobs, and `$RANDOM` would repeat after a few hundred runs. All are fixed.
+
+### What warrants review
+
+How the container is kept off the live network: no name resolves in it, and a packet capture showed that the servers do not try. A connection to a bare IP address is not blocked. Blocking that too would take an `internal` network and a second container that forwards the two ports.
+
+Run `make testnet-up`, `make testnet-smoke`, and `make testnet-down`.
+
+### Future work
+
+The prototype must validate a record and check its key before writing, since the PDS will do neither.
+
+The PDS refuses a blob over 5 MB, its default. The prototype needs an answer for a larger photo.
+
+There is one network per machine, so two worktrees that both run `make testnet-up` share it, or replace each other's.
