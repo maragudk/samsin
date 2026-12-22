@@ -898,3 +898,73 @@ Whether a thought that comes after a tool call in the same answer survives a mad
 A provider that serves an open-weight model is to be tested with the same program. `/experiments/caching/provider.go` says what to add.
 
 Images, failed tool results, a changed effort, and the providers' other APIs were not tested.
+
+## Step 13: The same experiments on an open-weight model at Hetzner
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-hetzner/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Add Hetzner, which serves the open-weight Qwen4 35B, as a fourth provider in `/experiments/caching/` and in the note, answer the same questions for it, and look at images and at how its answers fit the records. Send nothing to Anthropic, change no Lexicon and not the spec, and stay below about 10 US dollars.
+**Inferred intent:** Find out whether the rules drawn from three closed providers hold for a model anybody can serve, before they become design.
+
+### What I did
+
+Added a builder and a parser for Hetzner's Chat Completions to `/experiments/caching/`, the same to `/experiments/caching/rebuild.py`, and four experiments: `recall` (does the model use a thought sent back), `image`, `routing` (which changes lose the cache although the model gets the same prompt), and `branch`. Before that I asked the API by hand how it behaves. A writing sub-agent extended `/docs/research/prompt-caching-experiments-2026-12-22.md` from my facts, and I checked and corrected it.
+
+### Why
+
+The proposals for the spec rested on providers that sign or encrypt their reasoning. An open-weight model returns it as plain text, and nothing said whether the proposals fit that.
+
+### What worked
+
+Asking for the tokens. With `return_token_ids: true` the server returns the tokens it made of a request and those of its answer. So I could prove that a rebuilt conversation starts with exactly what the model saw and wrote, 97 times of 97, whatever the cache did. Without it the misses below would have looked like faults in the rebuild.
+
+Trying many small variants of one change instead of one. A single miss proved nothing here; 20 in a row did.
+
+### What didn't work
+
+`reasoning_effort: "medium"`, which the other providers ran with, gives a 400 at Hetzner. It ran with `high`.
+
+My first runs failed with "flag provided but not defined", because zsh does not split a variable that holds several flags. Nothing was sent.
+
+The first `recall` had the model think of a number, and could not work: my pattern matched the range in the question, and then the model never wrote the number in its thought, in 12 tries of 12. Boat names worked.
+
+The first `branch` compared conversations of sizes at which the requests changed servers, so it showed nothing about branches. It was replaced.
+
+I wrote the lifetime after 20 minutes into the facts for the writer while those runs were still going. I corrected it before the note was done. The runs later confirmed it, but I did not know that when I wrote it.
+
+I also wrote down a reason for the misses in `recall`, that the thought had not listed the names, before I had looked. The saved answers showed that it was not so simple, and the note does not claim it.
+
+The Gemini reviewer could not run: "Individual quota reached", with exit code 3.
+
+### What I learned
+
+Hetzner checks nothing. The worst that a difference between two requests does is miss the cache. The only thing it refused was a tool call without an ID.
+
+The cache works in blocks of 2,176 tokens, and can be taken up only where an earlier request ended. A short conversation often misses it whatever the app does, most likely because the requests go to several servers with a cache each, and the text of the start picks the server.
+
+The cache looks at the bytes of an image file, not its pixels. The tokens do not show this: an image has the same tokens whatever is on it.
+
+### What was tricky
+
+Telling a miss caused by a change from one caused by another server. Two changes that leave the tokens the same, spaces in a call's arguments and a space after an answer, still miss. That is why `routing` exists.
+
+Self-review had two families only: OpenAI gpt-6.3-astra at xhigh, and Claude fable twice, the second in Gemini's place. All three found that `rethink` could crash on an empty answer and on `-times 0`, and that it compared tokens with the wrong request. They also agreed that `recall` counted things that were not names, that one more paid probe had been added for the earlier providers, that a probe on images changed more than its name said, and that the Python builder dropped images. OpenAI alone found that a budget of `NaN` never stops a run, that a key spelled with JSON escapes in a response would be printed, that a changed probe could become the control, and that `branch` did not show how much the branches share. All are fixed. I then ran `recall`, `rethink`, `branch`, `image`, and the two builders again at Hetzner, and one conversation at OpenAI. The stricter `recall` gave the same answer, 12 of 18 with the thought and none without. The further `rethink` runs did not: Qwen had seemed to think longer without its reasoning, and over three conversations it shows no clear difference.
+
+### What warrants review
+
+The reworded proposals P2, P3, P5, and P6 in the note, and the new P9 (a plain thought and other providers) and P10 (images sent as stored). They are proposals only.
+
+What the note says about servers is inferred. The API names none.
+
+`go test ./experiments/caching` needs no network and no keys. The program itself spends money.
+
+After the review fixes nothing was run against Google.
+
+### Future work
+
+A second provider that serves the same model would show whether a thought made at one can go on at another.
+
+Images in tool results, streaming, failed tool results, and turns by Anthropic sent to Qwen were not tested.
