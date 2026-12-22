@@ -10,6 +10,7 @@ const (
 	anthropic = "anthropic"
 	openai    = "openai"
 	google    = "google"
+	hetzner   = "hetzner"
 )
 
 // provider is all that the experiments need to know to use one model provider.
@@ -40,7 +41,9 @@ type provider struct {
 //
 // The filler puts every request above the provider's minimum for caching. Gemini 4 also always charges the last 2,050
 // tokens in full, so there each tool result is made longer than that. OpenAI sometimes reports no usage at all for an
-// answer that is cut off while the model thinks, so its probes get more room.
+// answer that is cut off while the model thinks, so its probes get more room. Hetzner caches in blocks of 2,176 tokens
+// and has many servers, each with a cache of its own. It finds the right one dependably only for a prompt that starts
+// with at least four blocks another prompt had, so the system prompt alone is longer than that.
 var providers = map[string]provider{
 	anthropic: {
 		keyName: "ANTHROPIC_API_KEY",
@@ -78,6 +81,14 @@ var providers = map[string]provider{
 		stops: []string{"STOP", "MAX_TOKENS"}, capped: "MAX_TOKENS",
 		probeOutput: 1, systemLines: 170, resultLines: 85, minimumLines: []int{45, 60, 80, 110, 150},
 	},
+	hetzner: {
+		keyName:   "HETZNER_API_KEY",
+		url:       func(string, bool) string { return "https://inference.hetzner.com/v1/chat/completions" },
+		authorize: func(header http.Header, key string) { header.Set("Authorization", "Bearer "+key) },
+		build:     buildHetzner, parse: parseHetzner,
+		stops: []string{"stop", "tool_calls", "length"}, capped: "length",
+		probeOutput: 1, systemLines: 320, resultLines: 85, minimumLines: []int{60, 65, 67, 70},
+	},
 }
 
 // build is the request body for the next turn of c.
@@ -100,7 +111,9 @@ type model struct {
 	input, read, write, output float64
 }
 
-// models by the name the provider knows them under. Google charges nothing extra for cache writes until 2027-01-12.
+// models by the name the provider knows them under. Google charges nothing extra for cache writes until 2027-01-12, and
+// Hetzner nothing at all. Hetzner's prices are in euros, without VAT, at the European Central Bank's rate of 2026-12-21,
+// 1.0707 US dollars for a euro.
 var models = map[string]model{
 	"claude-fable-5-2":  {provider: anthropic, input: 8, read: 0.20, write: 10, output: 40},
 	"claude-opus-5-6":   {provider: anthropic, input: 4, read: 0.20, write: 5, output: 20},
@@ -111,6 +124,8 @@ var models = map[string]model{
 	"gpt-6-luna":        {provider: openai, input: 0.10, read: 0.01, write: 0.125, output: 0.50},
 	"gemini-4-carbon":   {provider: google, input: 4, read: 0.20, write: 4, output: 20},
 	"gemini-4-neon":     {provider: google, input: 3, read: 0.15, write: 3, output: 15},
+
+	"Qwen/Qwen4-35B-A3B": {provider: hetzner, input: 0.055 * 1.0707, read: 0.01 * 1.0707, write: 0.055 * 1.0707, output: 0.33 * 1.0707},
 }
 
 func providerOf(name string) string {

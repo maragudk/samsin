@@ -8,7 +8,7 @@ It sends real requests and spends real money. It is no part of `make test`, apar
 
 ## What it needs
 
-- A file `.env` in the repository root with the keys of the providers you use, one `NAME=value` per line: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and `GOOGLE_API_KEY`. Another file can be named with `-env`.
+- A file `.env` in the repository root with the keys of the providers you use, one `NAME=value` per line: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, and `HETZNER_API_KEY`. Another file can be named with `-env`.
 - Python 3, for the `builders` experiment only.
 - A directory outside the repository for the output, named with `-out`. The program refuses a directory inside the repository.
 
@@ -20,7 +20,7 @@ Run from the repository root. Every run names an experiment, a model, and the ou
 go run ./experiments/caching -exp conversation -model claude-sonnet-5-6 -out ../samsin-caching
 ```
 
-The models are `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-fable-5-2`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.3-astra`, `gemini-4-neon`, and `gemini-4-carbon`.
+The models are `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-fable-5-2`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.3-astra`, `gemini-4-neon`, `gemini-4-carbon`, and `Qwen/Qwen4-35B-A3B`, which is an open-weight model served by Hetzner.
 
 | Experiment | What it does | Example |
 |---|---|---|
@@ -32,13 +32,18 @@ The models are `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6`, `clau
 | `minimum` | Sends prompts of growing size twice each, to find where caching starts. | `-exp minimum -model claude-haiku-5-5` |
 | `lifetime` | Sends one request three times: at once, after five seconds, and after a wait. | `-exp lifetime -model gpt-6-luna -wait 6m` |
 | `order` | Gets two tool calls in one answer, and sends them back with their results in three orders. | `-exp order -model claude-sonnet-5-6` |
-| `rethink` | Finishes a turn six times with its reasoning sent back and six times without, and compares how much the model thinks. | `-exp rethink -model gpt-6.2-sol` |
+| `rethink` | Finishes a turn six times with its reasoning sent back and six times without, and compares how much the model thinks and how often it is right. | `-exp rethink -model gpt-6.2-sol` |
+| `recall` | Has the model choose a name from five it makes up in its thoughts, and asks for the other four, with the thought sent back and without. Hetzner only. | `-exp recall -model Qwen/Qwen4-35B-A3B` |
+| `image` | Holds a conversation about a made-up drawing, and sends it again with one change to the drawing at a time. Hetzner only. | `-exp image -model Qwen/Qwen4-35B-A3B` |
+| `routing` | Shows how often a request finds what another one cached, among servers that each have a cache of their own. Hetzner only. | `-exp routing -model Qwen/Qwen4-35B-A3B` |
+| `branch` | Goes back to an earlier point of a conversation, and shows when the cache is read up to there. Hetzner only. | `-exp branch -model Qwen/Qwen4-35B-A3B` |
 
 Other flags:
 
 - `-arms verbatim,own,made-up`: which ways of building a request `conversation` compares. The probes run after the last.
 - `-probe=false`: leave out the probes in `conversation`.
 - `-wait 6m`: how long `lifetime` waits.
+- `-times 6`: how many times `rethink` and `recall` ask.
 - `-rebuild experiments/caching/rebuild.py`: the second builder for `builders`.
 - `-budget 20`: see below.
 
@@ -53,7 +58,7 @@ The files hold whole conversations and the providers' opaque data, so they stay 
 
 ## The budget
 
-Before each request the program adds up the cost of every line in the ledger, and stops when the sum has reached `-budget`, 20 US dollars by default. The sum counts earlier runs with the same `-out`, and other runs going on at the same time. The cost is computed from the usage in each response and the prices in `provider.go`, published on 2026-12-22; it is an estimate, not a bill. A response without usage figures is counted as more than it can have cost. A request that is under way is not in the ledger yet, so runs that go on at the same time can pass the budget by the cost of the requests they have under way.
+Before each request the program adds up the cost of every line in the ledger, and stops when the sum has reached `-budget`, 20 US dollars by default. The sum counts earlier runs with the same `-out`, and other runs going on at the same time. The cost is computed from the usage in each response and the prices in `provider.go`, published on 2026-12-22, with Hetzner's euros turned into dollars at the rate of the day before; it is an estimate, not a bill. A response without usage figures is counted as more than it can have cost. A request that is under way is not in the ledger yet, so runs that go on at the same time can pass the budget by the cost of the requests they have under way.
 
 ## How to read a line
 
@@ -68,8 +73,9 @@ made-up/3    200  in   2422  read   2259  write    161  out   126  thought    68
 - `out` and `thought`: the output tokens, and how many of them were reasoning.
 - `TM`: the parts of the answer in order, with `T` for a thought, `C` for a tool call, and `M` for a message.
 - After that, anything the provider says it removed from the request or let through, such as `thinking_dropped` or `prefix_mismatch`.
+- `same 9888 of 9888`, for Hetzner only: how many tokens at the start the prompt shares with the one it is compared with, and how many that one has. In a conversation, that is the request before it with its answer. In probes, it is the unchanged conversation. Hetzner's servers return the tokens they made of a request, so this shows whether two requests give the model the same prompt, whatever the cache did.
 
-A request that reads all but the last few tokens of its prompt hit the cache in full. Google always charges about the last 2,050 tokens in full.
+A request that reads all but the last few tokens of its prompt hit the cache in full. Google always charges about the last 2,050 tokens in full. Hetzner caches whole blocks of 2,176 tokens, so there a full read is the largest multiple of 2,176 in the prompt. It also has several servers, each with a cache of its own, and a request that reaches another server than the last one reads nothing, or less. Look at `same` to tell that from a prompt that differs.
 
 The probes of one conversation share its cache, so a probe can read what an earlier one wrote. Compare it with the ones before it that start the same way. A probe that would change nothing is skipped.
 
@@ -89,6 +95,8 @@ Roughly, per run, at the prices of 2026-12-22:
 | `minimum`, `lifetime` | under 0.01 on Haiku and Luna; 0.03 to 0.10 on Neon |
 | `order` | 0.01 on Sonnet and Sol; 0.06 on Neon |
 | `rethink` | 0.01 to 0.03 on Sonnet and Sol; 0.29 on Neon |
+
+On Hetzner, `conversation` and `image` cost about 0.04, and everything else under 0.04.
 
 Google costs most, because its prompts must be larger to be cached and its models think longer.
 

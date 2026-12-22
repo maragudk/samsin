@@ -21,6 +21,13 @@ func stored(provider string) *conversation {
 	return c
 }
 
+// storedOpen is what stored has, by a model whose reasoning is plain text and has no opaque data.
+func storedOpen() *conversation {
+	c := stored(hetzner)
+	c.Pieces[1].Opaque = ""
+	return c
+}
+
 func opaqueIf(yes bool) string {
 	if yes {
 		return "c2ln"
@@ -67,20 +74,71 @@ func TestBuild(t *testing.T) {
 			`{"role":"user","parts":[{"text":"Thanks."}]}]`, got)
 	})
 
-	for _, provider := range []string{anthropic, openai, google} {
+	t.Run("should build Hetzner messages with the thought in the message of the calls, and each result in its own", func(t *testing.T) {
+		got := field(t, build(hetzner, storedOpen(), settings{Model: "m", MaxOutput: 9}), "messages")
+		is.Equal(t, `[{"role":"system","content":"Be brief. <Never> run & hide."},`+
+			`{"role":"user","content":[{"type":"text","text":"What is on page 3?   \"æ\""}]},`+
+			`{"role":"assistant","reasoning":"Look it up.","tool_calls":[`+
+			`{"id":"`+key1+`","type":"function","function":{"name":"read_page","arguments":"{\"page\":3,\"book\":\"tides\"}"}},`+
+			`{"id":"`+key2+`","type":"function","function":{"name":"read_page","arguments":"{\"page\":4,\"book\":\"tides\"}"}}]},`+
+			`{"role":"tool","tool_call_id":"`+key1+`","content":"Seventeen boats."},`+
+			`{"role":"tool","tool_call_id":"`+key2+`","content":"A drawing of a whale."},`+
+			`{"role":"assistant","content":"Boats, and a whale."},`+
+			`{"role":"user","content":[{"type":"text","text":"Thanks."}]}]`, got)
+	})
+
+	t.Run("should start another Hetzner message when an answer's pieces are not in the order thought, text, calls", func(t *testing.T) {
+		c := &conversation{}
+		c.add(piece{By: byAssistant, Provider: openai, Kind: kindMessage, Clear: "One moment."})
+		c.add(piece{By: byAssistant, Provider: openai, Kind: kindThought, Clear: "Look it up.", Opaque: "c2ln"})
+		c.add(piece{By: byAssistant, Provider: openai, Kind: kindMessage, Clear: "Here it is."})
+		c.add(piece{By: byAssistant, Provider: openai, Kind: kindToolCall, Name: "read_page", Clear: `{}`})
+		c.add(piece{By: byAssistant, Provider: openai, Kind: kindMessage, Clear: "There."})
+		got := field(t, build(hetzner, c, settings{Model: "m", MaxOutput: 9}), "messages")
+		is.Equal(t, `[{"role":"system","content":""},{"role":"assistant","content":"One moment."},`+
+			`{"role":"assistant","content":"Here it is.","tool_calls":[{"id":"3n56a6b22262b","type":"function","function":{"name":"read_page","arguments":"{}"}}]},`+
+			`{"role":"assistant","content":"There."}]`, got)
+	})
+
+	t.Run("should send an image to Hetzner as a data URL, in one message with the texts around it", func(t *testing.T) {
+		c := &conversation{}
+		c.add(piece{By: byPerson, Kind: kindMessage, MIME: "image/png", Blob: []byte("whale")})
+		c.add(piece{By: byPerson, Kind: kindMessage, Clear: "What is it?"})
+		got := field(t, build(hetzner, c, settings{Model: "m", MaxOutput: 9}), "messages")
+		is.Equal(t, `[{"role":"system","content":""},{"role":"user","content":[`+
+			`{"type":"image_url","image_url":{"url":"data:image/png;base64,d2hhbGU="}},{"type":"text","text":"What is it?"}]}]`, got)
+	})
+
+	t.Run("should send Hetzner's own message back as it came when told to", func(t *testing.T) {
+		const original = `{"content":"Hello.","role":"assistant","refusal":null,"reasoning":"Greet."}`
+		a, err := parseHetzner([]byte(`{"choices":[{"finish_reason":"stop","message":` + original + `}]}`))
+		is.NotError(t, err)
+		c := &conversation{}
+		for _, p := range a.Pieces {
+			c.add(p)
+		}
+		got := field(t, build(hetzner, c, settings{Model: "m", MaxOutput: 9, Verbatim: true}), "messages")
+		is.Equal(t, `[{"role":"system","content":""},`+original+`]`, got)
+	})
+
+	for _, provider := range []string{anthropic, openai, google, hetzner} {
 		t.Run("should build valid JSON, the same every time, for "+provider, func(t *testing.T) {
 			first := build(provider, stored(provider), settings{Model: "m", MaxOutput: 9})
 			is.True(t, json.Valid([]byte(first)))
 			is.Equal(t, first, build(provider, stored(provider), settings{Model: "m", MaxOutput: 9}))
 		})
 
-		t.Run("should leave out the thoughts and signatures of other providers for "+provider, func(t *testing.T) {
-			other := map[string]string{anthropic: openai, openai: google, google: anthropic}[provider]
-			got := string(build(provider, stored(other), settings{Model: "m", MaxOutput: 9}))
-			is.True(t, !strings.Contains(got, "c2ln"))
-			is.True(t, !strings.Contains(got, "Look it up."))
-			is.True(t, strings.Contains(got, key1))
-		})
+		for _, other := range []string{anthropic, openai, google, hetzner} {
+			if other == provider {
+				continue
+			}
+			t.Run("should leave out the thoughts and signatures of "+other+" for "+provider, func(t *testing.T) {
+				got := string(build(provider, stored(other), settings{Model: "m", MaxOutput: 9}))
+				is.True(t, !strings.Contains(got, "c2ln"))
+				is.True(t, !strings.Contains(got, "Look it up."))
+				is.True(t, strings.Contains(got, key1))
+			})
+		}
 
 		t.Run("should use the provider's own IDs when told to for "+provider, func(t *testing.T) {
 			got := string(build(provider, stored(provider), settings{Model: "m", MaxOutput: 9, OwnIDs: true}))

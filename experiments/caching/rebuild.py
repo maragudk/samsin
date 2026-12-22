@@ -126,9 +126,46 @@ def google(c, model, limit):
     }
 
 
+def hetzner(c, model, limit):
+    messages = [{"role": "system", "content": c["system"]}]
+    for side, run in turns(c["pieces"]):
+        if side == "result":
+            messages += [{"role": "tool", "tool_call_id": p["call"], "content": p.get("clear", "")} for p in run]
+            continue
+        if side == "person":
+            messages.append({"role": "user", "content": [{"type": "text", "text": p.get("clear", "")} for p in run]})
+            continue
+        # A message holds a thought, a text, and calls, each at most once and in that order. Anything else starts another.
+        order, last, message = {"thought": 0, "message": 1, "toolCall": 2}, -1, None
+        for p in run:
+            if p["kind"] == "thought" and p["provider"] != "hetzner":
+                continue
+            stage, text = order[p["kind"]], p.get("clear", "")
+            if message is None or stage < last or stage == last != 2:
+                message = {"role": "assistant"}
+                messages.append(message)
+            last = stage
+            if stage == 0:
+                message["reasoning"] = text
+            elif stage == 1:
+                message["content"] = text
+            else:
+                function = {"name": p["name"], "arguments": text}
+                message.setdefault("tool_calls", []).append({"id": p["key"], "type": "function", "function": function})
+    function = {"name": "read_page", "description": c["toolDescription"], "parameters": schema()}
+    return {
+        "model": model,
+        "max_tokens": limit,
+        "reasoning_effort": "high",
+        "return_token_ids": True,
+        "tools": [{"type": "function", "function": function}],
+        "messages": messages,
+    }
+
+
 if __name__ == "__main__":
     provider, model, limit, file = sys.argv[1:]
     with open(file, encoding="utf-8") as f:
         stored = json.load(f)
-    request = {"anthropic": anthropic, "openai": openai, "google": google}[provider](stored, model, int(limit))
+    request = {"anthropic": anthropic, "openai": openai, "google": google, "hetzner": hetzner}[provider](stored, model, int(limit))
     sys.stdout.buffer.write(dump(request).encode())

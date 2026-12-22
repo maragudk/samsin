@@ -30,6 +30,8 @@ type lab struct {
 	step int
 	// streaming asks Google for the answer in chunks.
 	streaming bool
+	// compare are the tokens to compare the next prompt with, where the provider gives its tokens.
+	compare []int
 }
 
 func newLab(env, out string, budget float64) (*lab, error) {
@@ -83,8 +85,12 @@ type entry struct {
 	Stop            string   `json:"stop,omitempty"`
 	Shape           string   `json:"shape,omitempty"`
 	Transformations []string `json:"transformations,omitempty"`
-	Error           string   `json:"error,omitempty"`
-	File            string   `json:"file"`
+	// Same is how many tokens at the start the prompt shares with the one it is compared with, and Compared how many
+	// that one has.
+	Same     int    `json:"same,omitempty"`
+	Compared int    `json:"compared,omitempty"`
+	Error    string `json:"error,omitempty"`
+	File     string `json:"file"`
 }
 
 func readLedger(out string) ([]entry, error) {
@@ -125,7 +131,7 @@ func (l *lab) send(ctx context.Context, provider, model, label string, body raw)
 	}
 
 	l.count++
-	file := filepath.Join(l.out, strings.ReplaceAll(l.group, "/", "_"), fmt.Sprintf("%03d-%s-%s", l.count, model, strings.ReplaceAll(label, "/", "_")))
+	file := filepath.Join(l.out, strings.ReplaceAll(l.group, "/", "_"), strings.ReplaceAll(fmt.Sprintf("%03d-%s-%s", l.count, model, label), "/", "_"))
 	if err := l.write(file+".req.json", []byte(body)); err != nil {
 		return answer{}, entry{}, err
 	}
@@ -167,6 +173,9 @@ func (l *lab) send(ctx context.Context, provider, model, label string, body raw)
 		}
 		e.Usage, e.Stop, e.Transformations, e.Shape = a.Usage, a.Stop, a.Transformations, shape(a.Pieces)
 		e.Cost = cost(model, a.Usage)
+		if a.Prompt != nil && l.compare != nil {
+			e.Same, e.Compared = common(a.Prompt, l.compare), len(l.compare)
+		}
 		if a.Usage.Input == 0 {
 			// The figures are missing. Counting a token for each byte sent makes it more than it was.
 			e.Error = "no usage in the response"
@@ -247,10 +256,22 @@ func (l *lab) append(name string, line []byte) error {
 func (l *lab) print(e entry) {
 	fmt.Printf("%-44s %3d  in %6d  read %6d  write %6d  out %5d  thought %5d  %-10s %s",
 		e.Label, e.Status, e.Usage.Input, e.Usage.Read, e.Usage.Write, e.Usage.Output, e.Usage.Reasoning, e.Shape, strings.Join(e.Transformations, "; "))
+	if e.Compared > 0 {
+		fmt.Printf(" same %d of %d", e.Same, e.Compared)
+	}
 	if e.Error != "" {
 		fmt.Printf(" %.420s", strings.ReplaceAll(e.Error, "\n", " "))
 	}
 	fmt.Println()
+}
+
+// common is how many tokens at the start a and b share.
+func common(a, b []int) int {
+	n := 0
+	for n < min(len(a), len(b)) && a[n] == b[n] {
+		n++
+	}
+	return n
 }
 
 // shape is the kinds of the pieces of an answer in order: T for a thought, C for a tool call, M for a message.

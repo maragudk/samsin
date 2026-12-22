@@ -11,6 +11,8 @@ type settings struct {
 	OwnIDs bool
 	// Verbatim sends back what the provider sent, byte for byte, where it is from the same provider.
 	Verbatim bool
+	// NoCallIDs leaves out the IDs of tool calls and results, for Google and Hetzner.
+	NoCallIDs bool
 	// IDs overrides the ID of single tool calls, by the key of the call.
 	IDs map[string]string
 
@@ -19,15 +21,25 @@ type settings struct {
 	// OtherGrouping sends consecutive messages by the person the other way: apart where they are sent together, and
 	// together where they are sent apart.
 	OtherGrouping bool
+	// ResultAsBlocks sends a tool result's content as a list with one text instead of a plain string, where the API
+	// takes both.
+	ResultAsBlocks bool
 	// SplitResults sends each tool result in a message of its own instead of all of a turn's in one.
 	SplitResults bool
+
+	// Hetzner.
+
+	// ThoughtName is the member a thought goes under. "" is "reasoning", as in the response.
+	ThoughtName string
+	// Effort is the reasoning effort. "" is "high", the model's default.
+	Effort string
+	// ImageDetail adds detail: "high" to images.
+	ImageDetail bool
 
 	// Anthropic.
 
 	// OnMismatch is thinking.block_binding.prefix_mismatch_behavior. Unset leaves the choice to the model.
 	OnMismatch string
-	// ResultAsBlocks sends a tool result's content as a list with one text instead of a plain string.
-	ResultAsBlocks bool
 	// ExplicitNotError adds is_error: false to tool results.
 	ExplicitNotError bool
 	// NoThoughtText leaves the readable text of a thought empty, as the API itself does by default.
@@ -46,8 +58,6 @@ type settings struct {
 
 	// ResultName is the member a tool result's text goes under, since Google takes only objects. "" is "output".
 	ResultName string
-	// NoCallIDs leaves out the IDs of function calls and responses.
-	NoCallIDs bool
 	// DummySignature goes on a function call that starts a step and has no signature of Google's.
 	DummySignature string
 	// ThoughtSummaries sends back the readable thoughts too.

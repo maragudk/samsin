@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -80,6 +81,10 @@ func (l *lab) goOn(ctx context.Context, provider, arm string, c *conversation, s
 		a, e, err := l.send(ctx, provider, s.Model, fmt.Sprintf("%s/%d", arm, l.step), build(provider, c, s))
 		if err != nil {
 			return err
+		}
+		// The next prompt should start with this one and its answer.
+		if a.Prompt != nil {
+			l.compare = slices.Concat(a.Prompt, a.Output)
 		}
 		if e.Status != 200 {
 			return fmt.Errorf("%s: status %d", e.Label, e.Status)

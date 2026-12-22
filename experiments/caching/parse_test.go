@@ -53,11 +53,28 @@ func TestParse(t *testing.T) {
 		is.Equal(t, usage{Input: 36, Read: 30, Output: 8, Reasoning: 3}, got.Usage)
 	})
 
-	for _, provider := range []string{anthropic, openai, google} {
+	t.Run("should take the pieces, the usage, and the tokens from a Hetzner response", func(t *testing.T) {
+		got, err := parseHetzner([]byte(`{"id":"chatcmpl-1","prompt_token_ids":[7,8],"choices":[{"finish_reason":"tool_calls","token_ids":[9],"message":{
+			"role":"assistant","refusal":null,"reasoning":"Hm.","content":"One moment.",
+			"tool_calls":[{"id":"chatcmpl-tool-1","type":"function","function":{"name":"read_page","arguments":"{\"page\": 3}"}}]}}],
+			"usage":{"prompt_tokens":36,"completion_tokens":5,"completion_tokens_details":{"reasoning_tokens":3},"prompt_tokens_details":{"cached_tokens":30,"created_cache_tokens":4}}}`))
+		is.NotError(t, err)
+		is.Equal(t, "TMC", shape(got.Pieces))
+		is.Equal(t, "Hm.", got.Pieces[0].Clear)
+		is.Equal(t, "", got.Pieces[0].Opaque)
+		is.Equal(t, `{"page": 3}`, got.Pieces[2].Clear)
+		is.Equal(t, "chatcmpl-tool-1", got.Pieces[2].ProviderID)
+		is.Equal(t, usage{Input: 36, Read: 30, Write: 4, Output: 5, Reasoning: 3}, got.Usage)
+		is.EqualSlice(t, []int{7, 8}, got.Prompt)
+		is.EqualSlice(t, []int{9}, got.Output)
+	})
+
+	for _, provider := range []string{anthropic, openai, google, hetzner} {
 		t.Run("should fail on a kind of content it does not know from "+provider, func(t *testing.T) {
 			body := map[string]string{
 				anthropic: `{"content":[{"type":"interpretive_dance"}]}`,
 				openai:    `{"output":[{"type":"interpretive_dance"}]}`,
+				hetzner:   `{"choices":[{"message":{"role":"assistant","content":"Hello.","interpretive_dance":"A twirl."}}]}`,
 				google:    `{"candidates":[{"content":{"parts":[{"interpretiveDance":{}}]}}]}`,
 			}[provider]
 			_, err := providers[provider].parse([]byte(body))

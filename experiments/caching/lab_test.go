@@ -60,3 +60,11 @@ func TestInsideRepository(t *testing.T) {
 		is.True(t, inside)
 	})
 }
+
+func TestCommon(t *testing.T) {
+	t.Run("should count the tokens at the start that two prompts share", func(t *testing.T) {
+		is.Equal(t, 2, common([]int{1, 2, 3}, []int{1, 2, 4}))
+		is.Equal(t, 2, common([]int{1, 2}, []int{1, 2, 4}))
+		is.Equal(t, 0, common(nil, []int{1}))
+	})
+}

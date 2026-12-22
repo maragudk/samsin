@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,9 +17,10 @@ import (
 // switches holds one conversation where each turn goes to the next model, and starts over with the first. Every
 // request holds everything that is stored, with the reasoning of the provider it goes to, and no other's.
 func (l *lab) switches(ctx context.Context, models []string) error {
-	c := newConversation(google)
+	c := newConversation(mostFiller(models))
 	c.add(piece{By: byPerson, Kind: kindMessage, Clear: greeting})
-	l.step = 0
+	// Only Hetzner gives tokens to compare, so its prompt is compared with its own last one, across the others' turns.
+	l.step, l.compare = 0, nil
 	turns := append(slices.Clone(userTurns), `How many lamps are there on both quays together, and what is that number in Roman numerals? Answer in one short sentence.`,
 		`Which was larger: the number of frayed ropes, or the number of pints that the south quay burns in a night? Answer in one short sentence.`,
 		`What did the page in the book "ropes" say a new rope costs? Answer in one short sentence.`)
@@ -31,10 +33,21 @@ func (l *lab) switches(ctx context.Context, models []string) error {
 	return l.save(c, "switches")
 }
 
+// mostFiller is the provider among the models' that needs the longest prompts.
+func mostFiller(models []string) string {
+	most := google
+	for _, model := range models {
+		if p := providerOf(model); providers[p].systemLines > providers[most].systemLines {
+			most = p
+		}
+	}
+	return most
+}
+
 // handover lets the first model make a tool call, and sends the result to each of the others.
 func (l *lab) handover(ctx context.Context, models []string) error {
 	first := providerOf(models[0])
-	c := newConversation(google)
+	c := newConversation(mostFiller(models))
 	c.add(piece{By: byPerson, Kind: kindMessage, Clear: userTurns[0]})
 	a, _, err := l.send(ctx, first, models[0], "call", build(first, c, settings{Model: models[0], MaxOutput: maxOutput}))
 	if err != nil {
@@ -240,8 +253,12 @@ func (l *lab) order(ctx context.Context, model string) error {
 	} {
 		c := before.clone()
 		c.Pieces = append(c.Pieces, order.pieces...)
-		if _, _, err := l.send(ctx, provider, model, order.label, build(provider, c, s)); err != nil {
+		a, _, err := l.send(ctx, provider, model, order.label, build(provider, c, s))
+		if err != nil {
 			return err
+		}
+		if l.compare == nil {
+			l.compare = a.Prompt
 		}
 	}
 	return nil
@@ -249,8 +266,7 @@ func (l *lab) order(ctx context.Context, model string) error {
 
 // rethink has a turn finished several times with its reasoning sent back and several times without, to see whether
 // the model thinks more when it cannot read what it thought before.
-func (l *lab) rethink(ctx context.Context, model string) error {
-	const times = 6
+func (l *lab) rethink(ctx context.Context, model string, times int) error {
 	provider := providerOf(model)
 	c := newConversation(provider)
 	c.add(piece{By: byPerson, Kind: kindMessage, Clear: userTurns[0]})
@@ -268,7 +284,7 @@ func (l *lab) rethink(ctx context.Context, model string) error {
 		label string
 		c     *conversation
 	}{{"with", c}, {"without", without}} {
-		var output, reasoning int
+		var output, reasoning, right, more int
 		for i := range times {
 			a, e, err := l.send(ctx, provider, model, fmt.Sprintf("%s reasoning/%d", version.label, i+1), build(provider, version.c, s))
 			if err != nil {
@@ -279,8 +295,236 @@ func (l *lab) rethink(ctx context.Context, model string) error {
 			}
 			output += a.Usage.Output
 			reasoning += a.Usage.Reasoning
+			last := a.Pieces[len(a.Pieces)-1]
+			if last.Kind == kindToolCall {
+				more++
+			} else if strings.Contains(last.Clear, "544") {
+				// 17 boats with 4 frayed ropes each, at 8 shells a rope.
+				right++
+			}
 		}
-		fmt.Printf("  %s reasoning: %d output tokens on average, %d of them thought\n", version.label, output/times, reasoning/times)
+		fmt.Printf("  %s reasoning: %d output tokens on average, %d of them thought; of %d answers %d right, and %d more tool calls\n",
+			version.label, output/times, reasoning/times, times, right, more)
+	}
+	return nil
+}
+
+// recall asks for a name chosen from several, so that the others are only in the thought, and then asks for the others:
+// once with the thought sent back, and once without. It is only for models whose thoughts are plain text.
+func (l *lab) recall(ctx context.Context, model string, times int) error {
+	provider := providerOf(model)
+	if provider != hetzner {
+		return errors.New("the recall experiment is for Hetzner's models")
+	}
+	s := settings{Model: model, MaxOutput: maxOutput}
+	found, named := map[string]int{}, map[string]int{}
+	for i := range times {
+		c := &conversation{System: "Edition " + rand.Text() + " of the harbour master's rules.", ToolDescription: "Reads a page. It is not needed here."}
+		c.add(piece{By: byPerson, Kind: kindMessage, Clear: "Make up five names for a new boat, each a single unusual word. Write all five down in your thoughts, and compare them there. Then answer with the best one only."})
+		a, _, err := l.send(ctx, provider, model, fmt.Sprintf("choose/%d", i+1), build(provider, c, s))
+		if err != nil {
+			return err
+		}
+		if shape(a.Pieces) != "TM" || len(strings.Fields(a.Pieces[1].Clear)) != 1 {
+			fmt.Println("  left out: not a thought and one name")
+			continue
+		}
+		for _, p := range a.Pieces {
+			c.add(p)
+		}
+		c.add(piece{By: byPerson, Kind: kindMessage, Clear: "Which four other names did you make up? Answer with the names only, with commas between them."})
+		without := c.clone()
+		withoutReasoning(without, nil)
+		for _, version := range []struct {
+			label string
+			c     *conversation
+		}{{"with", c}, {"without", without}} {
+			b, _, err := l.send(ctx, provider, model, fmt.Sprintf("%s the thought/%d", version.label, i+1), build(provider, version.c, s))
+			if err != nil {
+				return err
+			}
+			if len(b.Pieces) == 0 {
+				return errors.New("an empty answer")
+			}
+			names := strings.FieldsFunc(b.Pieces[len(b.Pieces)-1].Clear, func(r rune) bool { return r == ',' || r == '\n' })
+			inThought := namesIn(names, a.Pieces[0].Clear)
+			fmt.Printf("  %s the thought: %d of %d names were in it\n", version.label, inThought, len(names))
+			found[version.label] += inThought
+			named[version.label] += len(names)
+		}
+	}
+	for _, label := range []string{"with", "without"} {
+		fmt.Printf("  %s the thought, in all: %d of %d names were in it\n", label, found[label], named[label])
+	}
+	return nil
+}
+
+// namesIn is how many of the names are in the text, whatever their case.
+func namesIn(names []string, text string) int {
+	n := 0
+	for _, name := range names {
+		if name = strings.Trim(name, " .*\""); name != "" && strings.Contains(strings.ToLower(text), strings.ToLower(name)) {
+			n++
+		}
+	}
+	return n
+}
+
+// image holds a conversation about a drawing, with tool calls after it, and then sends it again with one change to the
+// drawing at a time. The server a request goes to depends on the image too, so a single change that misses does not show
+// what the servers compare. Many changes in a row do: if one of them counts as the same image, more and more of the
+// requests read the whole cache as the servers fill up.
+func (l *lab) image(ctx context.Context, model string) error {
+	provider := providerOf(model)
+	if provider != hetzner {
+		return errors.New("the image experiment is for Hetzner's models")
+	}
+	s := settings{Model: model, MaxOutput: maxOutput}
+	c := newConversation(provider)
+	c.add(piece{By: byPerson, Kind: kindMessage, Clear: greeting})
+	c.add(piece{By: byPerson, Kind: kindMessage, MIME: "image/png", Blob: drawing(drawn{})})
+	l.step, l.compare = 0, nil
+	for _, text := range []string{
+		"This is my drawing of the harbour. The red squares are boats, and the blue ones are buoys. How many are there of each? Answer in one short sentence.",
+		userTurns[0],
+		"Back to my drawing: how many more boats than buoys are there, and what colour is the ground they lie on? Answer in one short sentence.",
+	} {
+		if err := l.talk(ctx, provider, "image", c, s, text); err != nil {
+			return err
+		}
+	}
+	if err := l.save(c, "image"); err != nil {
+		return err
+	}
+	c.add(piece{By: byPerson, Kind: kindMessage, Clear: goodbye})
+	if err := l.probe(ctx, imageProbes, provider, "image", c, s); err != nil {
+		return err
+	}
+	s.MaxOutput = providers[provider].probeOutput
+	for _, kind := range []struct {
+		label string
+		draw  func(n int) []byte
+	}{
+		{"same pixels, other bytes", func(n int) []byte { return drawing(drawn{note: n}) }},
+		{"another pixel each time", func(n int) []byte { return drawing(drawn{speck: 200 + n}) }},
+	} {
+		for i := range 20 {
+			changed := c.clone()
+			changed.Pieces[c.image()].Blob = kind.draw(i + 1)
+			if _, _, err := l.send(ctx, provider, model, fmt.Sprintf("%s/%d", kind.label, i+1), build(provider, changed, s)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// routing shows how often a request finds what another one cached, at a provider with many servers that each have a cache
+// of their own: first for requests that share a system prompt and end differently, by the size of what they share, then
+// for a conversation that grows, and last for requests that differ in their text and yet give the model the same prompt.
+func (l *lab) routing(ctx context.Context, model string) error {
+	provider := providerOf(model)
+	if provider != hetzner {
+		return errors.New("the routing experiment is for Hetzner's models")
+	}
+	s := settings{Model: model, MaxOutput: providers[provider].probeOutput}
+	for _, size := range []int{80, 150, 220, 260, 300, 340} {
+		c := newConversation(provider)
+		c.System = c.System[:strings.Index(c.System, "\nHouse rule")] + lines("House rule", size)
+		for i := range 8 {
+			ended := c.clone()
+			ended.add(piece{By: byPerson, Kind: kindMessage, Clear: fmt.Sprintf("Question %d: is the harbour open?", i+1)})
+			if _, _, err := l.send(ctx, provider, model, fmt.Sprintf("%d lines/%d", size, i+1), build(provider, ended, s)); err != nil {
+				return err
+			}
+		}
+	}
+
+	c := newConversation(provider)
+	for i := range 40 {
+		c.add(piece{By: byPerson, Kind: kindMessage, Clear: fmt.Sprintf("Note %d.", i+1) + lines("Note", 15)})
+		if _, _, err := l.send(ctx, provider, model, fmt.Sprintf("growing/%d", i+1), build(provider, c, s)); err != nil {
+			return err
+		}
+		c.add(piece{By: byAssistant, Provider: provider, Kind: kindMessage, Clear: fmt.Sprintf("Noted, %d.", i+1)})
+	}
+
+	c = newConversation(provider)
+	c.add(piece{By: byPerson, Kind: kindMessage, Clear: "What is on page 3 of the book tides?"})
+	thought := c.add(piece{By: byAssistant, Provider: provider, Kind: kindThought, Clear: "I need the page."})
+	call := c.add(piece{By: byAssistant, Provider: provider, Kind: kindToolCall, Name: toolName, Clear: `{"book": "tides", "page": 3}`})
+	c.add(piece{By: byAssistant, Kind: kindToolResult, Call: call.Key, Clear: readPage(call.Clear, 300)})
+	answered := c.add(piece{By: byAssistant, Provider: provider, Kind: kindMessage, Clear: "Seventeen boats."})
+	c.add(piece{By: byPerson, Kind: kindMessage, Clear: goodbye})
+	a, _, err := l.send(ctx, provider, model, "same prompt/unchanged", build(provider, c, s))
+	if err != nil {
+		return err
+	}
+	l.compare = a.Prompt
+	for _, where := range []struct {
+		label, key string
+		change     func(text, spaces string) string
+	}{
+		{"spaces around the thought", thought.Key, func(text, spaces string) string { return spaces + text }},
+		{"spaces in the arguments", call.Key, func(text, spaces string) string { return "{" + spaces + text[1:] }},
+		{"spaces after the answer", answered.Key, func(text, spaces string) string { return text + spaces }},
+	} {
+		for i := range 6 {
+			changed := c.clone()
+			for j := range changed.Pieces {
+				if p := &changed.Pieces[j]; p.Key == where.key {
+					p.Clear = where.change(p.Clear, strings.Repeat(" ", i+1))
+				}
+			}
+			if _, _, err := l.send(ctx, provider, model, fmt.Sprintf("same prompt/%s/%d", where.label, i+1), build(provider, changed, s)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// branch goes back to an earlier point of a conversation and goes on from there in another way, to see whether the cache is
+// read up to that point: first when the conversation was sent only as a whole, and then when it was also sent as it was at
+// that point, as an app does. The sizes are such that Hetzner's servers do not change between the requests.
+func (l *lab) branch(ctx context.Context, model string) error {
+	const steps, back = 10, 2
+	provider := providerOf(model)
+	if provider != hetzner {
+		return errors.New("the branch experiment is for Hetzner's models")
+	}
+	s := settings{Model: model, MaxOutput: providers[provider].probeOutput}
+	for _, history := range []string{"sent whole", "sent at the point too"} {
+		whole := newConversation(provider)
+		var point *conversation
+		for i := range steps {
+			whole.add(piece{By: byPerson, Kind: kindMessage, Clear: fmt.Sprintf("Note %d.", i+1) + lines("Note", 22)})
+			if i == steps-1-back {
+				point = whole.clone()
+			}
+			whole.add(piece{By: byAssistant, Provider: provider, Kind: kindMessage, Clear: fmt.Sprintf("Noted, %d.", i+1)})
+		}
+		whole.add(piece{By: byPerson, Kind: kindMessage, Clear: goodbye})
+		branch := func(way string) *conversation {
+			c := point.clone()
+			c.add(piece{By: byAssistant, Provider: provider, Kind: kindMessage, Clear: "Noted."})
+			c.add(piece{By: byPerson, Kind: kindMessage, Clear: "Let us go on in " + way + " from here."})
+			return c
+		}
+		type request struct {
+			label string
+			c     *conversation
+		}
+		var requests []request
+		if history == "sent at the point too" {
+			requests = append(requests, request{"the point", point})
+		}
+		requests = append(requests, request{"whole", whole}, request{"whole, again", whole}, request{"branch", branch("another way")}, request{"second branch", branch("a third way")})
+		for _, r := range requests {
+			if _, _, err := l.send(ctx, provider, model, history+"/"+r.label, build(provider, r.c, s)); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

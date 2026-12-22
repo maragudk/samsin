@@ -15,11 +15,11 @@ import (
 // probe is one change to how a finished conversation is sent again.
 type probe struct {
 	name string
-	// only limits the probe to one provider.
-	only string
-	// not leaves a provider out.
-	not string
-	// needs is how many pieces with opaque data the conversation must have.
+	// only limits the probe to some providers.
+	only []string
+	// not leaves providers out.
+	not []string
+	// needs is how many pieces with reasoning the conversation must have.
 	needs  int
 	change func(c *conversation, s *settings)
 	// rewrite changes the request after it is built.
@@ -56,11 +56,17 @@ func withoutReasoning(c *conversation, _ *settings) {
 	}
 }
 
-// opaque is where the provider's opaque data is: the indices of the pieces that carry it.
-func (c *conversation) opaque() []int {
+// applies is whether the probe is for a provider.
+func (p probe) applies(provider string) bool {
+	return (p.only == nil || slices.Contains(p.only, provider)) && !slices.Contains(p.not, provider)
+}
+
+// reasoning is where the provider's reasoning is: the indices of the pieces with opaque data, and of Hetzner's thoughts,
+// which are plain text.
+func (c *conversation) reasoning() []int {
 	var found []int
 	for i, p := range c.Pieces {
-		if p.Opaque != "" {
+		if p.Opaque != "" || p.Provider == hetzner && p.Kind == kindThought {
 			found = append(found, i)
 		}
 	}
@@ -110,11 +116,11 @@ var probes = []probe{
 	// Tool call IDs.
 	{name: "first ID changed", change: func(c *conversation, s *settings) { changeID(c, s, 0) }},
 	{name: "last ID changed", change: func(c *conversation, s *settings) { changeID(c, s, -1) }},
-	{name: "first ID changed, drop_block", only: anthropic, change: func(c *conversation, s *settings) { changeID(c, s, 0); s.OnMismatch = "drop_block" }},
+	{name: "first ID changed, drop_block", only: []string{anthropic}, change: func(c *conversation, s *settings) { changeID(c, s, 0); s.OnMismatch = "drop_block" }},
 	{name: "all IDs changed", change: func(c *conversation, s *settings) {
 		allIDs(c, s, func(_ int, p piece) string { return "other_" + p.Key })
 	}},
-	{name: "no IDs", only: google, change: func(_ *conversation, s *settings) { s.NoCallIDs = true }},
+	{name: "no IDs", only: []string{google, hetzner}, change: func(_ *conversation, s *settings) { s.NoCallIDs = true }},
 
 	// Leaving out reasoning.
 	{name: "no reasoning", change: withoutReasoning},
@@ -127,9 +133,9 @@ var probes = []probe{
 		withoutReasoning(c, s)
 		allIDs(c, s, func(n int, p piece) string { return strings.Repeat(fmt.Sprintf("%s_q%02d", p.Key[7:11], n), 8) })
 	}},
-	{name: "oldest reasoning left out", needs: 1, change: func(c *conversation, _ *settings) { withoutOne(c, c.opaque()[0]) }},
-	{name: "a middle reasoning left out", needs: 3, change: func(c *conversation, _ *settings) { withoutOne(c, c.opaque()[1]) }},
-	{name: "newest reasoning left out", needs: 1, change: func(c *conversation, _ *settings) { o := c.opaque(); withoutOne(c, o[len(o)-1]) }},
+	{name: "oldest reasoning left out", needs: 1, change: func(c *conversation, _ *settings) { withoutOne(c, c.reasoning()[0]) }},
+	{name: "a middle reasoning left out", needs: 3, change: func(c *conversation, _ *settings) { withoutOne(c, c.reasoning()[1]) }},
+	{name: "newest reasoning left out", needs: 1, change: func(c *conversation, _ *settings) { o := c.reasoning(); withoutOne(c, o[len(o)-1]) }},
 
 	// What must be identical.
 	{name: "arguments in another order", change: reorderArguments},
@@ -158,33 +164,78 @@ var probes = []probe{
 	// Two ways to say the same.
 	{name: "messages as plain strings", change: func(_ *conversation, s *settings) { s.ContentAsString = true }},
 	{name: "the person's two messages grouped the other way", change: func(_ *conversation, s *settings) { s.OtherGrouping = true }},
-	{name: "each result in its own message", not: openai, change: func(_ *conversation, s *settings) { s.SplitResults = true }},
-	{name: "result under another name", only: google, change: func(_ *conversation, s *settings) { s.ResultName = "result" }},
-	{name: "results as a list of texts", only: anthropic, change: func(_ *conversation, s *settings) { s.ResultAsBlocks = true }},
-	{name: "is_error: false given", only: anthropic, change: func(_ *conversation, s *settings) { s.ExplicitNotError = true }},
-	{name: "thought text emptied", only: anthropic, change: func(_ *conversation, s *settings) { s.NoThoughtText = true }},
-	{name: "own item IDs", only: openai, change: func(_ *conversation, s *settings) { s.ItemIDs = "own" }},
-	{name: "made-up item IDs", only: openai, change: func(_ *conversation, s *settings) { s.ItemIDs = "made-up" }},
-	{name: "phase left out", only: openai, change: func(_ *conversation, s *settings) { s.NoPhase = true }},
-	{name: "summary left out", only: openai, change: func(_ *conversation, s *settings) { s.NoSummary = true }},
-	{name: "readable thoughts sent too", only: google, change: func(_ *conversation, s *settings) { s.ThoughtSummaries = true }},
+	{name: "each result in its own message", not: []string{openai, hetzner}, change: func(_ *conversation, s *settings) { s.SplitResults = true }},
+	{name: "result under another name", only: []string{google}, change: func(_ *conversation, s *settings) { s.ResultName = "result" }},
+	{name: "results as a list of texts", only: []string{anthropic, hetzner}, change: func(_ *conversation, s *settings) { s.ResultAsBlocks = true }},
+	{name: "is_error: false given", only: []string{anthropic}, change: func(_ *conversation, s *settings) { s.ExplicitNotError = true }},
+	{name: "thought text emptied", only: []string{anthropic}, change: func(_ *conversation, s *settings) { s.NoThoughtText = true }},
+	{name: "own item IDs", only: []string{openai}, change: func(_ *conversation, s *settings) { s.ItemIDs = "own" }},
+	{name: "made-up item IDs", only: []string{openai}, change: func(_ *conversation, s *settings) { s.ItemIDs = "made-up" }},
+	{name: "phase left out", only: []string{openai}, change: func(_ *conversation, s *settings) { s.NoPhase = true }},
+	{name: "summary left out", only: []string{openai}, change: func(_ *conversation, s *settings) { s.NoSummary = true }},
+	{name: "thoughts under the other name", only: []string{hetzner}, change: func(_ *conversation, s *settings) { s.ThoughtName = "reasoning_content" }},
+	{name: "space added around first thought", only: []string{hetzner}, needs: 1, change: func(c *conversation, _ *settings) {
+		p := &c.Pieces[c.reasoning()[0]]
+		p.Clear = "\n" + p.Clear + " \n"
+	}},
+	{name: "space added after first answer", only: []string{hetzner}, change: func(c *conversation, _ *settings) {
+		for i := range c.Pieces {
+			if p := &c.Pieces[i]; p.Kind == kindMessage && p.By == byAssistant {
+				p.Clear += " "
+				return
+			}
+		}
+	}},
+	{name: "lower effort", only: []string{hetzner}, change: func(_ *conversation, s *settings) { s.Effort = "low" }},
+	{name: "readable thoughts sent too", only: []string{google}, change: func(_ *conversation, s *settings) { s.ThoughtSummaries = true }},
 
 	{name: "same again, at the end", change: func(*conversation, *settings) {}},
 }
 
+// imageProbes are for a conversation in which the person's second message is an image.
+var imageProbes = []probe{
+	{name: "same again", change: func(*conversation, *settings) {}},
+	{name: "same pixels, other PNG bytes", change: func(c *conversation, _ *settings) { c.Pieces[c.image()].Blob = drawing(drawn{compact: true}) }},
+	{name: "same pixels, as a GIF", change: func(c *conversation, _ *settings) {
+		p := &c.Pieces[c.image()]
+		p.Blob, p.MIME = drawing(drawn{gif: true}), "image/gif"
+	}},
+	{name: "one pixel changed", change: func(c *conversation, _ *settings) { c.Pieces[c.image()].Blob = drawing(drawn{speck: 5}) }},
+	{name: "another drawing", change: func(c *conversation, _ *settings) { c.Pieces[c.image()].Blob = drawing(drawn{boats: 2}) }},
+	{name: "a smaller drawing", change: func(c *conversation, _ *settings) { c.Pieces[c.image()].Blob = drawing(drawn{half: true}) }},
+	{name: "wrong MIME type", change: func(c *conversation, _ *settings) { c.Pieces[c.image()].MIME = "image/webp" }},
+	{name: "detail given", change: func(_ *conversation, s *settings) { s.ImageDetail = true }},
+	{name: "image left out", change: func(c *conversation, _ *settings) {
+		image := c.image()
+		c.remove(func(i int, _ piece) bool { return i == image })
+	}},
+	{name: "image after the text", change: func(c *conversation, _ *settings) {
+		i := c.image()
+		c.Pieces[i], c.Pieces[i+1] = c.Pieces[i+1], c.Pieces[i]
+	}},
+	{name: "image in a message of its own", change: func(_ *conversation, s *settings) { s.OtherGrouping = true }},
+	{name: "same again, at the end", change: func(*conversation, *settings) {}},
+}
+
+// image is where the conversation's first image is.
+func (c *conversation) image() int {
+	return slices.IndexFunc(c.Pieces, func(p piece) bool { return p.Blob != nil })
+}
+
 // probe sends c again and again, each time with one change. All share one cache, so a probe can read what an earlier one
 // wrote: compare it with the probes before it that start the same way, and not only with "same again".
-func (l *lab) probe(ctx context.Context, provider, where string, c *conversation, s settings, names ...string) error {
+func (l *lab) probe(ctx context.Context, list []probe, provider, where string, c *conversation, s settings, names ...string) error {
 	if s.Verbatim {
 		return errors.New("a conversation that is sent back verbatim cannot be probed: the changes would not reach the pieces")
 	}
 	s.MaxOutput = providers[provider].probeOutput
 	unchanged := build(provider, c, s)
-	for _, p := range probes {
-		if p.only != "" && p.only != provider || p.not == provider || len(names) > 0 && !slices.Contains(names, p.name) {
+	l.compare = nil
+	for _, p := range list {
+		if !p.applies(provider) || len(names) > 0 && !slices.Contains(names, p.name) {
 			continue
 		}
-		if len(c.opaque()) < p.needs {
+		if len(c.reasoning()) < p.needs {
 			fmt.Printf("%s/%s: skipped, too little reasoning in the conversation\n", where, p.name)
 			continue
 		}
@@ -199,9 +250,12 @@ func (l *lab) probe(ctx context.Context, provider, where string, c *conversation
 			fmt.Printf("%s/%s: skipped, it changes nothing here\n", where, p.name)
 			continue
 		}
-		_, e, err := l.send(ctx, provider, s.Model, where+"/"+p.name, body)
+		a, e, err := l.send(ctx, provider, s.Model, where+"/"+p.name, body)
 		if err != nil {
 			return err
+		}
+		if l.compare == nil {
+			l.compare = a.Prompt
 		}
 		if control && e.Status != http.StatusOK {
 			return fmt.Errorf("%s/%s: status %d without any change", where, p.name, e.Status)

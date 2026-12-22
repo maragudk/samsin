@@ -3,7 +3,9 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -27,6 +29,9 @@ type answer struct {
 	Pieces          []piece
 	Usage           usage
 	Transformations []string
+	// Prompt and Output are the tokens of the prompt, as the provider built it from the request, and of the answer.
+	// Only Hetzner gives them.
+	Prompt, Output []int
 }
 
 // The parse functions take the pieces out of a response with status 200. They fail on content they do not know, so that
@@ -226,4 +231,74 @@ func parseGoogleStream(body []byte) (answer, error) {
 		}
 	}
 	return whole, nil
+}
+
+func parseHetzner(body []byte) (answer, error) {
+	var res struct {
+		ID      string
+		Prompt  []int `json:"prompt_token_ids"`
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+			Message      json.RawMessage
+			Tokens       []int `json:"token_ids"`
+		}
+		Usage struct {
+			Input       int `json:"prompt_tokens"`
+			InputDetail struct {
+				Read  int `json:"cached_tokens"`
+				Write int `json:"created_cache_tokens"`
+			} `json:"prompt_tokens_details"`
+			Output       int `json:"completion_tokens"`
+			OutputDetail struct {
+				Reasoning int `json:"reasoning_tokens"`
+			} `json:"completion_tokens_details"`
+		}
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return answer{}, err
+	}
+	if len(res.Choices) != 1 {
+		return answer{}, fmt.Errorf("%d answers, want 1", len(res.Choices))
+	}
+	choice := res.Choices[0]
+	a := answer{ID: res.ID, Stop: choice.FinishReason, Prompt: res.Prompt, Output: choice.Tokens, Usage: usage{
+		Input: res.Usage.Input, Read: res.Usage.InputDetail.Read, Write: res.Usage.InputDetail.Write,
+		Output: res.Usage.Output, Reasoning: res.Usage.OutputDetail.Reasoning,
+	}}
+
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(choice.Message, &members); err != nil {
+		return answer{}, err
+	}
+	for name, value := range members {
+		if string(value) != "null" && !slices.Contains([]string{"role", "content", "reasoning", "tool_calls"}, name) {
+			return answer{}, fmt.Errorf("unknown content: %s: %s", name, value)
+		}
+	}
+	var message struct {
+		Content, Reasoning string
+		Calls              []struct {
+			ID, Type string
+			Function struct{ Name, Arguments string }
+		} `json:"tool_calls"`
+	}
+	if err := json.Unmarshal(choice.Message, &message); err != nil {
+		return answer{}, err
+	}
+	if message.Reasoning != "" {
+		a.Pieces = append(a.Pieces, piece{By: byAssistant, Provider: hetzner, Kind: kindThought, Clear: message.Reasoning})
+	}
+	if message.Content != "" {
+		a.Pieces = append(a.Pieces, piece{By: byAssistant, Provider: hetzner, Kind: kindMessage, Clear: message.Content})
+	}
+	for _, call := range message.Calls {
+		if call.Type != "function" {
+			return answer{}, errors.New("unknown kind of tool call: " + call.Type)
+		}
+		a.Pieces = append(a.Pieces, piece{By: byAssistant, Provider: hetzner, Kind: kindToolCall, Name: call.Function.Name, Clear: call.Function.Arguments, ProviderID: call.ID})
+	}
+	if len(a.Pieces) > 0 {
+		a.Pieces[0].Original = choice.Message
+	}
+	return a, nil
 }

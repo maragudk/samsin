@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"maragu.dev/is"
@@ -21,6 +22,25 @@ func TestReorderArguments(t *testing.T) {
 	}
 }
 
+func TestImageProbes(t *testing.T) {
+	for _, p := range imageProbes {
+		t.Run("should change the request, and leave the conversation alone: "+p.name, func(t *testing.T) {
+			c := &conversation{}
+			c.add(piece{By: byPerson, Kind: kindMessage, Clear: "Good morning!"})
+			c.add(piece{By: byPerson, Kind: kindMessage, MIME: "image/png", Blob: drawing(drawn{})})
+			c.add(piece{By: byPerson, Kind: kindMessage, Clear: "What is it?"})
+			s := settings{Model: "m", MaxOutput: 9}
+			before := build(hetzner, c, s)
+
+			changed, changedSettings := c.clone(), s
+			p.change(changed, &changedSettings)
+
+			is.Equal(t, before, build(hetzner, c, s))
+			is.Equal(t, strings.HasPrefix(p.name, "same again"), before == build(hetzner, changed, changedSettings))
+		})
+	}
+}
+
 func TestProbes(t *testing.T) {
 	// Google has only one way to write a message.
 	unchanged := map[string]string{google: "messages as plain strings"}
@@ -34,7 +54,10 @@ func TestProbes(t *testing.T) {
 				// Google's opaque data never comes on a thought.
 				c.Pieces[1].Opaque = ""
 			}
-			if p.only != "" && p.only != provider || p.not == provider || len(c.opaque()) < p.needs {
+			if provider == hetzner {
+				c.Pieces[1].Opaque = ""
+			}
+			if !p.applies(provider) || len(c.reasoning()) < p.needs {
 				continue
 			}
 			t.Run("should change the request, and leave the conversation alone: "+provider+", "+p.name, func(t *testing.T) {

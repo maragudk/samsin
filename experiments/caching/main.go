@@ -32,6 +32,7 @@ func start(ctx context.Context) error {
 	wait := flag.Duration("wait", 6*time.Minute, "how long the lifetime experiment waits")
 	arms := flag.String("arms", "verbatim,own,made-up", "the ways of building a request that the conversation experiment compares")
 	probe := flag.Bool("probe", true, "send the finished conversation again with one change at a time, in the conversation experiment")
+	times := flag.Int("times", 6, "how many times the rethink and recall experiments ask")
 	env := flag.String("env", ".env", "the file with the API keys")
 	out := flag.String("out", "", "the directory to write requests, responses, and results to; keep it outside the repository")
 	budget := flag.Float64("budget", 20, "stop when this many US dollars are spent, counting earlier runs with the same -out")
@@ -60,6 +61,8 @@ func start(ctx context.Context) error {
 	}
 	// The random end keeps apart runs that start in the same second.
 	l.group = fmt.Sprintf("%s-%s-%s-%s", *experiment, *model, time.Now().UTC().Format("20060102T150405"), rand.Text()[:4])
+	// A model's name can hold a slash.
+	l.group = strings.ReplaceAll(l.group, "/", "_")
 	fmt.Println("##", l.group)
 
 	switch *experiment {
@@ -80,7 +83,15 @@ func start(ctx context.Context) error {
 	case "order":
 		err = l.order(ctx, *model)
 	case "rethink":
-		err = l.rethink(ctx, *model)
+		err = l.rethink(ctx, *model, *times)
+	case "recall":
+		err = l.recall(ctx, *model, *times)
+	case "image":
+		err = l.image(ctx, *model)
+	case "branch":
+		err = l.branch(ctx, *model)
+	case "routing":
+		err = l.routing(ctx, *model)
 	default:
 		return fmt.Errorf("unknown experiment %q", *experiment)
 	}
@@ -157,7 +168,7 @@ func (l *lab) conversation(ctx context.Context, model string, arms []string, pro
 		s.Model, s.MaxOutput = model, maxOutput
 		c := newConversation(provider)
 		c.add(piece{By: byPerson, Kind: kindMessage, Clear: greeting})
-		l.step = 0
+		l.step, l.compare = 0, nil
 		var loop *conversation
 		for turn, text := range userTurns {
 			if err := l.talk(ctx, provider, arm, c, s, text); err != nil {
@@ -181,11 +192,11 @@ func (l *lab) conversation(ctx context.Context, model string, arms []string, pro
 		}
 
 		c.add(piece{By: byPerson, Kind: kindMessage, Clear: goodbye})
-		if err := l.probe(ctx, provider, "end", c, s); err != nil {
+		if err := l.probe(ctx, probes, provider, "end", c, s); err != nil {
 			return err
 		}
-		if err := l.probe(ctx, provider, "open turn", loop, s, "same again", "first ID changed", "last ID changed", "all IDs changed", "no IDs", "no reasoning",
-			"oldest reasoning left out", "newest reasoning left out", "arguments in another order", "own item IDs", "made-up item IDs"); err != nil {
+		if err := l.probe(ctx, probes, provider, "open turn", loop, s, "same again", "first ID changed", "last ID changed", "all IDs changed", "no IDs", "no reasoning",
+			"oldest reasoning left out", "newest reasoning left out", "arguments in another order", "own item IDs", "made-up item IDs", "same again, at the end"); err != nil {
 			return err
 		}
 	}

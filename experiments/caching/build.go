@@ -1,6 +1,9 @@
 package main
 
-import "cmp"
+import (
+	"cmp"
+	"encoding/base64"
+)
 
 const toolName = "read_page"
 
@@ -222,5 +225,107 @@ func buildGoogle(c *conversation, s settings) raw {
 		"tools", arr(obj("functionDeclarations", arr(obj("name", str(toolName), "description", str(c.ToolDescription), "parameters", toolSchema(""))))),
 		"generationConfig", obj("maxOutputTokens", num(s.MaxOutput), "thinkingConfig", obj("thinkingLevel", str("medium"), "includeThoughts", raw("true"))),
 		"contents", arr(contents...),
+	)
+}
+
+// buildHetzner builds a request to the Chat Completions API. A message by the assistant holds at most one thought, one
+// text, and then calls, so pieces in another order start another message.
+func buildHetzner(c *conversation, s settings) raw {
+	thoughtName := cmp.Or(s.ThoughtName, "reasoning")
+	callID := func(call piece) raw {
+		if s.NoCallIDs {
+			return ""
+		}
+		return str(s.callID(call))
+	}
+	text := func(p piece) raw { return obj("type", str("text"), "text", str(p.Clear)) }
+
+	messages := []raw{obj("role", str("system"), "content", str(c.System))}
+	for _, group := range c.groups() {
+		switch {
+		case group[0].By == byPerson:
+			var contents []raw
+			for _, p := range group {
+				if p.Blob == nil {
+					contents = append(contents, text(p))
+					continue
+				}
+				var detail raw
+				if s.ImageDetail {
+					detail = str("high")
+				}
+				url := str("data:" + p.MIME + ";base64," + base64.StdEncoding.EncodeToString(p.Blob))
+				contents = append(contents, obj("type", str("image_url"), "image_url", obj("url", url, "detail", detail)))
+			}
+			switch {
+			case s.ContentAsString && len(group) == 1 && group[0].Blob == nil:
+				messages = append(messages, obj("role", str("user"), "content", str(group[0].Clear)))
+			case s.OtherGrouping:
+				for _, content := range contents {
+					messages = append(messages, obj("role", str("user"), "content", arr(content)))
+				}
+			default:
+				messages = append(messages, obj("role", str("user"), "content", arr(contents...)))
+			}
+
+		case group[0].Kind == kindToolResult:
+			for _, p := range group {
+				content := str(p.Clear)
+				if s.ResultAsBlocks {
+					content = arr(text(p))
+				}
+				messages = append(messages, obj("role", str("tool"), "tool_call_id", callID(c.byKey(p.Call)), "content", content))
+			}
+
+		default:
+			var thought, content, calls raw
+			var callList []raw
+			flush := func() {
+				if len(callList) > 0 {
+					calls = arr(callList...)
+				}
+				if thought != "" || content != "" || calls != "" {
+					messages = append(messages, obj("role", str("assistant"), thoughtName, thought, "content", content, "tool_calls", calls))
+				}
+				thought, content, calls, callList = "", "", "", nil
+			}
+			for _, p := range group {
+				if s.Verbatim && p.Provider == hetzner {
+					if p.Original != nil {
+						flush()
+						messages = append(messages, raw(p.Original))
+					}
+					continue
+				}
+				switch p.Kind {
+				case kindThought:
+					if p.Provider != hetzner {
+						continue
+					}
+					if thought != "" || content != "" || len(callList) > 0 {
+						flush()
+					}
+					thought = str(p.Clear)
+				case kindMessage:
+					if content != "" || len(callList) > 0 {
+						flush()
+					}
+					content = str(p.Clear)
+				case kindToolCall:
+					callList = append(callList, obj("id", callID(p), "type", str("function"), "function", obj("name", str(p.Name), "arguments", str(p.Clear))))
+				}
+			}
+			flush()
+		}
+	}
+
+	return obj(
+		"model", str(s.Model),
+		"max_tokens", num(s.MaxOutput),
+		"reasoning_effort", str(cmp.Or(s.Effort, "high")),
+		// This adds the tokens of the prompt and the answer to the response. It does not change what the model gets.
+		"return_token_ids", raw("true"),
+		"tools", arr(obj("type", str("function"), "function", obj("name", str(toolName), "description", str(c.ToolDescription), "parameters", toolSchema("")))),
+		"messages", arr(messages...),
 	)
 }
