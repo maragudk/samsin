@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func main() {
@@ -70,7 +71,8 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		l.group = "raw"
+		// A group of its own for each run, so that one run's files do not replace another's.
+		l.group = "raw-" + time.Now().UTC().Format("150405")
 		_, e, err := l.send(ctx, modelNames[0], filepath.Base(*body), raw(data))
 		fmt.Println(e.File + ".res.json")
 		if err != nil {
