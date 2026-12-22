@@ -1,17 +1,18 @@
 # Servers of our own at Modal
 
-Two open-weight models, each served by vLLM on a GPU that we rent from [Modal](https://modal.com) by the second. The experiments in [../caching](../caching) send their requests to them. Their findings are in [docs/research/prompt-caching-experiments-2026-12-22.md](../../docs/research/prompt-caching-experiments-2026-12-22.md).
+Three open-weight models, each served by vLLM on a GPU that we rent from [Modal](https://modal.com) by the second. The experiments in [../caching](../caching) send their requests to them. Their findings are in [docs/research/prompt-caching-experiments-2026-12-22.md](../../docs/research/prompt-caching-experiments-2026-12-22.md).
 
-A running server costs real money, about 2.10 US dollars an hour. An idle one stops by itself after two minutes.
+A running server costs real money, 2.10 to 2.80 US dollars an hour. It stops by itself about two minutes after its last request came in.
 
 ## What is here
 
-| File | Modal app, and its volume | Model |
-|---|---|---|
-| `gemma4.py` | `samsin-gemma4` | `google/gemma-4-12B-it` |
-| `inkling2_mini.py` | `samsin-inkling2-mini` | `thinkingmachines/Inkling-2-Mini` |
+| File | Modal app, and its volume | Model | GPU | US dollars an hour, for the GPU |
+|---|---|---|---|---|
+| `gemma4.py` | `samsin-gemma4` | `google/gemma-4-12B-it` | L40S, 48 GB | 1.99 |
+| `gemma4_26b.py` | `samsin-gemma4-26b` | `google/gemma-4-26B-A4B-it` | A100, 80 GB | 2.69 |
+| `inkling2_mini.py` | `samsin-inkling2-mini` | `thinkingmachines/Inkling-2-Mini` | L40S, 48 GB | 1.99 |
 
-Each file is a Modal app of its own, with a volume of the same name for the weights and for what vLLM compiles. Both use the image of vLLM 0.35.0, pinned by its digest, on one L40S GPU with 48 GB of memory. Each file pins the revision of its model. The image for Gemma 4 also has the packages that vLLM needs to take sound.
+Each file is a Modal app of its own, with a volume of the same name for the weights and for what vLLM compiles. All three use the image of vLLM 0.35.0, pinned by its digest, on one GPU. Each file pins the revision of its model. The weights of Gemma 4 26B A4B are 52 GB, more than an L40S holds, so it runs on an A100 with 80 GB. The image for Gemma 4 12B also has the packages that vLLM needs to take sound; the other two models take none.
 
 The servers speak the OpenAI Chat Completions API, at `/v1/chat/completions`. They take prompts of up to 65,536 tokens, return the model's thoughts apart from its answer, and report what they read from the prompt cache.
 
@@ -20,7 +21,7 @@ The servers speak the OpenAI Chat Completions API, at `/v1/chat/completions`. Th
 - The `modal` command, logged in to the workspace `maragu`.
 - A proxy token, to send requests. See below.
 
-Neither model needs a Hugging Face token.
+None of the models needs a Hugging Face token.
 
 ## How to deploy
 
@@ -31,7 +32,9 @@ modal run experiments/modal/gemma4.py::download
 modal deploy experiments/modal/gemma4.py
 ```
 
-The first command puts the weights in the volume. It runs on a machine without a GPU, takes about two minutes, and is needed once. The second deploys the server and prints its address. Do the same with `inkling2_mini.py`.
+The first command puts the weights in the volume. It runs on a machine without a GPU, takes two to five minutes, and is needed once. The second deploys the server and prints its address. Do the same with `gemma4_26b.py` and `inkling2_mini.py`.
+
+In `gemma4_26b.py` the download ends with `volume.commit()`. Without it the app can stop before the largest file, of 50 GB, is in the volume. The server then fails to start, about once a minute for as long as requests come in.
 
 Deploying starts no GPU. A container starts with the first request.
 
@@ -57,11 +60,12 @@ A request carries the ID, a dot, and the secret:
 Authorization: Bearer <token ID>.<secret>
 ```
 
-The caching experiments read the token and the two addresses from `.env` in the repository root, which git ignores:
+The caching experiments read the token and the three addresses from `.env` in the repository root, which git ignores:
 
 ```
 MODAL_SAMSIN_TOKEN=<token ID>.<secret>
 MODAL_GEMMA4_URL=https://<address that deploy printed>
+MODAL_GEMMA4_26B_URL=https://<address that deploy printed>
 MODAL_INKLING2_MINI_URL=https://<address that deploy printed>
 ```
 
@@ -71,7 +75,11 @@ To a request with no token, or a wrong one, the proxy itself answers 401, `{"err
 
 ## Starting and stopping
 
-A server scales to zero. With no requests for two minutes its container stops, and the next request starts a new one, which takes about two minutes. There is one container at most. Add no setting that keeps one warm.
+A server scales to zero. Two minutes after the last request came in, its container stops, and the next request starts a new one. There is one container at most. Add no setting that keeps one warm.
+
+A start took 76 to 138 seconds for Gemma 4 12B and Inkling 2 Mini, and 96 to 219 seconds for Gemma 4 26B A4B.
+
+Modal counts the two minutes from the moment a request comes in, also while the server is still answering it. An answer that takes longer, with no other request coming in, is lost: the container stops, and the client gets a 502 between 127 and 171 seconds after it asked. `gemma4_26b.py` therefore sets `exit_grace_period` to five minutes, so that a stopping container first finishes what it is answering. That worked for answers that took up to 234 seconds. The end of an answer of 145 kB, 34,000 tokens, was still lost. `gemma4.py` and `inkling2_mini.py` do not set it. Gemma 4 12B writes about 26 tokens a second, so a long answer takes it up to four minutes, and 13 tries at one were lost in one run of the experiments.
 
 While a container starts, a request gets a 503 at once. Modal does not hold it. The client must ask again every couple of seconds until the server answers, as the caching experiments do.
 
@@ -85,7 +93,7 @@ This shows what runs. An empty list means that nothing costs GPU money.
 
 ## What it costs
 
-The L40S costs 1.99 US dollars an hour, and about 2.10 with the processor and the memory. Modal charges for the time a container runs: the start and the two idle minutes at the end count, and time scaled to zero does not.
+The L40S costs 1.99 US dollars an hour, and about 2.10 with the processor and the memory. The A100 with 80 GB costs 2.69, and about 2.80. Modal charges for the time a container runs: the start and the two idle minutes at the end count, and time scaled to zero does not.
 
 ```sh
 modal billing report --for today -r h --show-resources
@@ -95,10 +103,11 @@ modal billing report --for today -r h --show-resources
 
 ```sh
 modal server logs samsin-gemma4/Server
+modal server logs samsin-gemma4-26b/Server
 modal server logs samsin-inkling2-mini/Server
 ```
 
-vLLM logs no prompts by default, and nothing in the two files turns that on.
+vLLM logs no prompts by default, and nothing in the three files turns that on.
 
 ## Changing a server
 
@@ -110,11 +119,13 @@ Stop the apps, delete the volumes, and delete the token:
 
 ```sh
 modal app stop samsin-gemma4
+modal app stop samsin-gemma4-26b
 modal app stop samsin-inkling2-mini
 modal volume delete samsin-gemma4
+modal volume delete samsin-gemma4-26b
 modal volume delete samsin-inkling2-mini
 modal workspace proxy-tokens list
 modal workspace proxy-tokens delete <token ID of samsin-experiments>
 ```
 
-Then remove the three lines from `.env`.
+Then remove the four lines from `.env`.
