@@ -16,7 +16,10 @@ func TestFinish(t *testing.T) {
 		expected string
 	}{
 		{"the right number", answer{Stop: "stop", Pieces: message("It costs 544 shells.")}, finishRight},
-		{"another number", answer{Stop: "stop", Pieces: message("It costs 1,544 shells.")}, finishWrong},
+		{"the right number, last in the sentence", answer{Stop: "stop", Pieces: message("The price in shells is **544**.")}, finishRight},
+		{"a number that ends the same", answer{Stop: "stop", Pieces: message("It costs 1,544 shells.")}, finishWrong},
+		{"a number that begins the same", answer{Stop: "stop", Pieces: message("It costs 544,000 shells.")}, finishWrong},
+		{"a number with a fraction", answer{Stop: "stop", Pieces: message("It costs 544.50 shells.")}, finishWrong},
 		{"another tool call", answer{Stop: "tool_calls", Pieces: []piece{{Kind: kindMessage, Clear: "544"}, {Kind: kindToolCall}}}, finishCall},
 		{"the right number, cut off after it", answer{Stop: "length", Pieces: message("It costs 544 shells, but")}, finishCut},
 		{"a thought only", answer{Stop: "stop", Pieces: message("")[:1]}, finishWrong},

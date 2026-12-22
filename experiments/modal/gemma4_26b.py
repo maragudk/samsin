@@ -45,7 +45,7 @@ def download():
 # and none when idle.
 @app.server(
     image=image,
-    # The weights are 52 GB, unquantized, and the L40S has 48.
+    # The weights are 52 GB, unquantized.
     gpu="A100-80GB",
     volumes={"/volume": volume},
     port=PORT,
@@ -53,8 +53,8 @@ def download():
     min_containers=0,
     max_containers=1,
     scaledown_window=2 * 60,
-    # Modal counts the idle time from the last request that came in, also while the server still answers it. This lets the
-    # server finish before it stops, and is as long as the caching experiments wait for an answer.
+    # Modal counts the idle time from the last request that came in, also while the server still answers it. This gives the
+    # server time to finish a long answer before it stops.
     exit_grace_period=5 * 60,
     startup_timeout=20 * 60,
     # The container needs nothing else at Modal, and only the weights it has.

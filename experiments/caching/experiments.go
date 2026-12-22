@@ -332,11 +332,15 @@ func (l *lab) rethink(ctx context.Context, models []string, times int) error {
 				return fmt.Errorf("%s: refused, or without the reasoning that was sent", e.Label)
 			}
 			output += a.Usage.Output
-			reasoning += a.Usage.Reasoning
-			finishes[finish(provider, a)]++
+			how := finish(provider, a)
+			finishes[how]++
+			// A server can report no thought tokens for an answer that is cut off while it thinks.
+			if how != finishCut {
+				reasoning += a.Usage.Reasoning
+			}
 		}
-		fmt.Printf("  %s reasoning: %d output tokens on average, %d of them thought; of %d answers %d right, %d wrong, %d more tool calls, and %d cut off\n",
-			version.label, output/times, reasoning/times, times, finishes[finishRight], finishes[finishWrong], finishes[finishCall], finishes[finishCut])
+		fmt.Printf("  %s reasoning: %d output tokens on average, and %d thought tokens in those not cut off; of %d answers %d right, %d wrong, %d more tool calls, and %d cut off\n",
+			version.label, output/times, reasoning/max(1, times-finishes[finishCut]), times, finishes[finishRight], finishes[finishWrong], finishes[finishCall], finishes[finishCut])
 	}
 	return nil
 }
@@ -350,10 +354,7 @@ const (
 	finishCut = "cut off"
 )
 
-// ropePrice is 17 boats with 4 frayed ropes each, at 8 shells a rope.
-var ropePrice = regexp.MustCompile(`(^|[^0-9.,])544([^0-9]|$)`)
-
-// finish is how an answer finishes the turn that asks for the price of the ropes. An answer without a message is wrong.
+// finish is how an answer finishes the turn that asks for the price of the ropes. An answer that is done and says nothing is wrong.
 func finish(provider string, a answer) string {
 	if a.Stop == providers[provider].capped {
 		return finishCut
@@ -361,10 +362,12 @@ func finish(provider string, a answer) string {
 	if len(a.Pieces) == 0 {
 		return finishWrong
 	}
+	// The price is 17 boats with 4 frayed ropes each, at 8 shells a rope.
+	price := regexp.MustCompile(`(^|[^0-9.,])544[.,]*([^0-9.,]|$)`)
 	switch last := a.Pieces[len(a.Pieces)-1]; {
 	case last.Kind == kindToolCall:
 		return finishCall
-	case last.Kind == kindMessage && ropePrice.MatchString(last.Clear):
+	case last.Kind == kindMessage && price.MatchString(last.Clear):
 		return finishRight
 	default:
 		return finishWrong
