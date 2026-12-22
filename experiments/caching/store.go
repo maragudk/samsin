@@ -31,7 +31,7 @@ type piece struct {
 	Call     string `json:"call,omitempty"`
 	Clear    string `json:"clear,omitempty"`
 	Opaque   string `json:"opaque,omitempty"`
-	// Blob is the content of a message that is an image instead of text, and MIME its type.
+	// Blob is the content of a message that is an image or a sound instead of text, and MIME its type.
 	Blob []byte `json:"blob,omitempty"`
 	MIME string `json:"mime,omitempty"`
 
@@ -44,7 +44,7 @@ type piece struct {
 	ProviderID string `json:"providerID,omitempty"`
 	// ItemID is OpenAI's ID for the item itself, next to the call ID.
 	ItemID string `json:"itemID,omitempty"`
-	// Original is the piece exactly as the provider sent it. Hetzner sends all pieces of an answer in one message,
+	// Original is the piece exactly as the provider sent it. Hetzner and Modal send all pieces of an answer in one message,
 	// which is on the first of them.
 	Original json.RawMessage `json:"original,omitempty"`
 }

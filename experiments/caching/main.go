@@ -31,10 +31,11 @@ func start(ctx context.Context) error {
 	model := flag.String("model", "", "the model to run it with, or several with commas between for switch, handover, rethink, and across")
 	rebuild := flag.String("rebuild", "experiments/caching/rebuild.py", "the second builder, for the builders experiment")
 	wait := flag.Duration("wait", 6*time.Minute, "how long the lifetime experiment waits")
-	arms := flag.String("arms", "verbatim,own,made-up", "the ways of building a request that the conversation experiment compares")
+	arms := flag.String("arms", "verbatim,own,made-up", "the ways of building a request that the conversation experiment compares; there is also keep-thoughts, for models on servers of our own")
 	probe := flag.Bool("probe", true, "send the finished conversation again with one change at a time, in the conversation experiment")
 	times := flag.Int("times", 6, "how many times the rethink, recall, and across experiments ask")
-	thoughts := flag.String("thoughts", thoughtsAsReasoning, "how the switch experiment sends a Hetzner model the thoughts of another one: reasoning, left-out, or text")
+	thoughts := flag.String("thoughts", thoughtsAsReasoning, "how the switch experiment sends a model the plain thoughts of another one: reasoning, left-out, or text")
+	audio := flag.String("audio", "testdata/media/boats.wav", "the WAV file for the audio experiment")
 	env := flag.String("env", ".env", "the file with the API keys")
 	out := flag.String("out", "", "the directory to write requests, responses, and results to; keep it outside the repository")
 	budget := flag.Float64("budget", 20, "stop when this many US dollars are spent, counting earlier runs with the same -out")
@@ -106,6 +107,8 @@ func start(ctx context.Context) error {
 		err = l.across(ctx, names, *times)
 	case "image":
 		err = l.image(ctx, *model)
+	case "audio":
+		err = l.audio(ctx, *model, *audio)
 	case "branch":
 		err = l.branch(ctx, *model)
 	case "routing":
@@ -172,10 +175,15 @@ func (l *lab) conversation(ctx context.Context, model string, arms []string, pro
 		"own": {OwnIDs: true},
 		// made-up sends the least, with made-up tool call IDs from the first replay on.
 		"made-up": {},
+		// keep-thoughts is made-up, and asks for the thoughts of finished turns to be kept.
+		"keep-thoughts": {KeepThoughts: true},
 	}
 	for _, arm := range arms {
 		if _, ok := known[arm]; !ok {
 			return fmt.Errorf("unknown arm %q", arm)
+		}
+		if arm == "keep-thoughts" && provider != modal {
+			return errors.New("the keep-thoughts arm is for models on servers of our own")
 		}
 	}
 	if probe && arms[len(arms)-1] == "verbatim" {
@@ -215,8 +223,8 @@ func (l *lab) conversation(ctx context.Context, model string, arms []string, pro
 		}
 		names := []string{"same again", "first ID changed", "last ID changed", "all IDs changed", "no IDs", "no reasoning",
 			"oldest reasoning left out", "newest reasoning left out", "arguments in another order", "own item IDs", "made-up item IDs"}
-		if provider == hetzner {
-			// Its requests can change servers in between, so a second look at the unchanged conversation is needed.
+		if plainThoughts(provider) {
+			// Requests to Hetzner can change servers in between, so a second look at the unchanged conversation is needed.
 			names = append(names, "same again, at the end")
 		}
 		if err := l.probe(ctx, probes, provider, "open turn", loop, s, names...); err != nil {

@@ -24,10 +24,10 @@ func TestCheckStop(t *testing.T) {
 
 func TestModels(t *testing.T) {
 	for name, m := range models {
-		t.Run("should have a provider and prices for "+name, func(t *testing.T) {
+		t.Run("should have a provider, and prices or a price for the hour and an address, for "+name, func(t *testing.T) {
 			_, ok := providers[m.provider]
 			is.True(t, ok)
-			is.True(t, m.input > 0 && m.read > 0 && m.write > 0 && m.output > 0)
+			is.True(t, m.input > 0 && m.read > 0 && m.write > 0 && m.output > 0 || m.perHour > 0 && m.urlName != "")
 		})
 	}
 }

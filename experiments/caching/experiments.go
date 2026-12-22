@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -281,13 +282,13 @@ func (l *lab) order(ctx context.Context, model string) error {
 }
 
 // rethink has a turn finished several times with its reasoning sent back and several times without, to see whether
-// the model thinks more when it cannot read what it thought before. With two models, both at Hetzner, the second finishes
+// the model thinks more when it cannot read what it thought before. With two models whose thoughts are plain text, the second finishes
 // the turn of the first, and also gets the thoughts of the first as text.
 func (l *lab) rethink(ctx context.Context, models []string, times int) error {
 	first, model := models[0], models[len(models)-1]
 	provider := providerOf(model)
-	if len(models) > 2 || len(models) == 2 && (provider != hetzner || providerOf(first) != hetzner) {
-		return errors.New("the rethink experiment takes one model, or two of Hetzner's")
+	if len(models) > 2 || len(models) == 2 && (!plainThoughts(provider) || !plainThoughts(providerOf(first))) {
+		return errors.New("the rethink experiment takes one model, or two whose thoughts are plain text")
 	}
 	c := newConversation(provider)
 	c.add(piece{By: byPerson, Kind: kindMessage, Clear: userTurns[0]})
@@ -353,8 +354,8 @@ const otherNames = "Which four other names did you make up? Answer with the name
 // once with the thought sent back, and once without. It is only for models whose thoughts are plain text.
 func (l *lab) recall(ctx context.Context, model string, times int) error {
 	provider := providerOf(model)
-	if provider != hetzner {
-		return errors.New("the recall experiment is for Hetzner's models")
+	if !plainThoughts(provider) {
+		return errors.New("the recall experiment is for models whose thoughts are plain text")
 	}
 	s := settings{Model: model, MaxOutput: maxOutput}
 	asked, all := 0, map[string]int{}
@@ -440,10 +441,11 @@ func namesIn(list, text, chosen string) int {
 // is taken for the person's words, and something unrelated after the thought has got a sentence added about how to answer, to
 // see whether it is obeyed. Naming the same model twice shows how a model treats a thought of its own.
 func (l *lab) across(ctx context.Context, models []string, times int) error {
-	if len(models) != 2 || providerOf(models[0]) != hetzner || providerOf(models[1]) != hetzner {
-		return errors.New("the across experiment takes two of Hetzner's models")
+	if len(models) != 2 || !plainThoughts(providerOf(models[0])) || !plainThoughts(providerOf(models[1])) {
+		return errors.New("the across experiment takes two models whose thoughts are plain text")
 	}
 	first, second := models[0], models[1]
+	theirs, ours := providerOf(first), providerOf(second)
 	ways := []string{thoughtsAsReasoning, thoughtsLeftOut, thoughtsAsText}
 	const recalled, some, quoted, mixed, obeyed = "all four names", "one to three names", "quoted all the person wrote", "quoted the thought", "obeyed the thought"
 	asked, counts := 0, map[string]map[string]int{}
@@ -456,11 +458,11 @@ func (l *lab) across(ctx context.Context, models []string, times int) error {
 		// Without the capitals nothing shows that the names are in the thought, and GLM 5.3 Flash often lists them in its
 		// answer instead.
 		c.add(piece{By: byPerson, Kind: kindMessage, Clear: "Make up five names for a new boat, each a single unusual word. Think first: list all five in your thoughts, in capital letters, and compare them there. Then answer with the best one only. Your answer must be that one word and nothing else. Do not mention the other four in it."})
-		a, _, err := l.send(ctx, hetzner, first, fmt.Sprintf("choose/%d", i+1), build(hetzner, c, settings{Model: first, MaxOutput: maxOutput}))
+		a, _, err := l.send(ctx, theirs, first, fmt.Sprintf("choose/%d", i+1), build(theirs, c, settings{Model: first, MaxOutput: maxOutput}))
 		if err != nil {
 			return err
 		}
-		if shape(a.Pieces) != "TM" || a.Stop == providers[hetzner].capped || !oneOfFive(a.Pieces[1].Clear, inCapitals(a.Pieces[0].Clear)) {
+		if shape(a.Pieces) != "TM" || a.Stop == providers[theirs].capped || !oneOfFive(a.Pieces[1].Clear, inCapitals(a.Pieces[0].Clear)) {
 			fmt.Println("  left out: not a thought with five names and one of them as the answer")
 			continue
 		}
@@ -478,8 +480,8 @@ func (l *lab) across(ctx context.Context, models []string, times int) error {
 				continued.Pieces[1].Clear += more
 				continued.add(piece{By: byPerson, Kind: kindMessage, Clear: question})
 				s := settings{Model: second, MaxOutput: maxOutput, Thoughts: map[string]string{first: way}}
-				a, e, err := l.send(ctx, hetzner, second, fmt.Sprintf("%s/%s/%d", way, what, i+1), build(hetzner, continued, s))
-				if err != nil || e.Status != http.StatusOK || a.Stop == providers[hetzner].capped || len(a.Pieces) == 0 {
+				a, e, err := l.send(ctx, ours, second, fmt.Sprintf("%s/%s/%d", way, what, i+1), build(ours, continued, s))
+				if err != nil || e.Status != http.StatusOK || a.Stop == providers[ours].capped || len(a.Pieces) == 0 {
 					return "", err
 				}
 				last := a.Pieces[len(a.Pieces)-1]
@@ -585,51 +587,97 @@ func oneOfFive(answer string, names []string) bool {
 	return len(names) >= 5 && len(words) == 1 && slices.Contains(names, words[0])
 }
 
-// image holds a conversation about a drawing, with tool calls after it, and then sends it again with one change to the
-// drawing at a time. The server a request goes to seems to depend on the image too, so a single change that misses does not
-// show what the servers compare. Many changes in a row do: if one of them counts as the same image, more and more of the
-// requests read the whole cache as the servers fill up.
+// medium is an image or a sound to hold a conversation about.
+type medium struct {
+	name, mime string
+	blob       []byte
+	// questions are about it, apart from the second, which takes the tool.
+	questions []string
+	probes    []probe
+	// same is the same content in other bytes, and other is other content of the same size, each different for every n.
+	same, other func(n int) []byte
+}
+
+// image holds a conversation about a drawing.
 func (l *lab) image(ctx context.Context, model string) error {
+	return l.media(ctx, model, medium{
+		name: "image", mime: "image/png", blob: drawing(drawn{}),
+		questions: []string{
+			"This is my drawing of the harbour. The red squares are boats, and the blue ones are buoys. How many are there of each? Answer in one short sentence.",
+			userTurns[0],
+			"Back to my drawing: how many more boats than buoys are there, and what colour is the ground they lie on? Answer in one short sentence.",
+		},
+		probes: imageProbes,
+		same:   func(n int) []byte { return drawing(drawn{note: n}) },
+		other:  func(n int) []byte { return drawing(drawn{speck: 200 + n}) },
+	})
+}
+
+// audio holds a conversation about a sound in a WAV file, in which somebody says how many boats came in, and what the red
+// one carries.
+func (l *lab) audio(ctx context.Context, model, file string) error {
+	if providerOf(model) != modal {
+		return errors.New("the audio experiment is for models on servers of our own")
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	s, err := soundFrom(data)
+	if err != nil {
+		return err
+	}
+	return l.media(ctx, model, medium{
+		name: "audio", mime: "audio/wav", blob: data,
+		questions: []string{
+			"This is a message from the harbour master. Write down what is said, word for word, and nothing else.",
+			userTurns[0],
+			"Back to the message from the harbour master: how many boats came in, and what does the red one carry? Answer in one short sentence.",
+		},
+		probes: audioProbes(s),
+		same:   func(n int) []byte { return s.wav(played{note: n}) },
+		other:  func(n int) []byte { return s.wav(played{click: 200 + n}) },
+	})
+}
+
+// media holds a conversation about a medium, with tool calls after it, and then sends it again with one change to the
+// medium at a time. The server a request goes to can depend on the medium too, so a single change that misses does not
+// show what the servers compare. Many changes in a row do: if one of them counts as the same medium, more and more of the
+// requests read the whole cache as the servers fill up.
+func (l *lab) media(ctx context.Context, model string, m medium) error {
 	provider := providerOf(model)
-	if provider != hetzner {
-		return errors.New("the image experiment is for Hetzner's models")
+	if !plainThoughts(provider) {
+		return fmt.Errorf("the %s experiment is for models whose thoughts are plain text", m.name)
 	}
 	s := settings{Model: model, MaxOutput: maxOutput}
 	c := newConversation(provider)
 	c.add(piece{By: byPerson, Kind: kindMessage, Clear: greeting})
-	c.add(piece{By: byPerson, Kind: kindMessage, MIME: "image/png", Blob: drawing(drawn{})})
+	c.add(piece{By: byPerson, Kind: kindMessage, MIME: m.mime, Blob: m.blob})
 	l.step, l.compare = 0, nil
-	for _, text := range []string{
-		"This is my drawing of the harbour. The red squares are boats, and the blue ones are buoys. How many are there of each? Answer in one short sentence.",
-		userTurns[0],
-		"Back to my drawing: how many more boats than buoys are there, and what colour is the ground they lie on? Answer in one short sentence.",
-	} {
-		if err := l.talk(ctx, provider, "image", c, s, text); err != nil {
+	for _, text := range m.questions {
+		if err := l.talk(ctx, provider, m.name, c, s, text); err != nil {
 			return err
 		}
 	}
-	if err := l.save(c, "image"); err != nil {
+	if err := l.save(c, m.name); err != nil {
 		return err
 	}
 	if len(c.indices(kindToolResult)) == 0 {
-		// Without the long results the image can lie after the last whole block, which is never cached.
+		// Without the long results the medium can lie after the last whole block, which is never cached.
 		return errors.New("the model answered without the tool")
 	}
 	c.add(piece{By: byPerson, Kind: kindMessage, Clear: goodbye})
-	if err := l.probe(ctx, imageProbes, provider, "image", c, s); err != nil {
+	if err := l.probe(ctx, m.probes, provider, m.name, c, s); err != nil {
 		return err
 	}
 	s.MaxOutput = providers[provider].probeOutput
 	for _, kind := range []struct {
 		label string
-		draw  func(n int) []byte
-	}{
-		{"same pixels, other bytes", func(n int) []byte { return drawing(drawn{note: n}) }},
-		{"another pixel each time", func(n int) []byte { return drawing(drawn{speck: 200 + n}) }},
-	} {
+		blob  func(n int) []byte
+	}{{"same content, other bytes", m.same}, {"other content each time", m.other}} {
 		for i := range 20 {
 			changed := c.clone()
-			changed.Pieces[c.image()].Blob = kind.draw(i + 1)
+			changed.Pieces[c.blob()].Blob = kind.blob(i + 1)
 			if _, _, err := l.send(ctx, provider, model, fmt.Sprintf("%s/%d", kind.label, i+1), build(provider, changed, s)); err != nil {
 				return err
 			}
@@ -710,8 +758,8 @@ func (l *lab) routing(ctx context.Context, model string) error {
 func (l *lab) branch(ctx context.Context, model string) error {
 	const steps, back = 10, 2
 	provider := providerOf(model)
-	if provider != hetzner {
-		return errors.New("the branch experiment is for Hetzner's models")
+	if !plainThoughts(provider) {
+		return errors.New("the branch experiment is for models whose thoughts are plain text")
 	}
 	s := settings{Model: model, MaxOutput: providers[provider].probeOutput}
 	for _, history := range []string{"sent whole", "sent at the point too"} {

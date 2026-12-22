@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 )
 
 const (
@@ -11,13 +12,17 @@ const (
 	openai    = "openai"
 	google    = "google"
 	hetzner   = "hetzner"
+	// modal is where servers of our own run, one for each model. The code for them is in experiments/modal.
+	modal = "modal"
 )
 
 // provider is all that the experiments need to know to use one model provider.
 type provider struct {
 	// keyName is the name of the API key in the file of keys.
 	keyName string
-	url     func(model string, streaming bool) string
+	// url is the address to send a request to. For a server of our own it is only the path, and the rest is in the file
+	// of keys, under the model's urlName.
+	url func(model string, streaming bool) string
 	// authorize adds the key, and other headers the provider wants.
 	authorize func(header http.Header, key string)
 	build     func(c *conversation, s settings) raw
@@ -32,6 +37,8 @@ type provider struct {
 	probeOutput int
 	// systemLines and resultLines are how much filler to add to the system prompt and to each tool result.
 	systemLines, resultLines int
+	// coldStart is how long to wait for a server that has to start first, and answers 503 until it has.
+	coldStart time.Duration
 	// minimumLines are the sizes of system prompt to look for the smallest cached prompt with.
 	minimumLines []int
 }
@@ -86,10 +93,24 @@ var providers = map[string]provider{
 		keyName:   "HETZNER_API_KEY",
 		url:       func(string, bool) string { return "https://inference.hetzner.com/v1/chat/completions" },
 		authorize: func(header http.Header, key string) { header.Set("Authorization", "Bearer "+key) },
-		build:     buildHetzner, parse: parseHetzner,
+		build:     buildChat(hetzner), parse: parseChat(hetzner),
 		stops: []string{"stop", "tool_calls", "length"}, capped: "length",
 		probeOutput: 1, systemLines: 320, resultLines: 85, minimumLines: []int{60, 65, 67, 70, 145, 150, 155, 160},
 	},
+	modal: {
+		keyName:   "MODAL_SAMSIN_TOKEN",
+		url:       func(string, bool) string { return "/v1/chat/completions" },
+		authorize: func(header http.Header, key string) { header.Set("Authorization", "Bearer "+key) },
+		build:     buildChat(modal), parse: parseChat(modal),
+		stops: []string{"stop", "tool_calls", "length"}, capped: "length",
+		probeOutput: 1, systemLines: 80, resultLines: 20, coldStart: 20 * time.Minute, minimumLines: []int{0, 1, 2, 4, 8, 16, 32},
+	},
+}
+
+// plainThoughts is whether a provider's models give their thoughts as plain text, and take them back, whichever of them
+// thought it.
+func plainThoughts(provider string) bool {
+	return provider == hetzner || provider == modal
 }
 
 // build is the request body for the next turn of c.
@@ -110,6 +131,11 @@ func checkStop(provider string, a answer) error {
 type model struct {
 	provider                   string
 	input, read, write, output float64
+
+	// perHour is what a server of our own costs in US dollars while it runs, whatever it is asked, and urlName the name of
+	// its address in the file of keys.
+	perHour float64
+	urlName string
 }
 
 // models by the name the provider knows them under. Google charges nothing extra for cache writes until 2027-01-12, and
@@ -128,6 +154,10 @@ var models = map[string]model{
 
 	"Qwen/Qwen4-35B-A3B":    {provider: hetzner, input: 0.055 * 1.0707, read: 0.01 * 1.0707, write: 0.055 * 1.0707, output: 0.33 * 1.0707},
 	"zai-org/GLM-5.3-Flash": {provider: hetzner, input: 0.10 * 1.0707, read: 0.025 * 1.0707, write: 0.10 * 1.0707, output: 0.40 * 1.0707},
+
+	// Both run on a GPU that is 1.99 an hour. The rest is what Modal billed for the processor and the memory.
+	"google/gemma-4-12B-it":           {provider: modal, perHour: 2.10, urlName: "MODAL_GEMMA4_URL"},
+	"thinkingmachines/Inkling-2-Mini": {provider: modal, perHour: 2.10, urlName: "MODAL_INKLING2_MINI_URL"},
 }
 
 func providerOf(name string) string {

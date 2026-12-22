@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"encoding/base64"
+	"strings"
 )
 
 const toolName = "read_page"
@@ -228,9 +229,13 @@ func buildGoogle(c *conversation, s settings) raw {
 	)
 }
 
-// buildHetzner builds a request to the Chat Completions API. A message by the assistant holds at most one thought, one
+// buildChat builds requests to the Chat Completions API of a provider whose models think in plain text. A message by the assistant holds at most one thought, one
 // text, and then calls, so pieces in another order start another message.
-func buildHetzner(c *conversation, s settings) raw {
+func buildChat(provider string) func(c *conversation, s settings) raw {
+	return func(c *conversation, s settings) raw { return chat(provider, c, s) }
+}
+
+func chat(provider string, c *conversation, s settings) raw {
 	thoughtName := cmp.Or(s.ThoughtName, "reasoning")
 	callID := func(call piece) raw {
 		if s.NoCallIDs {
@@ -250,11 +255,20 @@ func buildHetzner(c *conversation, s settings) raw {
 					contents = append(contents, text(p))
 					continue
 				}
+				data := base64.StdEncoding.EncodeToString(p.Blob)
+				url := str("data:" + p.MIME + ";base64," + data)
+				if format, ok := strings.CutPrefix(p.MIME, "audio/"); ok {
+					if s.AudioAsURL {
+						contents = append(contents, obj("type", str("audio_url"), "audio_url", obj("url", url)))
+						continue
+					}
+					contents = append(contents, obj("type", str("input_audio"), "input_audio", obj("data", str(data), "format", str(format))))
+					continue
+				}
 				var detail raw
 				if s.ImageDetail {
 					detail = str("high")
 				}
-				url := str("data:" + p.MIME + ";base64," + base64.StdEncoding.EncodeToString(p.Blob))
 				contents = append(contents, obj("type", str("image_url"), "image_url", obj("url", url, "detail", detail)))
 			}
 			switch {
@@ -290,7 +304,7 @@ func buildHetzner(c *conversation, s settings) raw {
 				thought, content, calls, callList = "", "", "", nil
 			}
 			for _, p := range group {
-				if s.Verbatim && p.Provider == hetzner {
+				if s.Verbatim && p.Provider == provider {
 					if p.Original != nil {
 						flush()
 						messages = append(messages, raw(p.Original))
@@ -298,12 +312,12 @@ func buildHetzner(c *conversation, s settings) raw {
 					continue
 				}
 				kind := p.Kind
-				if kind == kindThought && p.Provider == hetzner && s.Thoughts[p.Model] == thoughtsAsText {
+				if kind == kindThought && plainThoughts(p.Provider) && s.Thoughts[p.Model] == thoughtsAsText {
 					kind = kindMessage
 				}
 				switch kind {
 				case kindThought:
-					if p.Provider != hetzner || s.Thoughts[p.Model] == thoughtsLeftOut {
+					if !plainThoughts(p.Provider) || s.Thoughts[p.Model] == thoughtsLeftOut {
 						continue
 					}
 					if thought != "" || content != "" || len(callList) > 0 {
@@ -323,9 +337,15 @@ func buildHetzner(c *conversation, s settings) raw {
 		}
 	}
 
+	var template raw
+	if s.KeepThoughts {
+		template = obj("preserve_thinking", raw("true"))
+	}
+
 	return obj(
 		"model", str(s.Model),
 		"max_tokens", num(s.MaxOutput),
+		"chat_template_kwargs", template,
 		"reasoning_effort", str(cmp.Or(s.Effort, "high")),
 		// This adds the tokens of the prompt and the answer to the response. It does not change what the model gets.
 		"return_token_ids", raw("true"),

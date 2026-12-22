@@ -61,12 +61,12 @@ func (p probe) applies(provider string) bool {
 	return (p.only == nil || slices.Contains(p.only, provider)) && !slices.Contains(p.not, provider)
 }
 
-// reasoning is where the provider's reasoning is: the indices of the pieces with opaque data, and of Hetzner's thoughts,
-// which are plain text.
+// reasoning is where the provider's reasoning is: the indices of the pieces with opaque data, and the thoughts that
+// are plain text.
 func (c *conversation) reasoning() []int {
 	var found []int
 	for i, p := range c.Pieces {
-		if p.Opaque != "" || p.Provider == hetzner && p.Kind == kindThought {
+		if p.Opaque != "" || plainThoughts(p.Provider) && p.Kind == kindThought {
 			found = append(found, i)
 		}
 	}
@@ -120,7 +120,7 @@ var probes = []probe{
 	{name: "all IDs changed", change: func(c *conversation, s *settings) {
 		allIDs(c, s, func(_ int, p piece) string { return "other_" + p.Key })
 	}},
-	{name: "no IDs", only: []string{google, hetzner}, change: func(_ *conversation, s *settings) { s.NoCallIDs = true }},
+	{name: "no IDs", only: []string{google, hetzner, modal}, change: func(_ *conversation, s *settings) { s.NoCallIDs = true }},
 
 	// Leaving out reasoning.
 	{name: "no reasoning", change: withoutReasoning},
@@ -164,21 +164,21 @@ var probes = []probe{
 	// Two ways to say the same.
 	{name: "messages as plain strings", change: func(_ *conversation, s *settings) { s.ContentAsString = true }},
 	{name: "the person's two messages grouped the other way", change: func(_ *conversation, s *settings) { s.OtherGrouping = true }},
-	{name: "each result in its own message", not: []string{openai, hetzner}, change: func(_ *conversation, s *settings) { s.SplitResults = true }},
+	{name: "each result in its own message", not: []string{openai, hetzner, modal}, change: func(_ *conversation, s *settings) { s.SplitResults = true }},
 	{name: "result under another name", only: []string{google}, change: func(_ *conversation, s *settings) { s.ResultName = "result" }},
-	{name: "results as a list of texts", only: []string{anthropic, hetzner}, change: func(_ *conversation, s *settings) { s.ResultAsBlocks = true }},
+	{name: "results as a list of texts", only: []string{anthropic, hetzner, modal}, change: func(_ *conversation, s *settings) { s.ResultAsBlocks = true }},
 	{name: "is_error: false given", only: []string{anthropic}, change: func(_ *conversation, s *settings) { s.ExplicitNotError = true }},
 	{name: "thought text emptied", only: []string{anthropic}, change: func(_ *conversation, s *settings) { s.NoThoughtText = true }},
 	{name: "own item IDs", only: []string{openai}, change: func(_ *conversation, s *settings) { s.ItemIDs = "own" }},
 	{name: "made-up item IDs", only: []string{openai}, change: func(_ *conversation, s *settings) { s.ItemIDs = "made-up" }},
 	{name: "phase left out", only: []string{openai}, change: func(_ *conversation, s *settings) { s.NoPhase = true }},
 	{name: "summary left out", only: []string{openai}, change: func(_ *conversation, s *settings) { s.NoSummary = true }},
-	{name: "thoughts under the other name", only: []string{hetzner}, change: func(_ *conversation, s *settings) { s.ThoughtName = "reasoning_content" }},
-	{name: "space added around first thought", only: []string{hetzner}, needs: 1, change: func(c *conversation, _ *settings) {
+	{name: "thoughts under the other name", only: []string{hetzner, modal}, change: func(_ *conversation, s *settings) { s.ThoughtName = "reasoning_content" }},
+	{name: "space added around first thought", only: []string{hetzner, modal}, needs: 1, change: func(c *conversation, _ *settings) {
 		p := &c.Pieces[c.reasoning()[0]]
 		p.Clear = "\n" + p.Clear + " \n"
 	}},
-	{name: "space added after first answer", only: []string{hetzner}, change: func(c *conversation, _ *settings) {
+	{name: "space added after first answer", only: []string{hetzner, modal}, change: func(c *conversation, _ *settings) {
 		for i := range c.Pieces {
 			if p := &c.Pieces[i]; p.Kind == kindMessage && p.By == byAssistant {
 				p.Clear += " "
@@ -186,7 +186,8 @@ var probes = []probe{
 			}
 		}
 	}},
-	{name: "lower effort", only: []string{hetzner}, change: func(_ *conversation, s *settings) { s.Effort = "low" }},
+	{name: "lower effort", only: []string{hetzner, modal}, change: func(_ *conversation, s *settings) { s.Effort = "low" }},
+	{name: "thoughts of finished turns kept", only: []string{modal}, change: func(_ *conversation, s *settings) { s.KeepThoughts = true }},
 	{name: "readable thoughts sent too", only: []string{google}, change: func(_ *conversation, s *settings) { s.ThoughtSummaries = true }},
 
 	{name: "same again, at the end", change: func(*conversation, *settings) {}},
@@ -195,30 +196,57 @@ var probes = []probe{
 // imageProbes are for a conversation with an image that is followed by a text by the person.
 var imageProbes = []probe{
 	{name: "same again", change: func(*conversation, *settings) {}},
-	{name: "same pixels, other PNG bytes", change: func(c *conversation, _ *settings) { c.Pieces[c.image()].Blob = drawing(drawn{compact: true}) }},
+	{name: "same pixels, other PNG bytes", change: func(c *conversation, _ *settings) { c.Pieces[c.blob()].Blob = drawing(drawn{compact: true}) }},
 	{name: "same pixels, as a GIF", change: func(c *conversation, _ *settings) {
-		p := &c.Pieces[c.image()]
+		p := &c.Pieces[c.blob()]
 		p.Blob, p.MIME = drawing(drawn{gif: true}), "image/gif"
 	}},
-	{name: "one pixel changed", change: func(c *conversation, _ *settings) { c.Pieces[c.image()].Blob = drawing(drawn{speck: 5}) }},
-	{name: "another drawing", change: func(c *conversation, _ *settings) { c.Pieces[c.image()].Blob = drawing(drawn{boats: 2}) }},
-	{name: "a smaller drawing", change: func(c *conversation, _ *settings) { c.Pieces[c.image()].Blob = drawing(drawn{half: true}) }},
-	{name: "wrong MIME type", change: func(c *conversation, _ *settings) { c.Pieces[c.image()].MIME = "image/webp" }},
+	{name: "one pixel changed", change: func(c *conversation, _ *settings) { c.Pieces[c.blob()].Blob = drawing(drawn{speck: 5}) }},
+	{name: "another drawing", change: func(c *conversation, _ *settings) { c.Pieces[c.blob()].Blob = drawing(drawn{boats: 2}) }},
+	{name: "a smaller drawing", change: func(c *conversation, _ *settings) { c.Pieces[c.blob()].Blob = drawing(drawn{half: true}) }},
+	{name: "wrong MIME type", change: func(c *conversation, _ *settings) { c.Pieces[c.blob()].MIME = "image/webp" }},
 	{name: "detail given", change: func(_ *conversation, s *settings) { s.ImageDetail = true }},
 	{name: "image left out", change: func(c *conversation, _ *settings) {
-		image := c.image()
+		image := c.blob()
 		c.remove(func(i int, _ piece) bool { return i == image })
 	}},
 	{name: "image after the text", change: func(c *conversation, _ *settings) {
-		i := c.image()
+		i := c.blob()
 		c.Pieces[i], c.Pieces[i+1] = c.Pieces[i+1], c.Pieces[i]
 	}},
 	{name: "each of the person's messages on its own", change: func(_ *conversation, s *settings) { s.OtherGrouping = true }},
 	{name: "same again, at the end", change: func(*conversation, *settings) {}},
 }
 
-// image is where the conversation's first image is.
-func (c *conversation) image() int {
+// audioProbes are for a conversation with a sound that is followed by a text by the person.
+func audioProbes(s sound) []probe {
+	with := func(p played) func(c *conversation, _ *settings) {
+		return func(c *conversation, _ *settings) { c.Pieces[c.blob()].Blob = s.wav(p) }
+	}
+	return []probe{
+		{name: "same again", change: func(*conversation, *settings) {}},
+		{name: "same samples, other WAV bytes", change: with(played{note: 100})},
+		{name: "same samples, with 24 bits", change: with(played{wide: true})},
+		{name: "one sample changed", change: with(played{click: 5})},
+		{name: "backwards", change: with(played{backwards: true})},
+		{name: "the first half only", change: with(played{half: true})},
+		{name: "wrong MIME type", change: func(c *conversation, _ *settings) { c.Pieces[c.blob()].MIME = "audio/mp3" }},
+		{name: "as a data URL", change: func(_ *conversation, s *settings) { s.AudioAsURL = true }},
+		{name: "sound left out", change: func(c *conversation, _ *settings) {
+			sound := c.blob()
+			c.remove(func(i int, _ piece) bool { return i == sound })
+		}},
+		{name: "sound after the text", change: func(c *conversation, _ *settings) {
+			i := c.blob()
+			c.Pieces[i], c.Pieces[i+1] = c.Pieces[i+1], c.Pieces[i]
+		}},
+		{name: "each of the person's messages on its own", change: func(_ *conversation, s *settings) { s.OtherGrouping = true }},
+		{name: "same again, at the end", change: func(*conversation, *settings) {}},
+	}
+}
+
+// blob is where the conversation's first image or sound is.
+func (c *conversation) blob() int {
 	return slices.IndexFunc(c.Pieces, func(p piece) bool { return p.Blob != nil })
 }
 

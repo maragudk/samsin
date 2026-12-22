@@ -1,10 +1,14 @@
 package main
 
 import (
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"maragu.dev/is"
 )
@@ -36,6 +40,84 @@ func TestLab(t *testing.T) {
 		_, _, err = l.send(t.Context(), anthropic, "claude-haiku-5-5", "x", "{}")
 		is.True(t, err != nil && strings.Contains(err.Error(), "budget"))
 	})
+
+	const ours = "google/gemma-4-12B-it"
+	newOwnServer := func(t *testing.T, url string, respond func(*http.Request) (int, string)) *lab {
+		t.Helper()
+		dir := t.TempDir()
+		env := filepath.Join(dir, "env")
+		is.NotError(t, os.WriteFile(env, []byte("MODAL_SAMSIN_TOKEN=not-a-real-token\nMODAL_GEMMA4_URL="+url+"\n"), 0o600))
+		l, err := newLab(env, filepath.Join(dir, "out"), 1)
+		is.NotError(t, err)
+		l.client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+			status, body := respond(req)
+			return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+		})
+		return l
+	}
+	const good = `{"choices":[{"finish_reason":"stop","message":{"content":"Yes."}}],"usage":{"prompt_tokens":10,"completion_tokens":2}}`
+
+	t.Run("should send to our own server's address with the token, and to no address without https", func(t *testing.T) {
+		l := newOwnServer(t, "https://example.com/", func(req *http.Request) (int, string) {
+			is.Equal(t, "https://example.com/v1/chat/completions", req.URL.String())
+			is.Equal(t, "Bearer not-a-real-token", req.Header.Get("Authorization"))
+			return http.StatusOK, good
+		})
+		a, _, err := l.send(t.Context(), modal, ours, "x", "{}")
+		is.NotError(t, err)
+		is.Equal(t, 10, a.Usage.Input)
+
+		for _, url := range []string{"", "http://example.com"} {
+			l := newOwnServer(t, url, func(*http.Request) (int, string) {
+				t.Error("a request was sent")
+				return http.StatusOK, good
+			})
+			_, _, err := l.send(t.Context(), modal, ours, "x", "{}")
+			is.True(t, err != nil && strings.Contains(err.Error(), "MODAL_GEMMA4_URL"), url)
+		}
+	})
+
+	t.Run("should wait for our own server to start, and count the time it took as cost", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			begun := time.Now()
+			l := newOwnServer(t, "https://example.com", func(*http.Request) (int, string) {
+				if time.Since(begun) < 3*time.Minute {
+					return http.StatusServiceUnavailable, ""
+				}
+				return http.StatusOK, good
+			})
+			_, e, err := l.send(t.Context(), modal, ours, "x", "{}")
+			is.NotError(t, err)
+			is.Equal(t, http.StatusOK, e.Status)
+			is.Equal(t, 180.0, e.Waited)
+			is.Equal(t, 180.0, e.Seconds)
+			is.True(t, e.Cost > 0)
+			is.Equal(t, models[ours].perHour*180/3600, e.Cost)
+		})
+	})
+
+	t.Run("should give up on our own server when it does not start", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			begun := time.Now()
+			l := newOwnServer(t, "https://example.com", func(*http.Request) (int, string) { return http.StatusServiceUnavailable, "" })
+			_, e, err := l.send(t.Context(), modal, ours, "x", "{}")
+			is.NotError(t, err)
+			is.Equal(t, http.StatusServiceUnavailable, e.Status)
+			is.True(t, time.Since(begun) < 25*time.Minute)
+		})
+	})
+
+	t.Run("should not write down the response when the token is not accepted", func(t *testing.T) {
+		l := newOwnServer(t, "https://example.com", func(*http.Request) (int, string) { return http.StatusUnauthorized, "secret" })
+		_, _, err := l.send(t.Context(), modal, ours, "x", "{}")
+		is.True(t, err != nil && strings.Contains(err.Error(), "MODAL_SAMSIN_TOKEN") && !strings.Contains(err.Error(), "secret"))
+	})
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
 
 func TestInsideRepository(t *testing.T) {

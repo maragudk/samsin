@@ -41,6 +41,26 @@ func TestImageProbes(t *testing.T) {
 	}
 }
 
+func TestAudioProbes(t *testing.T) {
+	s := sound{rate: 16000, samples: []int16{1, 2, 3, 4, 5, 6, 7, 8}}
+	for _, p := range audioProbes(s) {
+		t.Run("should change the request, and leave the conversation alone: "+p.name, func(t *testing.T) {
+			c := &conversation{}
+			c.add(piece{By: byPerson, Kind: kindMessage, Clear: "Good morning!"})
+			c.add(piece{By: byPerson, Kind: kindMessage, MIME: "audio/wav", Blob: s.wav(played{})})
+			c.add(piece{By: byPerson, Kind: kindMessage, Clear: "What is it?"})
+			settled := settings{Model: "m", MaxOutput: 9}
+			before := build(modal, c, settled)
+
+			changed, changedSettings := c.clone(), settled
+			p.change(changed, &changedSettings)
+
+			is.Equal(t, before, build(modal, c, settled))
+			is.Equal(t, strings.HasPrefix(p.name, "same again"), before == build(modal, changed, changedSettings))
+		})
+	}
+}
+
 func TestProbes(t *testing.T) {
 	// Google has only one way to write a message.
 	unchanged := map[string]string{google: "messages as plain strings"}
@@ -54,7 +74,7 @@ func TestProbes(t *testing.T) {
 				// Google's opaque data never comes on a thought.
 				c.Pieces[1].Opaque = ""
 			}
-			if provider == hetzner {
+			if plainThoughts(provider) {
 				c.Pieces[1].Opaque = ""
 			}
 			if !p.applies(provider) || len(c.reasoning()) < p.needs {

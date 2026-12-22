@@ -126,7 +126,8 @@ def google(c, model, limit):
     }
 
 
-def hetzner(c, model, limit):
+def chat(c, model, limit):
+    """For Hetzner and for our own servers, which take the same requests."""
     messages = [{"role": "system", "content": c["system"]}]
     for side, run in turns(c["pieces"]):
         if side == "result":
@@ -135,8 +136,10 @@ def hetzner(c, model, limit):
         if side == "person":
             content = []
             for p in run:
-                if "blob" in p:
-                    # The file holds the blob in base64 already.
+                # The file holds a blob in base64 already.
+                if p.get("mime", "").startswith("audio/"):
+                    content.append({"type": "input_audio", "input_audio": {"data": p["blob"], "format": "wav"}})
+                elif "blob" in p:
                     content.append({"type": "image_url", "image_url": {"url": f"data:{p['mime']};base64,{p['blob']}"}})
                 else:
                     content.append({"type": "text", "text": p.get("clear", "")})
@@ -145,7 +148,7 @@ def hetzner(c, model, limit):
         # A message holds a thought, a text, and calls, each at most once and in that order. Anything else starts another.
         order, last, message = {"thought": 0, "message": 1, "toolCall": 2}, -1, None
         for p in run:
-            if p["kind"] == "thought" and p["provider"] != "hetzner":
+            if p["kind"] == "thought" and p["provider"] not in ("hetzner", "modal"):
                 continue
             stage, text = order[p["kind"]], p.get("clear", "")
             if message is None or stage < last or stage == last != 2:
@@ -174,5 +177,6 @@ if __name__ == "__main__":
     provider, model, limit, file = sys.argv[1:]
     with open(file, encoding="utf-8") as f:
         stored = json.load(f)
-    request = {"anthropic": anthropic, "openai": openai, "google": google, "hetzner": hetzner}[provider](stored, model, int(limit))
+    build = {"anthropic": anthropic, "openai": openai, "google": google, "hetzner": chat, "modal": chat}[provider]
+    request = build(stored, model, int(limit))
     sys.stdout.buffer.write(dump(request).encode())

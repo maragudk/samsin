@@ -135,7 +135,7 @@ func TestBuild(t *testing.T) {
 
 	t.Run("should send Hetzner's own message back as it came when told to", func(t *testing.T) {
 		const original = `{"content":"Hello.","role":"assistant","refusal":null,"reasoning":"Greet."}`
-		a, err := parseHetzner([]byte(`{"choices":[{"finish_reason":"stop","message":` + original + `}]}`))
+		a, err := parseChat(hetzner)([]byte(`{"choices":[{"finish_reason":"stop","message":` + original + `}]}`))
 		is.NotError(t, err)
 		c := &conversation{}
 		for _, p := range a.Pieces {
@@ -145,15 +145,35 @@ func TestBuild(t *testing.T) {
 		is.Equal(t, `[{"role":"system","content":""},`+original+`]`, got)
 	})
 
-	for _, provider := range []string{anthropic, openai, google, hetzner} {
+	t.Run("should send a plain thought to a model at another provider that takes plain thoughts", func(t *testing.T) {
+		c := storedOpen()
+		is.Equal(t, field(t, build(hetzner, c, settings{Model: "m", MaxOutput: 9}), "messages"), field(t, build(modal, c, settings{Model: "m", MaxOutput: 9}), "messages"))
+	})
+
+	t.Run("should send a sound as its bytes and format, or as a data URL when told to", func(t *testing.T) {
+		c := &conversation{}
+		c.add(piece{By: byPerson, Kind: kindMessage, MIME: "audio/wav", Blob: []byte("whale")})
+		got := field(t, build(modal, c, settings{Model: "m", MaxOutput: 9}), "messages")
+		is.Equal(t, `[{"role":"system","content":""},{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"d2hhbGU=","format":"wav"}}]}]`, got)
+		got = field(t, build(modal, c, settings{Model: "m", MaxOutput: 9, AudioAsURL: true}), "messages")
+		is.Equal(t, `[{"role":"system","content":""},{"role":"user","content":[{"type":"audio_url","audio_url":{"url":"data:audio/wav;base64,d2hhbGU="}}]}]`, got)
+	})
+
+	t.Run("should ask for the thoughts of finished turns only when told to", func(t *testing.T) {
+		c := storedOpen()
+		is.Equal(t, "", field(t, build(modal, c, settings{Model: "m", MaxOutput: 9}), "chat_template_kwargs"))
+		is.Equal(t, `{"preserve_thinking":true}`, field(t, build(modal, c, settings{Model: "m", MaxOutput: 9, KeepThoughts: true}), "chat_template_kwargs"))
+	})
+
+	for _, provider := range []string{anthropic, openai, google, hetzner, modal} {
 		t.Run("should build valid JSON, the same every time, for "+provider, func(t *testing.T) {
 			first := build(provider, stored(provider), settings{Model: "m", MaxOutput: 9})
 			is.True(t, json.Valid([]byte(first)))
 			is.Equal(t, first, build(provider, stored(provider), settings{Model: "m", MaxOutput: 9}))
 		})
 
-		for _, other := range []string{anthropic, openai, google, hetzner} {
-			if other == provider {
+		for _, other := range []string{anthropic, openai, google, hetzner, modal} {
+			if other == provider || plainThoughts(other) && plainThoughts(provider) {
 				continue
 			}
 			t.Run("should leave out the thoughts and signatures of "+other+" for "+provider, func(t *testing.T) {

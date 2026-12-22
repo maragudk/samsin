@@ -19,7 +19,7 @@ type settings struct {
 	OwnIDs bool
 	// Verbatim sends back what the provider sent, byte for byte, where it is from the same provider.
 	Verbatim bool
-	// NoCallIDs leaves out the IDs of tool calls and results, for Google and Hetzner.
+	// NoCallIDs leaves out the IDs of tool calls and results, for Google, Hetzner, and Modal.
 	NoCallIDs bool
 	// IDs overrides the ID of single tool calls, by the key of the call.
 	IDs map[string]string
@@ -35,7 +35,7 @@ type settings struct {
 	// SplitResults sends each tool result in a message of its own instead of all of a turn's in one.
 	SplitResults bool
 
-	// Hetzner.
+	// Hetzner and Modal.
 
 	// Thoughts is how to send the thoughts of single models, by the name of the model that thought them. A model that is
 	// not in it has its thoughts sent as reasoning.
@@ -46,6 +46,10 @@ type settings struct {
 	Effort string
 	// ImageDetail adds detail: "high" to images.
 	ImageDetail bool
+	// AudioAsURL sends a sound as a data URL, as an image is, instead of as its bytes and format.
+	AudioAsURL bool
+	// KeepThoughts asks a chat template that leaves out the thoughts of finished turns to keep them, or some of them.
+	KeepThoughts bool
 
 	// Anthropic.
 

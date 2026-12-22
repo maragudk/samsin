@@ -30,7 +30,7 @@ type answer struct {
 	Usage           usage
 	Transformations []string
 	// Prompt and Output are the tokens of the prompt, as the provider built it from the request, and of the answer.
-	// Only Hetzner gives them.
+	// Only Hetzner and Modal give them.
 	Prompt, Output []int
 }
 
@@ -233,7 +233,12 @@ func parseGoogleStream(body []byte) (answer, error) {
 	return whole, nil
 }
 
-func parseHetzner(body []byte) (answer, error) {
+// parseChat takes the pieces out of a response of the Chat Completions API of a provider whose models think in plain text.
+func parseChat(provider string) func(body []byte) (answer, error) {
+	return func(body []byte) (answer, error) { return fromChat(provider, body) }
+}
+
+func fromChat(provider string, body []byte) (answer, error) {
 	var res struct {
 		ID      string
 		Prompt  []int `json:"prompt_token_ids"`
@@ -286,16 +291,16 @@ func parseHetzner(body []byte) (answer, error) {
 		return answer{}, err
 	}
 	if message.Reasoning != "" {
-		a.Pieces = append(a.Pieces, piece{By: byAssistant, Provider: hetzner, Kind: kindThought, Clear: message.Reasoning})
+		a.Pieces = append(a.Pieces, piece{By: byAssistant, Provider: provider, Kind: kindThought, Clear: message.Reasoning})
 	}
 	if message.Content != "" {
-		a.Pieces = append(a.Pieces, piece{By: byAssistant, Provider: hetzner, Kind: kindMessage, Clear: message.Content})
+		a.Pieces = append(a.Pieces, piece{By: byAssistant, Provider: provider, Kind: kindMessage, Clear: message.Content})
 	}
 	for _, call := range message.Calls {
 		if call.Type != "function" {
 			return answer{}, errors.New("unknown kind of tool call: " + call.Type)
 		}
-		a.Pieces = append(a.Pieces, piece{By: byAssistant, Provider: hetzner, Kind: kindToolCall, Name: call.Function.Name, Clear: call.Function.Arguments, ProviderID: call.ID})
+		a.Pieces = append(a.Pieces, piece{By: byAssistant, Provider: provider, Kind: kindToolCall, Name: call.Function.Name, Clear: call.Function.Arguments, ProviderID: call.ID})
 	}
 	if len(a.Pieces) > 0 {
 		a.Pieces[0].Original = choice.Message

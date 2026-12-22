@@ -19,7 +19,9 @@ import (
 type lab struct {
 	out string
 	// keys are the API keys by name.
-	keys   map[string]string
+	keys map[string]string
+	// urls are the addresses of servers of our own, by name.
+	urls   map[string]string
 	client *http.Client
 	// budget is the most to spend in US dollars, across all runs that share the directory out.
 	budget float64
@@ -35,7 +37,7 @@ type lab struct {
 }
 
 func newLab(env, out string, budget float64) (*lab, error) {
-	l := &lab{out: out, budget: budget, keys: map[string]string{}, client: &http.Client{
+	l := &lab{out: out, budget: budget, keys: map[string]string{}, urls: map[string]string{}, client: &http.Client{
 		Timeout: 5 * time.Minute,
 		// A redirect would take the key along to another address.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -47,9 +49,16 @@ func newLab(env, out string, budget float64) (*lab, error) {
 	}
 	for line := range strings.Lines(string(data)) {
 		name, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if ok && strings.HasSuffix(name, "_API_KEY") && !strings.HasPrefix(name, "#") {
-			value, _, _ = strings.Cut(value, " #")
-			l.keys[strings.TrimSpace(name)] = strings.Trim(strings.TrimSpace(value), `"'`)
+		if !ok || strings.HasPrefix(name, "#") {
+			continue
+		}
+		value, _, _ = strings.Cut(value, " #")
+		name, value = strings.TrimSpace(name), strings.Trim(strings.TrimSpace(value), `"'`)
+		switch {
+		case strings.HasSuffix(name, "_API_KEY"), strings.HasSuffix(name, "_TOKEN"):
+			l.keys[name] = value
+		case strings.HasSuffix(name, "_URL"):
+			l.urls[name] = strings.TrimRight(value, "/")
 		}
 	}
 
@@ -91,6 +100,9 @@ type entry struct {
 	Compared int    `json:"compared,omitempty"`
 	Error    string `json:"error,omitempty"`
 	File     string `json:"file"`
+	// Seconds is how long the request took, with retries, and Waited how much of it was for the server to start.
+	Seconds float64 `json:"seconds,omitempty"`
+	Waited  float64 `json:"waited,omitempty"`
 }
 
 func readLedger(out string) ([]entry, error) {
@@ -122,6 +134,9 @@ func (l *lab) send(ctx context.Context, provider, model, label string, body raw)
 	if l.keys[providers[provider].keyName] == "" {
 		return answer{}, entry{}, fmt.Errorf("no %s among the API keys", providers[provider].keyName)
 	}
+	if name := models[model].urlName; name != "" && !strings.HasPrefix(l.urls[name], "https://") {
+		return answer{}, entry{}, fmt.Errorf("no %s among the addresses, or not one with https", name)
+	}
 	spent, err := l.spent()
 	if err != nil {
 		return answer{}, entry{}, err
@@ -138,8 +153,10 @@ func (l *lab) send(ctx context.Context, provider, model, label string, body raw)
 
 	var status int
 	var resBody []byte
+	begun, waited := time.Now(), time.Duration(0)
 	for attempt := 0; ; attempt++ {
 		var err error
+		sent := time.Now()
 		status, resBody, err = l.post(ctx, provider, model, body)
 		if err != nil {
 			return answer{}, entry{}, err
@@ -147,6 +164,20 @@ func (l *lab) send(ctx context.Context, provider, model, label string, body raw)
 		if status == http.StatusUnauthorized || status == http.StatusForbidden {
 			// The response is left out, since it can quote a part of the key.
 			return answer{}, entry{}, fmt.Errorf("status %d: the provider does not accept %s", status, providers[provider].keyName)
+		}
+		if status == http.StatusServiceUnavailable && sent.Sub(begun) < providers[provider].coldStart {
+			// The server is starting. That is no failure, so it does not count as an attempt.
+			if waited == 0 {
+				fmt.Println("  (status 503, waiting for the server to start)")
+			}
+			attempt--
+			select {
+			case <-ctx.Done():
+				return answer{}, entry{}, ctx.Err()
+			case <-time.After(2 * time.Second):
+			}
+			waited = time.Since(begun)
+			continue
 		}
 		if status != http.StatusTooManyRequests && status < 500 || attempt == 4 {
 			break
@@ -162,7 +193,8 @@ func (l *lab) send(ctx context.Context, provider, model, label string, body raw)
 		return answer{}, entry{}, err
 	}
 
-	e := entry{Time: time.Now().UTC().Format(time.RFC3339), Group: l.group, Provider: provider, Model: model, Label: label, Status: status, File: file}
+	e := entry{Time: time.Now().UTC().Format(time.RFC3339), Group: l.group, Provider: provider, Model: model, Label: label, Status: status, File: file,
+		Seconds: time.Since(begun).Seconds(), Waited: waited.Seconds()}
 	var a answer
 	var parseErr error
 	if status == http.StatusOK {
@@ -189,6 +221,8 @@ func (l *lab) send(ctx context.Context, provider, model, label string, body raw)
 			e.Error = string(resBody)
 		}
 	}
+
+	e.Cost += models[model].perHour * e.Seconds / 3600
 
 	line, err := json.Marshal(e)
 	if err != nil {
@@ -219,7 +253,7 @@ func (l *lab) send(ctx context.Context, provider, model, label string, body raw)
 
 func (l *lab) post(ctx context.Context, provider, model string, body raw) (int, []byte, error) {
 	p := providers[provider]
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url(model, l.streaming), strings.NewReader(string(body)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, l.urls[models[model].urlName]+p.url(model, l.streaming), strings.NewReader(string(body)))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -266,6 +300,9 @@ func (l *lab) print(e entry) {
 		e.Label, e.Status, e.Usage.Input, e.Usage.Read, e.Usage.Write, e.Usage.Output, e.Usage.Reasoning, e.Shape, strings.Join(e.Transformations, "; "))
 	if e.Compared > 0 {
 		fmt.Printf(" same %d of %d", e.Same, e.Compared)
+	}
+	if e.Waited > 0 {
+		fmt.Printf(" waited %.0f s", e.Waited)
 	}
 	if e.Error != "" {
 		fmt.Printf(" %.420s", strings.ReplaceAll(e.Error, "\n", " "))
