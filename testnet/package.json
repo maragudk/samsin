@@ -15,6 +15,9 @@
       "undici": "6.29.2"
     },
     "@aws-sdk/s3-request-presigner": "3.1195.0",
-    "sharp": "0.35.6"
+    "sharp": "0.35.6",
+    "@did-plc/server": {
+      "kysely": "0.29.10"
+    }
   }
 }
