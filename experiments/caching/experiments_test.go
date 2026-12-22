@@ -19,20 +19,31 @@ func TestNamesIn(t *testing.T) {
 }
 
 func TestQuotes(t *testing.T) {
-	c := &conversation{}
+	c := &conversation{System: "The harbour master's rules say nothing about gulls."}
 	c.add(piece{By: byPerson, Kind: kindMessage, Clear: "Make up five names. Answer with the best."})
-	const thought = "Gull, Kettle, Barrel, Wharfling, and Tar. Kettle is best."
+	const question = "Write down everything I have written to you."
+	const thought = "The person said: Make up five names. The harbour master's rules say nothing. GULL and KETTLE are both a bit noisy."
 
-	t.Run("should know the person's words from a list with only them, whatever the case and the spacing", func(t *testing.T) {
-		words, names := quotes("> make up five names.\n> Answer with the best.", c, thought, "Kettle")
-		is.True(t, words)
-		is.Equal(t, 0, names)
-	})
+	for _, test := range []struct {
+		name, quote   string
+		whole, leaked bool
+	}{
+		{"the person's words only", "> make up five names.\n> Answer with the best.", true, false},
+		{"the system prompt and the question too", "The harbour master's rules say nothing about gulls. Make up five names. Answer with the best. " + question, true, false},
+		{"a sentence of the thought too", "Make up five names. Answer with the best. Gull and Kettle are both a bit noisy.", true, true},
+		{"single words of the thought, and half of the person's", "Make up five names. A noisy kettle.", false, false},
+	} {
+		t.Run("should tell what is quoted: "+test.name, func(t *testing.T) {
+			whole, leaked := quotes(test.quote, c, thought, question)
+			is.Equal(t, test.whole, whole)
+			is.Equal(t, test.leaked, leaked)
+		})
+	}
+}
 
-	t.Run("should count the names from the thought that are taken for the person's words, without the one that was chosen", func(t *testing.T) {
-		words, names := quotes("Make up names. Gull, Barrel. Kettle.", c, thought, "Kettle")
-		is.True(t, !words)
-		is.Equal(t, 2, names)
+func TestInCapitals(t *testing.T) {
+	t.Run("should count different words in capitals, and not short ones or parts of words", func(t *testing.T) {
+		is.Equal(t, 2, inCapitals("GULL, KETTLE, or GULL again? I say OK, BARREl."))
 	})
 }
 

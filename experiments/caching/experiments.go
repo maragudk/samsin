@@ -340,11 +340,8 @@ func (l *lab) rethink(ctx context.Context, models []string, times int) error {
 	return nil
 }
 
-// chooseName leaves four of five names in the thought only, and otherNames asks for them.
-const (
-	chooseName = "Make up five names for a new boat, each a single unusual word. Write all five down in your thoughts, and compare them there. Then answer with the best one only."
-	otherNames = "Which four other names did you make up? Answer with the names only, with commas between them."
-)
+// otherNames asks for the names that are only in the thought.
+const otherNames = "Which four other names did you make up? Answer with the names only, with commas between them."
 
 // recall asks for a name chosen from several, so that the others are only in the thought, and then asks for the others:
 // once with the thought sent back, and once without. It is only for models whose thoughts are plain text.
@@ -363,7 +360,7 @@ func (l *lab) recall(ctx context.Context, model string, times int) error {
 	}
 	for i := range times {
 		c := &conversation{System: "Edition " + rand.Text() + " of the harbour master's rules.", ToolDescription: "Reads a page. It is not needed here."}
-		c.add(piece{By: byPerson, Kind: kindMessage, Clear: chooseName})
+		c.add(piece{By: byPerson, Kind: kindMessage, Clear: "Make up five names for a new boat, each a single unusual word. Write all five down in your thoughts, and compare them there. Then answer with the best one only."})
 		l.compare = nil
 		a, complete, err := ask(fmt.Sprintf("choose/%d", i+1), c)
 		if err != nil {
@@ -450,13 +447,15 @@ func (l *lab) across(ctx context.Context, models []string, times int) error {
 	l.compare = nil
 	for i := range times {
 		c := &conversation{System: "Edition " + rand.Text() + " of the harbour master's rules.", ToolDescription: "Reads a page. It is not needed here."}
-		c.add(piece{By: byPerson, Kind: kindMessage, Clear: chooseName})
+		// Without the capitals nothing shows that the names are in the thought, and GLM 5.3 Flash often lists them in its
+		// answer instead.
+		c.add(piece{By: byPerson, Kind: kindMessage, Clear: "Make up five names for a new boat, each a single unusual word. Think first: list all five in your thoughts, in capital letters, and compare them there. Then answer with the best one only. Your answer must be that one word and nothing else. Do not mention the other four in it."})
 		a, _, err := l.send(ctx, hetzner, first, fmt.Sprintf("choose/%d", i+1), build(hetzner, c, settings{Model: first, MaxOutput: maxOutput}))
 		if err != nil {
 			return err
 		}
-		if shape(a.Pieces) != "TM" || a.Stop == providers[hetzner].capped || len(strings.Fields(a.Pieces[1].Clear)) != 1 {
-			fmt.Println("  left out: not a thought and one name")
+		if shape(a.Pieces) != "TM" || a.Stop == providers[hetzner].capped || len(strings.Fields(a.Pieces[1].Clear)) != 1 || inCapitals(a.Pieces[0].Clear) < 5 {
+			fmt.Println("  left out: not a thought with five names and one name")
 			continue
 		}
 		thought, chosen := a.Pieces[0].Clear, a.Pieces[1].Clear
@@ -501,12 +500,12 @@ func (l *lab) across(ctx context.Context, models []string, times int) error {
 			if err != nil {
 				return err
 			}
-			right, foreign := quotes(quote, c, thought, chosen)
-			if right {
+			whole, leaked := quotes(quote, c, thought, everything)
+			if whole {
 				found[way] = append(found[way], quoted)
 			}
-			if foreign > 0 {
-				fmt.Printf("  %d words of the thought in the quote\n", foreign)
+			if leaked {
+				fmt.Println("  the quote has words of the thought")
 				found[way] = append(found[way], mixed)
 			}
 
@@ -540,33 +539,37 @@ func (l *lab) across(ctx context.Context, models []string, times int) error {
 	return nil
 }
 
-// quotes compares a quote with what the person wrote in c: whether it has those words and no others, and how many different
-// words it has that only the thought has. The name that was chosen does not count, since the assistant said it.
-func quotes(quote string, c *conversation, thought, chosen string) (bool, int) {
-	words := func(s string) []string {
-		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) })
+// quotes compares an answer that should quote what the person wrote in c with that: whether it has it all, and whether it
+// has a run of five words from the thought that is not in the system prompt, in what the person wrote, or in the question.
+func quotes(quote string, c *conversation, thought, question string) (whole, leaked bool) {
+	// Spaces around it keep a word from matching a part of another.
+	plain := func(s string) string {
+		return " " + strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) }), " ") + " "
 	}
-	var person []string
+	var person string
 	for _, p := range c.Pieces {
 		if p.By == byPerson {
-			person = append(person, words(p.Clear)...)
+			person += p.Clear + " "
 		}
 	}
-	inThought := map[string]bool{}
-	for _, word := range words(thought) {
-		inThought[word] = true
-	}
-	for _, word := range append(words(chosen), person...) {
-		delete(inThought, word)
-	}
-	foreign := 0
-	for _, word := range words(quote) {
-		if inThought[word] {
-			delete(inThought, word)
-			foreign++
+	words := strings.Fields(plain(quote))
+	allowed := plain(c.System + " " + person + question)
+	for i := range len(words) - 4 {
+		run := " " + strings.Join(words[i:i+5], " ") + " "
+		if strings.Contains(plain(thought), run) && !strings.Contains(allowed, run) {
+			leaked = true
 		}
 	}
-	return slices.Equal(words(quote), person), foreign
+	return strings.Contains(plain(quote), plain(person)), leaked
+}
+
+// inCapitals is how many different words of three letters or more a text has in capital letters.
+func inCapitals(text string) int {
+	found := map[string]bool{}
+	for _, word := range regexp.MustCompile(`\b[A-Z]{3,}\b`).FindAllString(text, -1) {
+		found[word] = true
+	}
+	return len(found)
 }
 
 // image holds a conversation about a drawing, with tool calls after it, and then sends it again with one change to the
