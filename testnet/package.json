@@ -2,7 +2,7 @@
   "name": "samsin-testnet",
   "private": true,
   "type": "module",
-  "dependencies": {
+  "devDependencies": {
     "@atproto/dev-env": "0.10.2"
   },
   "allowScripts": {
