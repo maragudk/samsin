@@ -29,6 +29,20 @@ One container, built from `node:24.24.0-bookworm-slim` (pinned by digest), with 
 
 **Why not an official image.** There is an official PDS image, `ghcr.io/bluesky-social/pds:0.4.7001`, for arm64, with Spaces (`@atproto/pds` 0.7.1). It needs a PLC, and no official PLC image was usable: the newest one that can be pulled without a login, `ghcr.io/bluesky-social/did-method-plc`, is from 2023-09-26, for amd64 only, and its entry point needs Postgres. No official image of the dev-env was found. Newer PLC source can run without Postgres, but its image registry refuses anonymous access.
 
+**Newer versions than the packages ask for.** GitHub reported 54 security alerts for packages below the dev-env, whose newest release still asks for the affected versions. The `overrides` in `/testnet/package.json` replace them. The smoke check passes with all of them.
+
+| Package | Without the override | With it | Used by the test network |
+|---|---|---|---|
+| `@aws-sdk/s3-request-presigner` | 3.879.0, which brings `fast-xml-parser` 5.2.5 | 3.1195.0, which does not | Loaded, but blobs are not stored in S3 |
+| `undici`, below `@connectrpc/connect-node` | 5.29.0, which brings `@fastify/busboy` 2.1.1 | 6.29.2, which does not | Loaded, and only needed on a Node.js without `Headers` |
+| `sharp` | 0.33.5 | 0.35.6 | Loaded by the AppView's code, which does not run |
+| `kysely`, below `@did-plc/server` | 0.23.5 | 0.29.10 | No: the PLC server has an old copy built into its own files, which stays. It is for Postgres, and this PLC is in memory |
+| `nodemailer` | 6.10.1 | 10.6.10 | Yes, but it only turns mail into JSON, and sends nothing. The PDS's mails came out the same with both |
+
+When moving to a newer dev-env, remove the overrides, run `npm audit`, and put back only those still needed: an override also holds a package back when the dev-env asks for something newer.
+
+`zod` stays at 3.25.76 and 3.23.8, with one alert (GHSA-mrhx-c7xc-m3w5): parsing a large array of invalid items takes a lot of memory. The fix is only in 4.6.6 and later, and with 4.6.7 the PDS stops at startup with `z.string(...).refinement is not a function`. The flaw can be reached without logging in, through `authorization_details` in a request to `/oauth/par`, but the PDS refuses a body over 100 KiB there. A body of 80 KB with 40,000 invalid items was answered in 0.13 seconds and took about 50 MB, and the network stayed healthy.
+
 **Not covered by the lockfile.** `better-sqlite3` downloads its compiled binary from GitHub when the image is built. Its version is pinned, but npm does not check the download's hash. If the download fails, the build fails, since the image has no compiler (*inferred*).
 
 **Data.** The container's file system is read-only except for `/tmp`, which is in memory. There is no volume. Stopping the container removes the accounts, records, and blobs, and the PLC's identities.

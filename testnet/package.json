@@ -7,18 +7,17 @@
   },
   "allowScripts": {
     "better-sqlite3@12.11.1": true,
-    "protobufjs": false,
-    "sharp": false
+    "protobufjs": false
   },
   "overrides": {
-    "@connectrpc/connect-node@1.7.0": {
+    "@aws-sdk/s3-request-presigner": "3.1195.0",
+    "@connectrpc/connect-node": {
       "undici": "6.29.2"
     },
-    "@aws-sdk/s3-request-presigner": "3.1195.0",
-    "sharp": "0.35.6",
     "@did-plc/server": {
       "kysely": "0.29.10"
     },
-    "nodemailer": "10.6.10"
+    "nodemailer": "10.6.10",
+    "sharp": "0.35.6"
   }
 }
