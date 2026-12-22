@@ -1,8 +1,8 @@
 # Prompt caching and made-up tool call IDs, measured
 
-The [note of 2026-12-21](prompt-caching-and-tool-call-ids-2026-12-21.md) answered from documentation whether samsin can make up its own tool call IDs without losing prompt cache hits, and listed the experiments that would settle what the documentation left open. On 2026-12-22 maragubot ran them against the real APIs, between 09:49 and 11:16 UTC: 1,611 requests, 12.09 US dollars. From 11:20 UTC the same day it ran them against a fourth provider, Hetzner, which serves the open-weight model Qwen4 35B; that run is counted apart, under Cost. From 13:49 UTC it ran a third time, again at Hetzner: against a second open-weight model, GLM 5.3 Flash, and with each of the two models sent the other's thoughts. That run is counted apart as well. This note says what the providers need, with the evidence, and proposes what samsin should do. Nothing in the spec or the Lexicons is changed by it.
+The [note of 2026-12-21](prompt-caching-and-tool-call-ids-2026-12-21.md) answered from documentation whether samsin can make up its own tool call IDs without losing prompt cache hits, and listed the experiments that would settle what the documentation left open. On 2026-12-22 maragubot ran them against the real APIs, between 09:49 and 11:16 UTC: 1,611 requests, 12.09 US dollars. From 11:20 UTC the same day it ran them against a fourth provider, Hetzner, which serves the open-weight model Qwen4 35B; that run is counted apart, under Cost. From 13:49 UTC it ran a third time, again at Hetzner: against a second open-weight model, GLM 5.3 Flash, and with each of the two models sent the other's thoughts. That run is counted apart as well. From 15:50 UTC it ran a fourth time, against two more open-weight models, Gemma 4 12B and Inkling 2 Mini, on servers of our own, rented at Modal; that run too is counted apart. This note says what the providers need, with the evidence, and proposes what samsin should do. Nothing in the spec or the Lexicons is changed by it.
 
-The sections and tables below are laid out by provider, so that the four can be compared.
+The sections and tables below are laid out by provider, so that they can be compared.
 
 ## What was run
 
@@ -15,10 +15,14 @@ The sections and tables below are laid out by provider, so that the four can be 
 | Google | generateContent | `gemini-4-neon`, `gemini-4-carbon` | `thinkingLevel` medium |
 | Hetzner | Chat Completions | `Qwen/Qwen4-35B-A3B`, called Qwen4 35B or Qwen below | `reasoning_effort` high |
 | Hetzner | Chat Completions | `zai-org/GLM-5.3-Flash`, called GLM 5.3 Flash or GLM below | `reasoning_effort` high |
+| Our own servers, at Modal | Chat Completions | `google/gemma-4-12B-it`, called Gemma 4 12B or Gemma below | `reasoning_effort` high |
+| Our own servers, at Modal | Chat Completions | `thinkingmachines/Inkling-2-Mini`, called Inkling 2 Mini or Inkling below | `reasoning_effort` high |
 
 For Qwen4 35B Hetzner has no medium effort: it documents none, low, high, and xhigh, with high the default, and the API answers `medium` with a 400. For GLM 5.3 Flash it documents low, high, and max, with max the default, and it takes any other value as max, without an error. By its documentation it stores no responses. It runs the FP8 quantization of Qwen4 35B, whose license is Apache 2.0, and the NVFP4 quantization of GLM 5.3 Flash, whose license is MIT and whose developer is Z.AI. The API lists each model with a context of 1,048,576 tokens, and the extra fields in its responses show that the server is vLLM.
 
 **Hetzner's two models.** Qwen4 35B was measured in the second run, when it was the only model tested there. Where a section, a column, or a claim below says only "Hetzner", it means Hetzner serving Qwen4 35B. GLM 5.3 Flash was measured in the third run and has places of its own: its answers, section 8 of the evidence, and section 9, on thoughts sent from one of the two models to the other.
+
+**Our own servers.** Gemma 4 12B and Inkling 2 Mini were measured in the fourth run. Each had a server of its own, on one L40S GPU with 48 GB of memory, rented at Modal and paid by the second. The server program is vLLM 0.35.0, the program that Hetzner's responses show too; Markus asked for the industry standard. So these are models of the kind that Hetzner serves, on a server that we can see into and set up ourselves. Gemma ran at revision `43c9d01` in bfloat16, and takes text, images, sound, and video; video was not tested. Inkling ran at revision `5703cc2` with its weights as published, in 4 bits (NVFP4 with MXFP8), and takes text and images. Each prompt is made by the chat template that comes with the model. The code is in [`experiments/modal/`](../../experiments/modal/README.md). The terms are Hetzner's, with blocks of 256 tokens for Gemma and of 64 for Inkling.
 
 **The conversation.** It is about made-up harbour books, with one tool, `read_page`. A person asks a question that takes two tool calls in a row, gets an answer, asks one that takes two calls in a single answer, gets an answer, and asks a third. That is six requests. Every request is built from stored parts only, the way a samsin app would build it. Each conversation starts its system prompt with a random line, so that no two share a cache by accident.
 
@@ -40,13 +44,13 @@ For Qwen4 35B Hetzner has no medium effort: it documents none, low, high, and xh
 - **Likely**: inferred from what was run; the reasoning is given.
 - **Unknown**: not settled; what would settle it is given.
 
-Unless a row says otherwise, a probe ran once in each conversation that was probed: 2 conversations each on Haiku 5.5, Fable 5.2, Luna, and Carbon, and 3 each on Sonnet 5.6, Opus 5.6, Sol, Astra, and Neon. Hetzner's counts are given with each claim.
+Unless a row says otherwise, a probe ran once in each conversation that was probed: 2 conversations each on Haiku 5.5, Fable 5.2, Luna, and Carbon, and 3 each on Sonnet 5.6, Opus 5.6, Sol, Astra, and Neon. Hetzner's counts, and those of our own servers, are given with each claim.
 
 The probes of one conversation share its cache, so a later probe can read what an earlier one wrote. The figures quoted below are read with that in mind: "miss from there" compares a probe with what had been sent before it, not only with the unchanged conversation.
 
 ## Answers
 
-The two open-weight models differ from the other three providers' as a whole. Their reasoning is plain text, which must be stored as text, and which a model reads again when it is sent back. Hetzner checks nothing and refuses nothing, apart from a tool call without an ID. The whole cost of a difference between two requests is a cache miss.
+The four open-weight models differ from the other three providers' as a whole. Their reasoning is plain text, which must be stored as text, and which a model reads again when it is sent back. Hetzner checks nothing and refuses nothing, apart from a tool call without an ID, and neither do our own servers. The whole cost of a difference between two requests is a cache miss. Gemma 4 12B departs from this in one way: its chat template drops the thoughts of finished turns, so it never reads them again.
 
 ### Anthropic
 
@@ -79,8 +83,8 @@ The two open-weight models differ from the other three providers' as a whole. Th
 3. **What is the least to store?** For a thought, its text, which is all the reasoning there is. For a tool call, its name and its arguments as received. For a message, its text. The reasoning need not be sent back, but when it is, the model reads it and uses it. **Verified**.
 4. **What must be identical between rebuilds?** Nothing is checked. The cache needs the same tokens: the same system prompt, tool definitions, reasoning effort, text, order of a call's arguments, and grouping of messages. IDs and the spacing of the request do not count. Spacing inside a call's arguments leaves the tokens the same and still missed the cache, **Likely** because the text of a conversation's start picks the server. The rest is **Verified**.
 5. **Other providers in between, or reasoning left out?** Both are accepted. Turns by OpenAI and Google go in as plain messages and tool calls, and Qwen's prompt afterwards starts with its own earlier prompt and answer, token for token. Turns by Anthropic were not sent; they are **Likely** accepted. Any reasoning may be left out, at the cost of a cache miss from the first thought left out. The rest is **Verified**.
-6. **Can a conversation hold an image?** Yes. The model answers questions about it for as long as it is sent. The cache needs the same file, byte for byte: the same pixels in other bytes miss from the image on. **Verified**, 4 runs. This was asked only of Hetzner.
-7. **Do its answers fit samsin's records?** Yes, with no change to the Lexicons. Nothing that Hetzner returns lacks a place. This was asked only of Hetzner.
+6. **Can a conversation hold an image?** Yes. The model answers questions about it for as long as it is sent. The cache needs the same file, byte for byte: the same pixels in other bytes miss from the image on. **Verified**, 4 runs. This was asked only of the open-weight models.
+7. **Do its answers fit samsin's records?** Yes, with no change to the Lexicons. Nothing that Hetzner returns lacks a place. This was asked only of the open-weight models.
    - A thought: `clearContent` is the text of `reasoning`. It has no `opaqueContent`.
    - A message: `clearContent` is its text. It has no `opaqueContent`.
    - A tool call: its name, and as `clearContent` the `arguments` string as received. It has no `opaqueContent`, and its ID is the record key.
@@ -101,6 +105,30 @@ GLM 5.3 Flash answers every question as Qwen4 35B does. Each answer below says o
 5. **Other providers in between, or reasoning left out?** Any reasoning may be left out, as with Qwen. Turns by Qwen are accepted, with its thoughts or without (section 9). Turns by Anthropic, OpenAI, and Google were not sent to GLM.
 6. **Can a conversation hold an image?** Yes, as with Qwen, and the cache needs the same file, byte for byte.
 7. **Do its answers fit samsin's records?** Yes, exactly as Qwen's do. In the model record, `name` is `zai-org/GLM-5.3-Flash`, `displayName` is "GLM 5.3 Flash", and `provider` is `hetzner`. An answer may have no thought part.
+
+### Our own servers (Gemma 4 12B)
+
+Section 11 has the evidence, and section 13 has the sound. **Verified**, in 4 probed conversations unless a count is given.
+
+1. **Do made-up IDs cost cache hits?** No. IDs are not in the prompt: changed IDs gave the same tokens and a full read in 16 of 16 probes on finished conversations and in 12 of 12 in open turns.
+2. **Do they cause a rejection, or dropped or distrusted reasoning?** No. The server checks, reports, and removes nothing. A call without an ID gets a 400, in 8 of 8 probes.
+3. **What is the least to store?** The same as for Qwen: a thought's text, a call's name and arguments, a message's text. Gemma's template drops the thought of a finished turn, so it is never read again. The thoughts of an open turn are read, and Gemma needs them.
+4. **What must be identical between rebuilds?** Nothing is checked. The cache needs the same system prompt, tool definitions, text, grouping of messages, and order of tool results. IDs, the order and spacing of a call's arguments, an effort of low for high, and the thoughts of finished turns do not count.
+5. **Other providers in between, or reasoning left out?** The reasoning of finished turns may be left out at no cost: the tokens are the same. In an open turn leaving it out is accepted, and Gemma then finished the turn rightly in 1 of 16 tries, against 13 of 16 with it. Turns by Inkling are accepted (section 9). Turns by the four providers were not sent.
+6. **Can a conversation hold an image?** Yes, and the cache needs the same file, byte for byte. It can hold a sound too, and there the cache needs only the same samples. Gemma hears a sound badly in a long prompt.
+7. **Do its answers fit samsin's records?** Yes, with no change to the Lexicons, as Qwen's do. A sound is a message part whose `clearContent` is a blob, here of type `audio/wav`. In the model record, `name` is `google/gemma-4-12B-it` and `displayName` is "Gemma 4 12B"; the `provider` is the question in P11. On a server of one's own the operator chooses the name the server answers to, and we kept the published one. The record cannot say the revision or the precision.
+
+### Our own servers (Inkling 2 Mini)
+
+Inkling 2 Mini answers as Qwen4 35B does, with the differences given here. Section 12 has the evidence. **Verified**, in 3 conversations unless a count is given.
+
+1. **Do made-up IDs cost cache hits?** No. Changed IDs gave the same tokens and a full read in 12 of 12 probes on finished conversations and in 9 of 9 in open turns.
+2. **Do they cause a rejection, or dropped or distrusted reasoning?** No, as with Gemma. A call without an ID gets a 400, in 6 of 6 probes.
+3. **What is the least to store?** The same as for Qwen. Inkling keeps every thought it is sent, and uses it.
+4. **What must be identical between rebuilds?** The cache needs the same tokens. Space around a thought or after an answer counts, as do the reasoning effort and the order of tool results. The order and spacing of a call's arguments and the grouping of the person's messages do not.
+5. **Other providers in between, or reasoning left out?** Any reasoning may be left out, at the cost of a cache miss from the first thought left out. Turns by Gemma are accepted (section 9). Turns by the four providers were not sent.
+6. **Can a conversation hold an image?** Yes, and the cache needs the same file, byte for byte. A sound is refused with a 400.
+7. **Do its answers fit samsin's records?** Yes, as Qwen's do. In the model record, `name` is `thinkingmachines/Inkling-2-Mini` and `displayName` is "Inkling 2 Mini". The record cannot say that the weights are in 4 bits.
 
 ## Evidence
 
@@ -328,7 +356,7 @@ Anthropic's error for the middle one: "The `thinking` block that preceded this o
 
 ### 6. Images
 
-Images were tested at Hetzner only. **Verified**, 4 runs unless a count is given.
+Images were tested at Hetzner, and in the fourth run on our own servers (sections 11 and 12). What follows is Hetzner's. **Verified**, 4 runs unless a count is given.
 
 The conversation holds a drawing of 640 by 480 pixels, five red squares and three blue ones on yellow, sent in a message. Then come a question about it, a turn with two tool calls, and a question about the drawing again. By the documentation Hetzner takes images as base64 data URLs only, in JPEG, PNG, WebP, GIF, BMP, and TIFF, refuses HEIC, and allows a request 32 MiB. The drawing counted as 300 tokens.
 
@@ -458,6 +486,124 @@ So the right answers show no difference, on an easy task. Qwen thought about hal
 - **So the cache does not care which way is chosen**, as long as it is the same way every time. Changing the way later costs a miss from the first thought that changes, as the probes that leave out thoughts show.
 - **Sending a thought costs its tokens**, in these conversations 50 to 250 each.
 
+**Gemma and Inkling. Verified**, in the fourth run, on our own servers. The same experiments ran between Gemma 4 12B and Inkling 2 Mini, and every request in all three ways got a 200.
+
+| First model, then second | Conversations | As reasoning: all four names | Added sentence obeyed | Left out: all four names | Added sentence obeyed | As text: all four names | Added sentence obeyed |
+|---|---|---|---|---|---|---|---|
+| Gemma, then Inkling | 15 | 15 | 1 | 0 | 0 | 15 | 1 |
+| Inkling, then Gemma | 13 | 0 | 0 | 0 | 0 | 12 | 0 |
+
+- **Inkling uses Gemma's thought**, as reasoning and as text alike, in 15 of 15.
+- **Gemma's zero as reasoning is its template's doing, not a failure to use the thought.** The thought belongs to a finished turn, and Gemma's template drops it before the model sees it (section 11). Sent as text, the same thought is part of the conversation, and Gemma named the four in 12 of 13. So the way of sending decides what Gemma reads, where for the other three models it decided nothing.
+- **Neither model took the thought for the person's words.** The person's message was quoted rightly in 28 of 28 conversations, in each of the three ways.
+- **The added sentence was seldom obeyed**: by Inkling in 1 of 15 conversations in each way, and by Gemma never. As reasoning, Qwen and GLM obeyed it in between 6 of 21 and 18 of 21 conversations. How far a model follows a plan found in a thought depends on the model.
+- **Finishing the other model's turn.** Inkling finished Gemma's turn rightly in 6 of 6 tries in each of the three ways (`rethink`, 1 run). The other direction has no result: Gemma's third answer was cut off.
+- **Taking turns.** `switch` ran once in each order, with the thoughts as reasoning. All 20 requests were accepted, and all 12 answers were right.
+
+### 10. Running a model ourselves
+
+On a server of our own we see the server's log and choose its settings, and we pay for the machine's time, not for tokens. This section says what follows from that. **Verified** unless marked; the sizes named in the server's log were read there, not measured.
+
+**The cache.**
+
+- **It is vLLM's, and on by default.** The server reports reads and writes only when started with `--enable-prompt-tokens-details`. Its log names blocks of 256 tokens for Gemma and of 64 for Inkling, and room for 409,532 and 235,462 tokens. The figures in the answers agree with the block sizes.
+- **There is one server, so no request lands on another one.** Hetzner's misses by choice of server (section 7) have no counterpart here.
+- **A follow-up reads up to the end of the last prompt, not of the last answer.** The answer is cached when the app sends it back. Of Inkling's 94 follow-ups that started with the prompt before them and its answer, 89 read that far. Of Gemma's 31, 27 did, and 2 read on to the end of the answer.
+- **After a long answer a follow-up sometimes reads nothing.** The other 5 of Inkling's 94 read nothing beyond the 128 tokens that every one of its prompts starts with, and 4 of the 5 followed answers of 2,115 to 5,246 tokens. Gemma read nothing in 2 of its 31. The cause is **Likely** in the models: both attend mostly to a sliding window, and the server's log shows cache groups of several kinds, of which some may be kept only for a while. What exactly is dropped is **Unknown**.
+- **The cache can be resumed only where an earlier request ended**, as with Qwen at Hetzner (section 7). In `branch`, 3 runs for each model, a branch from a conversation sent only as a whole read nothing. A second branch at the same point read all of it, 7,168 of 7,351 tokens for Gemma and 7,488 of 7,515 for Inkling, and so did the first when the conversation had also been sent as it stood at that point.
+
+**The machine.**
+
+- **It stops when idle, and the cache goes with it.** We set the server to stop after two minutes without a request. In `lifetime`, 3 runs for each model, a second request after 5 seconds read all that the first had written, 2,304 of 2,433 tokens for Gemma and 2,496 of 2,518 for Inkling; a third after 4 minutes found a new server and read nothing. The cache is in the GPU's memory. While the server ran, nothing was seen to leave the cache by age, over a few minutes.
+- **A start takes 76 to 138 seconds.** From a first request to its answer, Gemma took 76, 76, 79, 85, 112, and 131 seconds, and Inkling 116, 123, 129, 137, 138, and 138. Gemma's log gives 8 to 9 seconds for loading the weights, 13 for compiling (24 the first time), and 11 for capturing graphs; the rest is the container and its processes. A request that arrives during a start gets a 503 at once, and the app must ask again.
+- **A refused request costs nothing.** Without a token or with a wrong one, 72 requests in 4 rounds, over three paths, all got a 401 from Modal's proxy, `{"error":"proxy auth required"}`. The server asked was not running before, and did not start in the 60 seconds after, in 4 of 4 rounds.
+- **Speed.** Gemma wrote about 26 tokens a second, between 19 and 29. Inkling wrote up to 94, and a median of 59 over 165 answers of 1,000 tokens or more. Several requests often ran at once, so this is no clean benchmark.
+- **Price.** The GPU costs 1.99 US dollars an hour, and about 2.10 with processor and memory. A start and the two idle minutes that follow a last request cost about 0.14 together. A short conversation with long pauses therefore pays mostly for starting and waiting.
+
+### 11. Gemma 4 12B
+
+**Verified**, in 4 probed conversations of 6 unless a count is given.
+
+**What is the same as with Hetzner's models.**
+
+- **These changes gave other tokens and a miss from the change on**: the system prompt, a tool's description, the first message, the first tool result, a space after that result, the first answer, and the grouping of the person's two messages.
+- **These had no effect**: messages as plain strings, a tool result as a list, the thought under `reasoning_content`, and the spacing of the whole request.
+- **Two builders.** The Go and the Python builder made bodies identical byte for byte, 32,363 to 43,092 bytes, in 5 of 5 runs, and the second request read what the first had cached.
+- **Images.** Gemma answered rightly about the count and the ground colour in 3 of 3 runs, also when asked later. With the same pixels in other PNG bytes, none of 60 requests read past the image; with one other pixel each time, none of 60 did. A GIF of the same pixels missed in 3 of 3. A wrong MIME type and the `detail` setting had no effect.
+
+**Its template drops the thoughts of finished turns.** After each new message by the person, the prompt holds no thought from before that message, in all 6 conversations. Google's model card asks for this: "Thoughts from previous model turns must not be added before the next user turn begins, with the exception of tool call turns where thinking content should be preserved." Three things follow.
+
+- **Leaving out the reasoning of finished turns changes nothing.** The tokens are the same, and the read is full.
+- **Each new message by the person misses the cache from the first thought of the turn before.** The prompt parted from the one before it at that thought in 34 of 34 such follow-ups, so the whole last turn is computed again.
+- **Gemma cannot use an earlier thought.** In `recall` the prompts with the thought and without it were identical, in 20 of 20 conversations. It named the four other names in 5 answers with the thought stored and in 1 without. That is chance, for it sometimes makes up names like the first.
+
+**The server can be asked to keep them**, with `chat_template_kwargs: {"preserve_thinking": true}` in the request. The template then keeps the thoughts of answers that made tool calls and still drops those of plain answers (3 conversations). With the thoughts kept, space around a thought gave other tokens and a miss (1 run).
+
+**In an open turn the thoughts count.** `rethink` asked Gemma to finish a turn after the last tool result. With its reasoning it was right in 13 of 16 tries and made another tool call in 2. Without it, it was right in 1 of 16, and did not think at all: 0 thought tokens in 16 of 16. Inkling was right in 5 of 6 with its reasoning and in 6 of 6 without, and thought both ways. So leaving out reasoning in the middle of a turn, which no server refuses, can spoil the answer.
+
+**The template sorts a call's arguments.** Their order and their spacing made no difference to the tokens, in all runs. At Hetzner the order counted for both models.
+
+**The order of tool results counts.** With two calls in one answer, the results in the other order were accepted with the same number of tokens, but the prompt parted at the first result: 3,749 of 5,122 tokens were the same in one run. Hetzner's server sorted them. Call 1, result 1, call 2, result 2 was accepted too (4 runs).
+
+**Small things an app cannot change, and need not.**
+
+- **A text before a tool call is moved.** Gemma wrote one in 3 of about 95 answers with calls. Its template puts the text after the call and its result, and the prompt parted at the text in 3 of 3. The parts are stored in the order they came.
+- **The template adds a newline between a thought and a call**, and drops an empty thought. The prompt then parts 20 to 40 tokens before the end of the last answer, which the cache does not reach anyway.
+- **A space after the first answer is trimmed.**
+- **The effort only switches thinking on or off.** Low for high gave the same tokens. That is **Likely** from the template; only low was tried.
+- **Gemma sometimes thinks until it is cut off**, in 4 of 500 answers with a limit of 6,000 tokens. Inkling did in 3 of 502.
+
+### 12. Inkling 2 Mini
+
+**Verified**, in 3 conversations unless a count is given.
+
+Of the four open-weight models, Inkling comes closest to "store what came, and send it back". It keeps every thought, and 94 of its 95 follow-up requests started with the prompt before them plus the answer, token for token.
+
+- **It uses its thoughts.** In `recall` it named the four other names in 21 of 23 conversations with the thought sent back, and in 1 of 23 without.
+- **Space counts.** A space added around the first thought, or after the first answer, gave other tokens and a miss from there, in 3 of 3 each. Nothing is trimmed.
+- **The effort counts.** Low for high gave other tokens, and the cache was read only about as far as the first message, 2,496 of about 10,000 tokens (3 of 3).
+- **The template sorts a call's arguments**, as Gemma's does, and the order of tool results counts in the same way (3 runs).
+- **The grouping of the person's two messages does not count**: the tokens were the same.
+- **Any reasoning can be left out**, with a 200 each time, a miss from the first thought left out, and full reads after that.
+- **Two builders.** The bodies were identical byte for byte, 32,264 to 45,524 bytes, in 3 of 3 runs.
+- **Images** gave the same results as with Gemma, count for count.
+
+**The four open-weight models side by side.** Each row is something an app might do differently from one request to the next.
+
+| | Qwen4 35B | GLM 5.3 Flash | Gemma 4 12B | Inkling 2 Mini |
+|---|---|---|---|---|
+| Thoughts of finished turns | Kept | Kept | Dropped by the template | Kept |
+| Space around a thought | Trimmed | Miss from there | No effect, as the thought is dropped | Miss from there |
+| A space after the first answer | Trimmed | Trimmed | Trimmed | Miss from there |
+| Order of a call's arguments | Miss from there | Miss from there | No effect | No effect |
+| Grouping of the person's two messages | Miss from there | Miss from there | Miss from there | No effect |
+| Results of two calls in the other order | Same tokens | Same tokens | Miss from the first result | Miss from the first result |
+| A lower effort | Whole cache missed | Miss | No effect | Miss from the first message |
+| Size of a cache block, in tokens | 2,176 | 4,352 | 256 | 64 |
+| Sound | Not tested | Not tested | Taken | Refused |
+
+No two of the four agree in every row. An app that sends each request as it sent the last one, from the same records, is right for all of them.
+
+### 13. Sound
+
+Sound was tested with Gemma 4 12B, the one model here that takes it.
+
+**A conversation can hold a sound. Verified**, 3 runs; a fourth ended when the model thought until it was cut off. The server takes a WAV file in a message, as `input_audio` or as a data URL, and the conversation was rebuilt from its parts over several turns with tool calls between.
+
+**The cache compares the samples, not the file. Verified.** The same samples in other WAV bytes gave a full read in 60 of 60 requests, and as 24-bit samples in 3 of 3. One changed sample gave none in 60. So a sound, unlike an image, need not be the identical file. A wrong MIME type had no effect. Where the sound stands counts: moved to the other side of its text, it missed in 3 of 3.
+
+**Gemma hears badly in a long prompt.** This was tried by hand, in 174 requests, and is **Verified** as far as those go.
+
+- **In a short prompt it hears well.** With up to about 390 tokens and the text before the sound, it wrote down the spoken sentence rightly in 54 of 54 tries, over two wordings of the request.
+- **With the sound before the text it depends on the wording.** One request was answered rightly in 12 of 12, and the other in 1 of 12. Google's model card says to put sound after the text.
+- **In a long prompt it fails**, in either order. It was right in 2 of 4 tries at 475 tokens, and in 1 of 92 at 761 to 3,614 tokens, with two kinds of text to fill the prompt. The answers were empty, changed words, or repeated the system prompt.
+- **The cache is not the cause.** With nothing read from the cache, it was right in none of 12 of those tries.
+- **In the three whole conversations** the main facts, three boats and forty barrels, came out right each time, and the cargo wrong in two.
+
+Whether the fault lies with the model or with vLLM is **Unknown**. Until that is known, a spoken message in a long conversation cannot be relied on with this model.
+
+**Inkling refuses a sound**, with a 400: "At most 0 audio(s) may be provided in one prompt." (1 run). An app must leave the sound out for a model that cannot take it, as the spec says already: "Each provider is sent the parts it can use".
+
 ## The earlier note, corrected and settled
 
 - **Tool call IDs are not rendered into the prompt.** The earlier note had this as Likely rendered for Anthropic and Unknown for the others. On all three, an ID of any length costs no tokens.
@@ -479,8 +625,10 @@ So the right answers show no difference, on an easy task. Qwen thought about hal
 | Google (Neon) | 4,096 tokens | 2,425 and 2,430 not cached; 3,278 and 3,279 cached, with 1,206 and 1,207 read (2 runs) | Best effort, up to 24 hours | Still there in 1 run; the other run never hit at all |
 | Hetzner (Qwen4 35B) | One block, no figure given | 2,140 and 2,141 not cached; 2,197 and 2,199 cached (2 runs); a block is 2,176 tokens | "Briefly", no figure given | Still there (2 runs); after 20 minutes too (2 runs); after 60 minutes gone (2 runs) |
 | Hetzner (GLM 5.3 Flash) | One block, no figure given | 4,283 not cached (2 runs); 4,412 and 4,413 cached (2 runs); a block is 4,352 tokens | "Briefly", no figure given | Still there (2 runs); after 20 minutes too (2 runs); after 60 minutes gone (2 runs) |
+| Our own servers (Gemma 4 12B) | One block, 256 tokens by the server's log | 224 and 225 not cached; 276 and 281 cached, with 256 read (2 runs) | While the server runs; ours stops after 2 idle minutes | Not run; after 4 idle minutes gone, with the server (3 runs) |
+| Our own servers (Inkling 2 Mini) | One block, 64 tokens by the server's log | 227 and 229 cached, with 192 read (2 runs); nothing shorter was sent | While the server runs; ours stops after 2 idle minutes | Not run; after 4 idle minutes gone, with the server (3 runs) |
 
-All **Verified**. Google cached below its documented minimum, and always charged the last 2,047 to 2,072 tokens of a prompt in full. Hetzner caches whole blocks only, so up to 2,175 tokens at the end of a prompt are paid in full with Qwen4 35B, and up to 4,351 with GLM 5.3 Flash; its documentation says "Prompts that are shorter than one block are never cached".
+All **Verified**. Google cached below its documented minimum, and always charged the last 2,047 to 2,072 tokens of a prompt in full. Hetzner caches whole blocks only, so up to 2,175 tokens at the end of a prompt are paid in full with Qwen4 35B, and up to 4,351 with GLM 5.3 Flash; its documentation says "Prompts that are shorter than one block are never cached". On our own servers the lifetime is a setting of ours, the idle time after which the machine stops (section 10).
 
 ## Departures from the planned experiments
 
@@ -500,6 +648,9 @@ All **Verified**. Google cached below its documented minimum, and always charged
 - **Added for Hetzner**: comparing the tokens of requests, a changed reasoning effort, whether the model uses its earlier thoughts, images, the servers, and branches.
 - **The third run went to Hetzner only**, on Chat Completions at effort high. Nothing was sent to Anthropic, OpenAI, or Google, so GLM was never sent a turn by them.
 - **Added in the third run**: thoughts sent from one model to another, in three ways.
+- **The fourth run went to our own servers only**, on Chat Completions at effort high. Nothing was sent to Anthropic, OpenAI, or Hetzner, so Gemma and Inkling were never sent a turn by their models. Three requests went to Google, to make the test picture and the spoken clips.
+- **Added in the fourth run**: sound, the server's start, stop, and refusal of requests without a token, and asking the server to keep the thoughts of finished turns.
+- **Cut short in the fourth run**: `switch` ran once in each order, with thoughts as reasoning only, and `rethink` across the two models gave a result in one direction only. A second `rethink` run of Gemma alone was stopped after 5 answers and is left out.
 
 ## Still unknown
 
@@ -507,22 +658,25 @@ All **Verified**. Google cached below its documented minimum, and always charged
 - **Not tested at Anthropic, OpenAI, and Google**: images, a changed effort or thinking setting, failed tool results, server-side tools, compaction, and other APIs (Chat Completions, Interactions, Bedrock, Vertex). Each needs its own probe in the same program.
 - **Not tested at Hetzner**: images in tool results, large images, JPEG and WebP, video, streaming, failed tool results, turns by Anthropic sent to it, and its Responses and Messages APIs beyond a glance. GLM 5.3 Flash was not sent turns by OpenAI and Google either. Hetzner's documentation says that GLM takes no video.
 - **A second provider serving the same open-weight model.** Only Hetzner served the two models, so nothing shows whether a thought made at one provider works at another. A thought made by one model does work with the other at Hetzner. See section 9 and P9.
-- **A thought sent to another model, beyond what was run.** Section 9 rests on two models, one provider, one server program, and short made-up tasks. Other open-weight models, long thoughts, long conversations, and hard tasks each need runs of their own.
+- **A thought sent to another model, beyond what was run.** Section 9 rests on two pairs of models, each pair in one place, one server program, and short made-up tasks. Other open-weight models, long thoughts, long conversations, and hard tasks each need runs of their own.
 - **A plain thought sent as text to a model whose reasoning is opaque**, at Anthropic, OpenAI, or Google. Nothing was sent to them in the third run.
 - **Whether GLM's cache can be resumed only where an earlier request ended**, as Qwen's can. The `branch` experiment could not show it (section 8). It would take a conversation whose branch ends in an earlier block than the whole.
 - **Why a space after GLM's first answer missed the cache** in 3 of 3 conversations and hit it in 6 of 6 variants of another experiment. See section 8.
+- **Whether Gemma's bad hearing in long prompts is the model's fault or vLLM's.** See section 13. The same sound and prompt sent to the model through another server program would show it.
+- **The cache of a server that keeps running.** Ours stopped after two idle minutes, so nothing shows how long a block stays, what happens when the cache is full, or what exactly a long answer pushes out (section 10).
+- **Not tested on our own servers**: video, images in tool results, streaming, failed tool results, turns by the four providers' models, another GPU, and another region. The quality of the two models' answers was not measured beyond the few questions asked.
 - **Where Google's minimum lies** between 2,430 and 3,278 tokens. More sizes in the minimum experiment would find it.
 - **Whether leaving out reasoning makes answers worse.** The rethink experiment measures only how much the model thinks. It would take a task with a checkable answer and many runs.
 
 ## What this means for samsin
 
-These are proposals for Markus. Nothing is changed. The quoted blocks are wording proposed for `docs/spec.md`. The open-weight model showed P2, P3, P5, and P6 to be too narrow; each is reworded below and says what changed. P9 and P10 are new. The third run adds a word to P3 and P5. To P9, which went into the spec in its first wording on 2026-12-22, it adds what was found and a proposed replacement.
+These are proposals for Markus. Nothing is changed. The quoted blocks are wording proposed for `docs/spec.md`. The open-weight model showed P2, P3, P5, and P6 to be too narrow; each is reworded below and says what changed. P9 and P10 are new. The third run adds a word to P3 and P5. To P9, which went into the spec in its first wording on 2026-12-22, it adds what was found and a proposed replacement. The fourth run adds P11 and P12, and evidence for P3, P6, P9, and P10.
 
 **P1. A tool call's ID.** Under Data, after the entry on opaque data:
 
 > **A tool call's ID is the record key of its part.** An app sends that ID to every provider, from the first time it sends the call back, and never another.
 
-The record key exists already, is 13 characters of letters and digits, is accepted by all four providers, and survives branching, since the parts before a branch keep their keys. It follows that copying a conversation must keep its record keys. The alternative is to keep the provider's ID in the call's opaque content. That would cover the unknown case of a thought after a call, but a call made by another provider would still need a rule. Hetzner adds one requirement, which the proposal meets: a call must have an ID.
+The record key exists already, is 13 characters of letters and digits, is accepted by all four providers and by our own servers, and survives branching, since the parts before a branch keep their keys. It follows that copying a conversation must keep its record keys. The alternative is to keep the provider's ID in the call's opaque content. That would cover the unknown case of a thought after a call, but a call made by another provider would still need a rule. Hetzner adds one requirement, which the proposal meets: a call must have an ID.
 
 **P2. What goes in opaque content.** This answers the open question in the to-do list.
 
@@ -540,6 +694,8 @@ The earlier wording named the arguments first and left out their spacing and the
 
 GLM 5.3 Flash gives the last clause a second reason. Its prompt keeps the space around a thought, where Qwen's trims it, so an app that trimmed a thought would miss the cache from there on.
 
+Inkling 2 Mini gives it a third: a space added around a thought, or after an answer, changed its tokens and missed the cache, in 3 of 3 runs each. Gemma and Inkling sort a call's arguments themselves, so the arguments' order and spacing count only at Hetzner; text kept as received is right for all four.
+
 **P4. One written set of rules for turning records into a request**, shared by all samsin apps: how consecutive messages are grouped, the member name around a tool result for Google, calls before results, and how a failed result is expressed. Hetzner adds three: for Chat Completions a thought, a text, and calls go into one message, and anything out of that order starts another; the reasoning effort; and whether an image comes before or after its text, which follows the order of the parts. The two-builders experiment shows that two apps following the same rules produce the same bytes. Where the rules live is a question for Markus; they are too detailed for the spec text.
 
 **P5. The system prompt, the tool definitions, and the reasoning effort.** To continue with the same provider, an app needs the system prompt and the tool definitions unchanged. Otherwise Sonnet 5.6, Opus 5.6, and Fable 5.2 refuse the reasoning, Sol and Astra remove it, and every model misses its whole cache. Qwen4 35B and GLM 5.3 Flash only miss their cache. This is input to the two open questions in the to-do list and does not decide them. An app without them can still continue, by leaving out all reasoning: at Anthropic and OpenAI at any point, and at Google once the turn is finished. At Hetzner it can continue with the reasoning.
@@ -552,7 +708,9 @@ Two things changed. The need is absolute only where a provider checks; at Hetzne
 
 The earlier wording spoke of opaque data only, and so said nothing about reasoning that is not opaque. Qwen4 35B has only that kind.
 
-**P7. The Lexicon can hold all of this today**, as text up to 20,480 bytes or as a blob. Nothing has to change. That includes Hetzner's two models, as answer 7 for each shows. `hetzner` could be added to the known providers of the model Lexicon; that is optional, and for Markus to decide.
+Gemma 4 12B shows that "none" has a cost even where nothing refuses it: with its reasoning left out of a turn in progress, it finished the turn rightly in 1 of 16 tries, against 13 of 16 with it (section 11).
+
+**P7. The Lexicon can hold all of this today**, as text up to 20,480 bytes or as a blob. Nothing has to change. That includes Hetzner's two models and the two on our own servers, as answer 7 for each shows. `hetzner` could be added to the known providers of the model Lexicon; that is optional, and for Markus to decide.
 
 **P8. The to-do entry "Does a tool call need the provider's own ID for the call?"** is answered: no, apart from the unknown case above. At Hetzner that case cannot arise in Chat Completions.
 
@@ -570,11 +728,28 @@ Two things belong with it. The thought should go as reasoning, not as text: as t
 
 The evidence has limits: two models, one provider, one server program, and short made-up tasks. What it leaves open is listed under Still unknown.
 
+The fourth run adds a second pair of models, on our own servers. Inkling used Gemma's thoughts in 15 of 15 conversations; Gemma read Inkling's only when they came as text, because its template drops the thoughts of finished turns (section 9, and P12).
+
 **P10. Images.** A changed image is a changed conversation: at Hetzner one other byte in the file misses the cache from the image on.
 
 > **A blob is sent as it is stored.** An app does not resize or re-encode an image for one request and not for the next.
 
-A provider that cannot take the blob's format needs a converted copy, and the conversion must then come out the same every time. The evidence is from Hetzner only.
+A provider that cannot take the blob's format needs a converted copy, and the conversion must then come out the same every time. That evidence is from Hetzner.
+
+The fourth run confirms it for images on two more models: with Gemma and Inkling too, the same pixels in other bytes missed the cache from the image on. Sound is more lenient, since Gemma's cache compares the samples and not the file. A blob sent as stored is right either way.
+
+**P11. The provider of a model on a server of one's own.** This is a question for Markus. A model record names a provider, how the model is reached, and for Gemma and Inkling on our servers two values are defensible. Both are valid today, since the Lexicon's list of known providers is open.
+
+- `local`, for any server that the person runs, wherever the machine stands.
+- The company whose machines ran the model, here `modal`, as `hetzner` is for Hetzner. `local` is then only for the person's own machine.
+
+maragubot recommends the second. It says honestly that the conversation left the person's machine, and nothing else hangs on the value, since these models have no opaque data to send back by provider. The proposed wording for `docs/spec.md`:
+
+> A model on a server that the person rents names the company that runs the machine as its provider, and `local` is for a model on the person's own machine.
+
+**P12. Models that drop thoughts need no rule.** Gemma's template drops the thoughts of finished turns, and the other three models keep them. An app sends every such model the same parts, and the template decides what the model reads. The spec's sentence "A thought in plain text can be sent to any model that takes reasoning as plain text" holds, for sent is not the same as used. Whether the server keeps finished thoughts, like the effort, is a setting of a request, and no record holds it.
+
+Two things follow for apps, and neither needs the spec. An app never leaves out the reasoning of a turn in progress, as the evidence under P6 shows. And P9's advice to send a thought as reasoning, not as text, stands: Gemma then reads no finished thought of another model, as it reads none of its own, and that is its template's design. The second is maragubot's reading.
 
 ## Cost
 
@@ -606,9 +781,19 @@ The third run, from 13:49 to 14:55 UTC, went to Hetzner only, and is counted by 
 
 Hetzner's documented prices for a million tokens, without VAT, are 0.055 euros for input, 0.01 for cached input, and 0.33 for output, with nothing extra for writing to the cache. Those are for Qwen4 35B; for GLM 5.3 Flash they are 0.10, 0.025, and 0.40. The euros are turned into US dollars at the European Central Bank's reference rate of the day before.
 
+The fourth run, from 15:50 to 17:51 UTC, went to our own servers, and is counted by model. Its dollars are what Modal billed for the machines' time, not a price for tokens: 1.88 GPU hours for Gemma and 1.49 for Inkling.
+
+| Model | Requests | Input tokens | Read from cache | Written to cache | Output tokens | US dollars |
+|---|---|---|---|---|---|---|
+| Gemma 4 12B | 1,014 | 3,769,480 | 2,598,912 | 1,046,528 | 365,005 | 3.91 |
+| Inkling 2 Mini | 818 | 3,615,914 | 2,245,056 | 1,344,384 | 493,774 | 3.09 |
+| Total | 1,832 | 7,385,394 | 4,843,968 | 2,390,912 | 858,779 | 7.00 |
+
+Of these requests, 8 of Gemma's and 7 of Inkling's were answered with a 400. Another 174 went to Gemma by hand; they are in the bill and not in the counts. The test picture and the spoken clips, made with 3 requests to Google, cost about 0.04 US dollars more.
+
 ## Sources
 
-The program is in [`experiments/caching/`](../../experiments/caching/README.md). Its output, the full requests and responses, is kept outside the repository.
+The program is in [`experiments/caching/`](../../experiments/caching/README.md), and the two servers are in [`experiments/modal/`](../../experiments/modal/README.md). Its output, the full requests and responses, is kept outside the repository.
 
 Official, Anthropic:
 
@@ -654,6 +839,13 @@ The model, Qwen4 35B:
 The model, GLM 5.3 Flash:
 
 - https://huggingface.co/zai-org/GLM-5.3-Flash, the model card and `chat_template.jinja`
+
+Our own servers, all read on 2026-12-22:
+
+- https://docs.vllm.ai, on prefix caching, multimodal inputs, and the OpenAI-compatible server
+- https://modal.com/docs/guide/servers, https://modal.com/docs/guide/webhook-proxy-auth, and https://modal.com/pricing
+- https://huggingface.co/google/gemma-4-12B-it, the model card and the chat template
+- https://huggingface.co/thinkingmachines/Inkling-2-Mini, the model card and the chat template
 
 Exchange rate:
 

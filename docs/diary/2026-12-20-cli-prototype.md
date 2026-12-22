@@ -1081,7 +1081,7 @@ The cache can only be resumed where an earlier request ended, as with Qwen. A fo
 
 An image must be the same file for the cache, and a sound need not be: vLLM looks at the samples.
 
-Gemma writes down the clip rightly in a short prompt, and never in one longer than about 760 tokens.
+Gemma writes down the clip rightly in a short prompt, and almost never in one longer than about 760 tokens: 1 of 92 tries.
 
 ### What was tricky
 

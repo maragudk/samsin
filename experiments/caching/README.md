@@ -108,7 +108,7 @@ Roughly, per run, at the prices of 2026-12-22:
 
 On Hetzner nothing costs more than 0.04 with Qwen4 35B, or 0.08 with GLM 5.3 Flash. `across` costs 0.03 for 25 tries.
 
-On our own servers the cost follows the time. A `conversation` with its probes takes about 9 minutes on Gemma 4 when nothing else runs, which is about 0.30. Inkling 2 Mini is about four times as fast, and costs less.
+On our own servers the cost follows the time. A `conversation` with its probes takes about 9 minutes on Gemma 4 when nothing else runs, which is about 0.30. Inkling 2 Mini is two to three times as fast, and costs less.
 
 Google costs most, because its prompts must be larger to be cached and its models think longer.
 
