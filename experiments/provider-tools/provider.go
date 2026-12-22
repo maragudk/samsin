@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"regexp"
 )
@@ -25,8 +26,7 @@ type provider struct {
 	systemLines int
 }
 
-// providers by name. Anthropic's entry sends requests like the other three, and is switched on by naming one of its
-// models.
+// providers by name.
 var providers = map[string]provider{
 	anthropic: {
 		keyName: "ANTHROPIC_API_KEY",
@@ -81,17 +81,6 @@ var models = map[string]model{
 	"Qwen/Qwen4-35B-A3B": {provider: hetzner, input: 0.055 * 1.0707, read: 0.01 * 1.0707, write: 0.055 * 1.0707, output: 0.33 * 1.0707},
 }
 
-// The fees for tools that a provider runs, in US dollars, on top of the tokens, as published on 2026-12-22.
-// OpenAI and Anthropic charge 10 dollars for 1,000 web searches. Google charges 14 dollars for 1,000 search queries
-// after 5,000 free ones a month, and the free ones are counted here as if they were charged. OpenAI charges 0.03 for a
-// container of 1 GiB for its code interpreter, counted here for every response that ran code, which is more than it was.
-// Anthropic's code execution has free hours that these experiments stay far below, and Google's is charged in tokens.
-var toolFees = map[string]map[string]float64{
-	openai:    {toolSearch: 0.010, toolCode: 0.03},
-	anthropic: {toolSearch: 0.010},
-	google:    {toolSearch: 0.014},
-}
-
 func providerOf(name string) string {
 	return models[name].provider
 }
@@ -101,6 +90,16 @@ func cost(name string, u usage, items []item) float64 {
 	m := models[name]
 	plain := u.Input - u.Read - u.Write
 	sum := (float64(plain)*m.input + float64(u.Read)*m.read + float64(u.Write)*m.write + float64(u.Output)*m.output) / 1e6
+	// The fees for tools that a provider runs, in US dollars, on top of the tokens, as published on 2026-12-22.
+	// OpenAI and Anthropic charge 10 dollars for 1,000 web searches. Google charges 14 dollars for 1,000 search queries
+	// after 5,000 free ones a month, and the free ones are counted here as if they were charged. OpenAI charges 0.03 for a
+	// container of 1 GiB for its code interpreter, counted here for every response that ran code, which is more than it was.
+	// Anthropic's code execution has free hours that these experiments stay far below, and Google's is charged in tokens.
+	fees := map[string]map[string]float64{
+		openai:    {toolSearch: 0.010, toolCode: 0.03},
+		anthropic: {toolSearch: 0.010},
+		google:    {toolSearch: 0.014},
+	}
 	ranCode := false
 	for _, it := range items {
 		if it.Kind != kindCall || it.Run != runProvider {
@@ -108,13 +107,16 @@ func cost(name string, u usage, items []item) float64 {
 		}
 		switch it.Tool {
 		case toolSearch:
-			sum += toolFees[m.provider][toolSearch]
+			// Google counts the queries of a call, the others the call.
+			var asked struct{ Queries []string }
+			_ = json.Unmarshal([]byte(it.Clear), &asked)
+			sum += fees[m.provider][toolSearch] * float64(max(1, len(asked.Queries)))
 		case toolCode:
 			ranCode = true
 		}
 	}
 	if ranCode {
-		sum += toolFees[m.provider][toolCode]
+		sum += fees[m.provider][toolCode]
 	}
 	return sum
 }

@@ -16,9 +16,6 @@ import (
 	"maragu.dev/samsin/lexicons"
 )
 
-// did is the made-up account that the records are written for.
-const did = "did:plc:k3m7q2xw5vjd4nrf6tyhb2lc"
-
 // maxText is how many bytes of text a record holds before the text goes into a blob, as in the Lexicons.
 const maxText = 20480
 
@@ -34,7 +31,8 @@ func (r ref) value() map[string]any {
 
 // store keeps the records of one conversation as JSON files, one for each record, and its blobs as files beside them.
 // It stands in for an assistant's Space. Every record is checked against the Lexicons of its candidate before it is
-// written.
+// written. The rules that only prose holds are checked for the records of today's Lexicons alone, since a sketch has
+// none written down.
 type store struct {
 	dir string
 	// ns is what the names of the candidate's Lexicons start with, such as org.samsin.alpha.
@@ -61,6 +59,8 @@ func newStore(dir, ns, sketches string) (*store, error) {
 
 // uri is the address of a record in the made-up Space.
 func (s *store) uri(collection, key string) string {
+	// The account is made up.
+	const did = "did:plc:k3m7q2xw5vjd4nrf6tyhb2lc"
 	return fmt.Sprintf("at:space/%s/%s.space.assistant/3n56a2av7k22b/%s/%s.%s/%s", did, s.ns, did, s.ns, collection, key)
 }
 

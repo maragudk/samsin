@@ -37,7 +37,7 @@ func buildOpenAI(pieces []piece, o offer, s settings) (raw, error) {
 			result := resultOf(pieces, p.Key)
 			switch {
 			case s.LeaveOut:
-			case p.Whole != "" && !s.Assemble:
+			case p.Whole != "":
 				items = append(items, raw(p.Whole))
 			case p.ProviderType == "web_search_call":
 				items = append(items, obj("type", str(p.ProviderType), "id", s.id("ws_", p), "status", str("completed"), "action", raw(p.Clear)))
@@ -70,7 +70,7 @@ func buildOpenAI(pieces []piece, o offer, s settings) (raw, error) {
 			// It went with its call.
 
 		case p.What == pieceCall && p.Run == runBuiltIn && own:
-			if p.Whole != "" && !s.Assemble {
+			if p.Whole != "" {
 				// The call keeps the provider's form, and gets the record key as its ID, as every call does.
 				items = append(items, with(p.Whole, "call_id", str(p.Key)))
 				continue

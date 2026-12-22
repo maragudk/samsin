@@ -42,19 +42,20 @@ func run() error {
 	if err := outsideRepository(*out); err != nil {
 		return err
 	}
-	l, err := newLab(*env, *out, *budget)
-	if err != nil {
-		return err
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-
+	// These two send nothing, so they need no keys.
 	switch *exp {
 	case "secrets":
 		return secrets(filepath.Join(*out, "secrets"), *lexicons)
 	case "examples":
 		return examples(filepath.Join(*out, "examples"), *lexicons, filepath.Join(filepath.Dir(*lexicons), "testdata"))
 	}
+
+	l, err := newLab(*env, *out, *budget)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 	modelNames := strings.Split(*names, ",")
 	for _, name := range modelNames {
 		if _, ok := models[name]; !ok {
@@ -71,13 +72,17 @@ func run() error {
 		if err != nil {
 			return err
 		}
+		if named := stringOf(string(data), "model"); named != "" && named != modelNames[0] {
+			// The price is that of the model named here.
+			return fmt.Errorf("the body names the model %s, and -model %s", named, modelNames[0])
+		}
 		// A group of its own for each run, so that one run's files do not replace another's.
-		l.group = "raw-" + time.Now().UTC().Format("150405")
+		l.group = "raw-" + time.Now().UTC().Format("20060102-150405")
 		_, e, err := l.send(ctx, modelNames[0], filepath.Base(*body), raw(data))
-		fmt.Println(e.File + ".res.json")
 		if err != nil {
 			return err
 		}
+		fmt.Println(e.File + ".res.json")
 	case "conversation":
 		x := runner{l: l, sketches: *lexicons, runs: *runs, probes: *probes, think: *think}
 		for _, name := range modelNames {
@@ -102,29 +107,35 @@ func run() error {
 	return nil
 }
 
-// outsideRepository is an error if the directory at path is inside the repository that the program is run from, since
-// what is written there holds whole conversations and the providers' opaque data.
+// outsideRepository is an error if the path is in a repository: this one, or one that this one's worktree lies in.
+// What is written there holds whole conversations and providers' opaque data, which do not belong in a public
+// repository.
 func outsideRepository(path string) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
 	}
-	root, err := os.Getwd()
-	if err != nil {
-		return err
-	}
+	// The directory may not be there yet, so the links are followed for the part of the path that is.
+	rest := ""
 	for {
-		if _, err := os.Stat(filepath.Join(root, "go.mod")); err == nil {
+		if real, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = filepath.Join(real, rest)
 			break
 		}
-		parent := filepath.Dir(root)
-		if parent == root {
-			return errors.New("run this from inside the repository")
+		parent := filepath.Dir(abs)
+		if parent == abs {
+			break
 		}
-		root = parent
+		abs, rest = parent, filepath.Join(filepath.Base(abs), rest)
 	}
-	if rel, err := filepath.Rel(root, abs); err == nil && !strings.HasPrefix(rel, "..") {
-		return fmt.Errorf("-out %s is inside the repository", path)
+	for dir := abs; ; dir = filepath.Dir(dir) {
+		for _, mark := range []string{".git", "go.mod"} {
+			if _, err := os.Stat(filepath.Join(dir, mark)); err == nil {
+				return fmt.Errorf("-out %s is inside the repository at %s", path, dir)
+			}
+		}
+		if dir == filepath.Dir(dir) {
+			return nil
+		}
 	}
-	return nil
 }

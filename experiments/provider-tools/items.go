@@ -79,8 +79,8 @@ type reply struct {
 	Items           []item
 	Usage           usage
 	Transformations []string
-	// Beside is what the response holds beside its items that a later request may need: Anthropic's container, and
-	// Google's grounding metadata. It is a JSON object, or "".
+	// Beside is what the response holds beside its items: Anthropic's container, and Google's grounding metadata. It
+	// is a JSON object, or "". No candidate has a place for it, so it reaches no record.
 	Beside string
 }
 

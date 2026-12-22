@@ -18,7 +18,9 @@ type scenario struct {
 	think  bool
 	system string
 	// turns are what the person says. The first needs the provider's tool. The second needs the function tool, and
-	// something that only the first tool's output holds. The third needs nothing.
+	// something from the first turn. For code that is something only the first tool's output holds. For search and for
+	// the shell it is something the model's first answer holds too, so a right answer there does not show that the
+	// model was given the output. The third needs nothing.
 	turns []string
 }
 

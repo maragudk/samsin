@@ -25,7 +25,7 @@ func buildGoogle(pieces []piece, o offer, s settings) (raw, error) {
 			}
 			switch {
 			case s.LeaveOut:
-			case p.Whole != "" && !s.Assemble:
+			case p.Whole != "":
 				t.add("model", raw(p.Whole))
 			case p.ProviderType == "toolCall":
 				t.add("model", obj("toolCall", obj("toolType", str(name), "args", raw(p.Clear), "id", s.id("", p)), "thoughtSignature", signature))

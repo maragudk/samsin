@@ -124,7 +124,7 @@ func (c *conversation) answer(model string, items []item) ([]pending, error) {
 			if _, err := c.add(model, draft{kind: "thought", clear: it.Clear, opaque: it.Sealed}); err != nil {
 				return nil, err
 			}
-		case it.Kind == kindCall && (it.Run == runApp || it.Run == runBuiltIn && runOf(it.Type) == runApp):
+		case it.Kind == kindCall && it.Run == runApp:
 			// A function call, or a call of a provider's tool that comes in the form of one.
 			// What is sealed is Google's signature, which it wants back with the call.
 			call, err := c.add(model, draft{kind: "toolCall", members: map[string]any{"name": it.Name}, clear: it.Clear, opaque: it.Sealed})

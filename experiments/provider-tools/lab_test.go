@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"maragu.dev/is"
@@ -23,7 +24,8 @@ func TestLab_write(t *testing.T) {
 		for _, data := range []string{
 			`{"error":"bad key made-up-key-0123456789"}`,
 			`second-half`,
-			`{"text":"{\"key\":\"made-up-key-0123456789\"}"}`,
+			// The key as JSON may write it: with a character escaped.
+			`{"text":"made-up-key\u002d0123456789"}`,
 		} {
 			file := filepath.Join(l.out, "file.json")
 			is.True(t, l.write(file, []byte(data)) != nil)
@@ -35,7 +37,26 @@ func TestLab_write(t *testing.T) {
 	})
 }
 
+func TestWithoutSecrets_arrays(t *testing.T) {
+	t.Run("takes out a secret inside a list", func(t *testing.T) {
+		clean, removed := withoutSecrets(`{"servers":[{"url":"https://example.com","api_key":"x"},{"url":"https://example.org"}]}`)
+		is.True(t, removed)
+		is.Equal(t, `{"servers":[{"url":"https://example.com"},{"url":"https://example.org"}]}`, string(clean))
+	})
+}
+
 func TestLab_send(t *testing.T) {
+	t.Run("sends nothing to a provider whose answer named its terms, and lists none of its models", func(t *testing.T) {
+		l := testLab(t)
+		l.keys["OPENAI_API_KEY"] = "another-made-up-key"
+		is.NotError(t, os.WriteFile(l.stopped(openai), []byte("it named its terms"), 0o600))
+		_, _, err := l.send(t.Context(), "gpt-6-luna", "label", `{}`)
+		is.True(t, err != nil)
+		is.True(t, strings.Contains(err.Error(), "it named its terms"))
+		is.True(t, l.list(t.Context(), "gpt-6-luna") != nil)
+		is.NotError(t, l.mayStill(anthropic))
+	})
+
 	t.Run("sends nothing without the provider's key", func(t *testing.T) {
 		l := testLab(t)
 		_, _, err := l.send(t.Context(), "gpt-6-luna", "label", `{}`)
@@ -50,7 +71,18 @@ func TestOutsideRepository(t *testing.T) {
 	t.Run("refuses a directory inside the repository and takes one outside it", func(t *testing.T) {
 		is.True(t, outsideRepository("out") != nil)
 		is.True(t, outsideRepository("../../out") != nil)
+		// A name that only starts like the way out.
+		is.True(t, outsideRepository("..out") != nil)
 		is.NotError(t, outsideRepository(t.TempDir()))
+		is.NotError(t, outsideRepository(filepath.Join(t.TempDir(), "not", "there", "yet")))
+	})
+
+	t.Run("refuses a link that leads into the repository", func(t *testing.T) {
+		here, err := os.Getwd()
+		is.NotError(t, err)
+		link := filepath.Join(t.TempDir(), "link")
+		is.NotError(t, os.Symlink(here, link))
+		is.True(t, outsideRepository(filepath.Join(link, "out")) != nil)
 	})
 }
 
@@ -64,6 +96,12 @@ func TestCost(t *testing.T) {
 		code := item{Kind: kindCall, Run: runProvider, Tool: toolCode}
 		with := cost("gpt-6-luna", u, []item{search, search, code, code, {Kind: kindCall, Run: runApp}})
 		is.True(t, with-tokens > 0.0499 && with-tokens < 0.0501)
+	})
+
+	t.Run("adds Google's fee for each query of a search", func(t *testing.T) {
+		search := item{Kind: kindCall, Run: runProvider, Tool: toolSearch, Clear: `{"queries":["one","two","three"]}`}
+		fee := cost("gemini-helium", usage{}, []item{search})
+		is.True(t, fee > 0.0419 && fee < 0.0421)
 	})
 }
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -125,6 +126,18 @@ func (l *lab) stopped(provider string) string {
 
 // send one request, and write it down. A request the provider finds invalid is a result, not an error, and so is a
 // refusal. An answer that cites the provider's terms stops everything that would go to that provider.
+// mayStill is an error if an earlier answer of the provider ended everything for it, or if that cannot be told.
+func (l *lab) mayStill(provider string) error {
+	why, err := os.ReadFile(l.stopped(provider))
+	switch {
+	case err == nil:
+		return fmt.Errorf("nothing is sent to %s: %s", provider, why)
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("nothing is sent to %s: %w", provider, err)
+	}
+	return nil
+}
+
 func (l *lab) send(ctx context.Context, model, label string, body raw) (reply, entry, error) {
 	name := providerOf(model)
 	p, ok := providers[name]
@@ -134,8 +147,8 @@ func (l *lab) send(ctx context.Context, model, label string, body raw) (reply, e
 	if l.keys[p.keyName] == "" {
 		return reply{}, entry{}, fmt.Errorf("no %s among the API keys", p.keyName)
 	}
-	if why, err := os.ReadFile(l.stopped(name)); err == nil {
-		return reply{}, entry{}, fmt.Errorf("nothing is sent to %s: %s", name, why)
+	if err := l.mayStill(name); err != nil {
+		return reply{}, entry{}, err
 	}
 	spent, err := l.spent()
 	if err != nil {
@@ -160,6 +173,13 @@ func (l *lab) send(ctx context.Context, model, label string, body raw) (reply, e
 		}
 		if status == http.StatusUnauthorized || status == http.StatusForbidden {
 			// The response is left out, since it can quote a part of the key.
+			if citesTermsInError.Match(resBody) {
+				why := fmt.Sprintf("%s answered %s with status %d and named its terms. The answer was not kept.", name, file, status)
+				if err := l.write(l.stopped(name), []byte(why)); err != nil {
+					return reply{}, entry{}, err
+				}
+				return reply{}, entry{}, errors.New("stopped: " + why)
+			}
 			return reply{}, entry{}, fmt.Errorf("status %d: the provider does not accept %s", status, p.keyName)
 		}
 		if status != http.StatusTooManyRequests && status < 500 || attempt == 4 {
@@ -211,6 +231,15 @@ func (l *lab) send(ctx context.Context, model, label string, body raw) (reply, e
 	// A refusal is a result. An answer that says the request is not allowed, or names the terms, ends everything for
 	// that provider, until a person has read it and removed the file.
 	said := r.StopDetails
+	if r.Refused {
+		// What a refusal says can also be in the reason it stopped for, or in its text.
+		said += " " + r.Stop
+		for _, it := range r.Items {
+			if it.Kind == kindMessage {
+				said += " " + it.Clear
+			}
+		}
+	}
 	if status != http.StatusOK {
 		said = e.Error
 	}
@@ -312,6 +341,9 @@ func (l *lab) list(ctx context.Context, model string) error {
 		google:    "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
 		hetzner:   "https://inference.hetzner.com/v1/models",
 	}[providerOf(model)]
+	if err := l.mayStill(providerOf(model)); err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return err

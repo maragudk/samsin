@@ -37,7 +37,7 @@ func buildAnthropic(pieces []piece, o offer, s settings) (raw, error) {
 		case (p.What == pieceCall || p.What == pieceResult) && p.Run == runProvider && !s.foreign(p, anthropic):
 			switch {
 			case s.LeaveOut:
-			case p.Whole != "" && !s.Assemble:
+			case p.Whole != "":
 				t.add("assistant", raw(p.Whole))
 			case p.What == pieceCall:
 				t.add("assistant", obj("type", str("server_tool_use"), "id", s.id("srvtoolu_", p), "name", str(p.Name), "input", raw(p.Clear), "caller", caller(p)))
@@ -73,6 +73,9 @@ func buildAnthropic(pieces []piece, o offer, s settings) (raw, error) {
 				if sealed := valueOf(p.Sealed, "encrypted_stdout"); sealed != "" {
 					// The encrypted output goes back in its place, after the type.
 					fields := members(p.Clear)
+					if len(fields) == 0 {
+						return "", fmt.Errorf("part %s: the result has no readable members to join the encrypted output with", p.Key)
+					}
 					pairs := []any{fields[0].name, fields[0].value, "encrypted_stdout", sealed}
 					for _, m := range fields[1:] {
 						pairs = append(pairs, m.name, m.value)

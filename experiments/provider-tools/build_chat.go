@@ -32,7 +32,7 @@ func buildChat(pieces []piece, o offer, s settings) (raw, error) {
 		case p.What == pieceMessage:
 			text(p.Clear)
 		case p.What == pieceThought:
-			// A thought of another provider's model is of no use here.
+			// No thought is sent: Chat Completions has no place for one.
 		case p.What == pieceCall && p.Run == runProvider, p.What == pieceItem:
 			result := resultOf(pieces, p.Key)
 			switch {

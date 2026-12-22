@@ -190,7 +190,11 @@ func parseAnthropic(body []byte) (reply, error) {
 				Encrypted        string `json:"encrypted_content"`
 			}
 			if err := json.Unmarshal(block.Content, &results); err != nil {
-				// An error is one object instead of a list.
+				// An error is one object instead of a list. Anything else is not taken for one, since it may hold
+				// what is sealed, which must not end up as clear content.
+				if !strings.HasSuffix(stringOf(string(block.Content), "type"), "_error") {
+					return r, fmt.Errorf("unknown content: %s", whole)
+				}
 				out.Failed, out.Clear = true, string(block.Content)
 				break
 			}

@@ -87,7 +87,67 @@ var candidates = map[string]candidate{
 	// kinds-id is kinds with one change: the provider's own ID of a call is kept in the call's opaque content, and
 	// goes back to that provider in place of the record key.
 	"kinds-id": kinds(true),
-	"item":     whole,
+	// item keeps what the provider sent. The tool set holds, beside the readable list of function tools, the whole list of
+	// tools as the provider was sent it. Whatever the provider did on its side is one part of a new kind, with the
+	// provider's item as opaque content and the app's own account of it as clear content. A call of a provider's tool that
+	// the app runs is a tool call part with the item as opaque content.
+	"item": candidate{
+		name: "item", ns: "org.samsin.sketch.item", sketches: "item",
+		toolSet: func(s *store, provider string, functions []function, builtIn []raw, sent raw) (map[string]any, error) {
+			tools, err := s.tools(functions, false)
+			if err != nil {
+				return nil, err
+			}
+			if len(tools) == 0 && len(builtIn) == 0 {
+				return nil, nil
+			}
+			set := map[string]any{"tools": append([]any{}, tools...)}
+			if len(builtIn) > 0 {
+				content, err := s.content(string(sent), "application/json")
+				if err != nil {
+					return nil, err
+				}
+				set["sent"] = map[string]any{"provider": provider, "tools": content}
+			}
+			return set, nil
+		},
+		write: func(it item, _, _ *ref) ([]draft, error) {
+			if it.Run == runBuiltIn {
+				return []draft{{kind: "toolCall", members: map[string]any{"name": it.Name}, clear: it.Clear, opaque: string(it.Whole)}}, nil
+			}
+			return []draft{{kind: "providerItem", members: map[string]any{"providerType": it.Type}, clear: account(it), opaque: string(it.Whole)}}, nil
+		},
+		read: func(p part) piece {
+			out := plain.read(p)
+			if p.Kind == "providerItem" {
+				out.What, out.Run, out.Whole = pieceItem, runProvider, p.Opaque
+			}
+			return out
+		},
+		offers: func(s *store, record json.RawMessage) (offer, error) {
+			o, err := plain.offers(s, record)
+			if err != nil {
+				return offer{}, err
+			}
+			var set struct {
+				Sent *struct {
+					Provider string
+					Tools    json.RawMessage
+				}
+			}
+			if err := json.Unmarshal(record, &set); err != nil {
+				return offer{}, err
+			}
+			if set.Sent != nil {
+				sent, err := s.read(set.Sent.Tools)
+				if err != nil {
+					return offer{}, err
+				}
+				o.Provider, o.Sent = set.Sent.Provider, raw(sent)
+			}
+			return o, nil
+		},
+	},
 }
 
 // tools are the function tools as today's tool set holds them.
@@ -192,164 +252,100 @@ var plain = candidate{
 // nobody else can, and the ID of a call is the record key of its part. The provider's item is put together again from
 // these when it is sent back.
 func kinds(providerIDs bool) candidate {
-	c := kindsCandidate
+	c := candidate{
+		name: "kinds", ns: "org.samsin.sketch.kinds", sketches: "kinds",
+		toolSet: func(s *store, provider string, functions []function, builtIn []raw, _ raw) (map[string]any, error) {
+			tools, err := s.tools(functions, true)
+			if err != nil {
+				return nil, err
+			}
+			for _, declaration := range builtIn {
+				content, err := s.content(string(declaration), "application/json")
+				if err != nil {
+					return nil, err
+				}
+				tools = append(tools, map[string]any{"$type": s.ns + ".tools#providerTool", "provider": provider, "declaration": content})
+			}
+			if len(tools) == 0 {
+				return nil, nil
+			}
+			return map[string]any{"tools": tools}, nil
+		},
+		write: func(it item, call, caller *ref) ([]draft, error) {
+			switch {
+			case it.Kind == kindResult:
+				members := resultMembers(call, it.Failed)
+				members["providerType"] = it.Type
+				return []draft{{kind: "providerResult", members: members, clear: it.Clear, opaque: it.Sealed}}, nil
+			case it.Run == runBuiltIn:
+				// The app runs it, so it is an ordinary tool call, and the tool set says that the name is the provider's.
+				return []draft{{kind: "toolCall", members: map[string]any{"name": it.Name}, clear: it.Clear}}, nil
+			}
+			members := map[string]any{"name": it.Name, "providerType": it.Type}
+			if caller != nil {
+				members["caller"] = caller.value()
+			}
+			drafts := []draft{{kind: "providerCall", members: members, clear: it.Clear, opaque: it.Sealed}}
+			if it.Output != "" {
+				drafts = append(drafts, draft{kind: "providerResult", members: map[string]any{}, clear: it.Output, answers: true})
+			}
+			return drafts, nil
+		},
+		read: func(p part) piece {
+			out := piece{part: p, Sealed: p.Opaque}
+			switch p.Kind {
+			case "message":
+				out.What = pieceMessage
+			case "thought":
+				out.What = pieceThought
+			case "toolCall":
+				out.What, out.Run = pieceCall, runApp
+			case "toolResult":
+				out.What, out.Run = pieceResult, runApp
+			case "providerCall":
+				out.What, out.Run = pieceCall, runProvider
+			case "providerResult":
+				out.What, out.Run = pieceResult, runProvider
+			}
+			return out
+		},
+		offers: func(s *store, record json.RawMessage) (offer, error) {
+			var set struct{ Tools []json.RawMessage }
+			if err := json.Unmarshal(record, &set); err != nil {
+				return offer{}, err
+			}
+			functions, others, err := readFunctions(s, set.Tools)
+			if err != nil {
+				return offer{}, err
+			}
+			o := offer{Functions: functions}
+			for _, other := range others {
+				var t struct {
+					Provider    string
+					Declaration json.RawMessage
+				}
+				if err := json.Unmarshal(other, &t); err != nil {
+					return offer{}, err
+				}
+				declaration, err := s.read(t.Declaration)
+				if err != nil {
+					return offer{}, err
+				}
+				o.Provider, o.BuiltIn = t.Provider, append(o.BuiltIn, raw(declaration))
+			}
+			return o, nil
+		}}
 	if providerIDs {
+		write := c.write
 		c.name, c.ids = "kinds-id", "provider"
 		c.write = func(it item, call, caller *ref) ([]draft, error) {
 			if it.Kind == kindCall && it.Run == runProvider && it.ID != "" {
 				it.Sealed = string(with(cmp.Or(it.Sealed, "{}"), "id", str(it.ID)))
 			}
-			return kindsCandidate.write(it, call, caller)
+			return write(it, call, caller)
 		}
 	}
 	return c
-}
-
-var kindsCandidate = candidate{
-	name: "kinds", ns: "org.samsin.sketch.kinds", sketches: "kinds",
-	toolSet: func(s *store, provider string, functions []function, builtIn []raw, _ raw) (map[string]any, error) {
-		tools, err := s.tools(functions, true)
-		if err != nil {
-			return nil, err
-		}
-		for _, declaration := range builtIn {
-			content, err := s.content(string(declaration), "application/json")
-			if err != nil {
-				return nil, err
-			}
-			tools = append(tools, map[string]any{"$type": s.ns + ".tools#providerTool", "provider": provider, "declaration": content})
-		}
-		if len(tools) == 0 {
-			return nil, nil
-		}
-		return map[string]any{"tools": tools}, nil
-	},
-	write: func(it item, call, caller *ref) ([]draft, error) {
-		switch {
-		case it.Kind == kindResult:
-			members := resultMembers(call, it.Failed)
-			members["providerType"] = it.Type
-			return []draft{{kind: "providerResult", members: members, clear: it.Clear, opaque: it.Sealed}}, nil
-		case it.Run == runBuiltIn:
-			// The app runs it, so it is an ordinary tool call, and the tool set says that the name is the provider's.
-			return []draft{{kind: "toolCall", members: map[string]any{"name": it.Name}, clear: it.Clear}}, nil
-		}
-		members := map[string]any{"name": it.Name, "providerType": it.Type}
-		if caller != nil {
-			members["caller"] = caller.value()
-		}
-		drafts := []draft{{kind: "providerCall", members: members, clear: it.Clear, opaque: it.Sealed}}
-		if it.Output != "" {
-			drafts = append(drafts, draft{kind: "providerResult", members: map[string]any{}, clear: it.Output, answers: true})
-		}
-		return drafts, nil
-	},
-	read: func(p part) piece {
-		out := piece{part: p, Sealed: p.Opaque}
-		switch p.Kind {
-		case "message":
-			out.What = pieceMessage
-		case "thought":
-			out.What = pieceThought
-		case "toolCall":
-			out.What, out.Run = pieceCall, runApp
-		case "toolResult":
-			out.What, out.Run = pieceResult, runApp
-		case "providerCall":
-			out.What, out.Run = pieceCall, runProvider
-		case "providerResult":
-			out.What, out.Run = pieceResult, runProvider
-		}
-		return out
-	},
-	offers: func(s *store, record json.RawMessage) (offer, error) {
-		var set struct{ Tools []json.RawMessage }
-		if err := json.Unmarshal(record, &set); err != nil {
-			return offer{}, err
-		}
-		functions, others, err := readFunctions(s, set.Tools)
-		if err != nil {
-			return offer{}, err
-		}
-		o := offer{Functions: functions}
-		for _, other := range others {
-			var t struct {
-				Provider    string
-				Declaration json.RawMessage
-			}
-			if err := json.Unmarshal(other, &t); err != nil {
-				return offer{}, err
-			}
-			declaration, err := s.read(t.Declaration)
-			if err != nil {
-				return offer{}, err
-			}
-			o.Provider, o.BuiltIn = t.Provider, append(o.BuiltIn, raw(declaration))
-		}
-		return o, nil
-	},
-}
-
-// whole keeps what the provider sent. The tool set holds, beside the readable list of function tools, the whole list of
-// tools as the provider was sent it. Whatever the provider did on its side is one part of a new kind, with the
-// provider's item as opaque content and the app's own account of it as clear content. A call of a provider's tool that
-// the app runs is a tool call part with the item as opaque content.
-var whole = candidate{
-	name: "item", ns: "org.samsin.sketch.item", sketches: "item",
-	toolSet: func(s *store, provider string, functions []function, builtIn []raw, sent raw) (map[string]any, error) {
-		tools, err := s.tools(functions, false)
-		if err != nil {
-			return nil, err
-		}
-		if len(tools) == 0 && len(builtIn) == 0 {
-			return nil, nil
-		}
-		set := map[string]any{"tools": append([]any{}, tools...)}
-		if len(builtIn) > 0 {
-			content, err := s.content(string(sent), "application/json")
-			if err != nil {
-				return nil, err
-			}
-			set["sent"] = map[string]any{"provider": provider, "tools": content}
-		}
-		return set, nil
-	},
-	write: func(it item, _, _ *ref) ([]draft, error) {
-		if it.Run == runBuiltIn {
-			return []draft{{kind: "toolCall", members: map[string]any{"name": it.Name}, clear: it.Clear, opaque: string(it.Whole)}}, nil
-		}
-		return []draft{{kind: "providerItem", members: map[string]any{"providerType": it.Type}, clear: account(it), opaque: string(it.Whole)}}, nil
-	},
-	read: func(p part) piece {
-		out := plain.read(p)
-		if p.Kind == "providerItem" {
-			out.What, out.Run, out.Whole = pieceItem, runProvider, p.Opaque
-		}
-		return out
-	},
-	offers: func(s *store, record json.RawMessage) (offer, error) {
-		o, err := plain.offers(s, record)
-		if err != nil {
-			return offer{}, err
-		}
-		var set struct {
-			Sent *struct {
-				Provider string
-				Tools    json.RawMessage
-			}
-		}
-		if err := json.Unmarshal(record, &set); err != nil {
-			return offer{}, err
-		}
-		if set.Sent != nil {
-			sent, err := s.read(set.Sent.Tools)
-			if err != nil {
-				return offer{}, err
-			}
-			o.Provider, o.Sent = set.Sent.Provider, raw(sent)
-		}
-		return o, nil
-	},
 }
 
 func resultMembers(call *ref, failed bool) map[string]any {

@@ -34,9 +34,6 @@ type settings struct {
 	Undeclared bool
 	// LeaveOut leaves out the calls and results of tools that the provider ran.
 	LeaveOut bool
-	// Assemble puts such calls and results together from what the parts hold, even where the provider's item is stored
-	// whole.
-	Assemble bool
 	// IDs is the ID that a call put together gets: "" for the record key after the provider's prefix, "bare" for the
 	// record key alone, "none", or "provider" for the provider's own ID, where the call's opaque content holds it.
 	IDs string
@@ -64,7 +61,7 @@ func (s settings) id(prefix string, call piece) raw {
 // build is the request body for the next answer by the model in s, from the pieces of a conversation and what the
 // model is offered.
 func build(pieces []piece, o offer, s settings) (raw, error) {
-	appRun(pieces, providerOf(s.Model), o, s)
+	pieces = appRun(pieces, providerOf(s.Model), o, s)
 	switch provider := providerOf(s.Model); provider {
 	case openai:
 		return buildOpenAI(pieces, o, s)
@@ -122,18 +119,20 @@ func builtIn(provider string, o offer, s settings) []raw {
 
 // appRun marks the calls of a provider's own tools that the app runs and that are stored as ordinary tool calls, by
 // the names that the declarations give those tools.
-func appRun(pieces []piece, provider string, o offer, s settings) {
+func appRun(pieces []piece, provider string, o offer, s settings) []piece {
 	var names []string
 	for _, declaration := range builtIn(provider, o, s) {
 		if name := cmp.Or(stringOf(string(declaration), "name"), stringOf(string(declaration), "type")); name != "" {
 			names = append(names, name)
 		}
 	}
+	pieces = slices.Clone(pieces)
 	for i, p := range pieces {
 		if p.What == pieceCall && p.Run == runApp && p.Provider == provider && slices.Contains(names, p.Name) {
 			pieces[i].Run = runBuiltIn
 		}
 	}
+	return pieces
 }
 
 // resultOf is the result of the call with the given key, or nil.
@@ -155,12 +154,10 @@ func callOf(pieces []piece, key string) piece {
 	return piece{}
 }
 
-var notInName = regexp.MustCompile(`[^a-zA-Z0-9_]`)
-
 // asFunction is a call of a provider's own tool in the terms of a function tool: a name that every provider takes, and
 // arguments that are a JSON object.
 func asFunction(p piece) (name string, arguments raw) {
-	name = strings.ToLower(notInName.ReplaceAllString(p.Name, "_"))
+	name = strings.ToLower(regexp.MustCompile(`[^a-zA-Z0-9_]`).ReplaceAllString(p.Name, "_"))
 	if isObject(p.Clear) {
 		return name, raw(p.Clear)
 	}

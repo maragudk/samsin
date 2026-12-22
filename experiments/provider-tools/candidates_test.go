@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,9 +13,9 @@ import (
 )
 
 // rebuilt has a model answer with what the fixture holds, writes that as records of the candidate, and builds the next
-// request from the records. It returns the items of the answer that came from a tool the provider ran, and what the
-// request holds in the place of the answer.
-func rebuilt(t *testing.T, name, model, tool, fixture string) (ran []item, sent []json.RawMessage) {
+// request from the records. It returns what the fixture holds as the model's work, taken from the fixture itself, and
+// what the request holds, both in order.
+func rebuilt(t *testing.T, name, model, tool, fixture string) (all, sent []json.RawMessage) {
 	t.Helper()
 
 	body, err := os.ReadFile("testdata/" + fixture + ".json")
@@ -45,42 +46,61 @@ func rebuilt(t *testing.T, name, model, tool, fixture string) (ran []item, sent 
 	is.NotError(t, err)
 	is.True(t, json.Valid([]byte(req)), "the request is not JSON")
 
-	for _, it := range r.Items {
-		if it.Run == runProvider {
-			ran = append(ran, it)
+	return answered(t, body), answered(t, []byte(req))
+}
+
+// answered is what a response or a request holds in order: the items of OpenAI, the blocks of Anthropic's messages, or
+// the parts of Google's turns.
+func answered(t *testing.T, body []byte) []json.RawMessage {
+	t.Helper()
+	var parsed struct {
+		Output, Input, Content []json.RawMessage
+		Messages               []struct{ Content []json.RawMessage }
+		Contents               []struct{ Parts []json.RawMessage }
+		Candidates             []struct {
+			Content struct{ Parts []json.RawMessage }
 		}
 	}
-	var parsed struct {
-		Input    []json.RawMessage
-		Messages []struct{ Content []json.RawMessage }
-		Contents []struct{ Parts []json.RawMessage }
+	is.NotError(t, json.Unmarshal(body, &parsed))
+	all := slices.Concat(parsed.Output, parsed.Input, parsed.Content)
+	for _, m := range parsed.Messages {
+		all = append(all, m.Content...)
 	}
-	is.NotError(t, json.Unmarshal([]byte(req), &parsed))
-	switch provider {
-	case openai:
-		// After the instructions and what the person said.
-		sent = parsed.Input[2:]
-	case anthropic:
-		sent = parsed.Messages[1].Content
-	case google:
-		sent = parsed.Contents[1].Parts
+	for _, c := range parsed.Contents {
+		all = append(all, c.Parts...)
 	}
-	return ran, sent
+	for _, c := range parsed.Candidates {
+		all = append(all, c.Content.Parts...)
+	}
+	return all
+}
+
+// ranByProvider are the items among all that a tool run by the provider made, in order.
+func ranByProvider(all []json.RawMessage) []json.RawMessage {
+	var ran []json.RawMessage
+	for _, whole := range all {
+		var it map[string]json.RawMessage
+		if json.Unmarshal(whole, &it) != nil {
+			continue
+		}
+		var kind string
+		_ = json.Unmarshal(it["type"], &kind)
+		_, call := it["toolCall"]
+		_, response := it["toolResponse"]
+		_, code := it["executableCode"]
+		_, result := it["codeExecutionResult"]
+		if call || response || code || result || kind == "web_search_call" || kind == "code_interpreter_call" ||
+			kind == "server_tool_use" || strings.HasSuffix(kind, "_tool_result") {
+			ran = append(ran, whole)
+		}
+	}
+	return ran
 }
 
 // same is whether two JSON texts say the same, whatever the order of their members and their spacing.
 func same(a, b []byte) bool {
 	var x, y any
 	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
-}
-
-func contains(sent []json.RawMessage, whole []byte) bool {
-	for _, s := range sent {
-		if same(s, whole) {
-			return true
-		}
-	}
-	return false
 }
 
 var fixtures = []struct{ model, tool, fixture string }{
@@ -95,34 +115,55 @@ var fixtures = []struct{ model, tool, fixture string }{
 func TestCandidates(t *testing.T) {
 	for _, f := range fixtures {
 		for _, name := range []string{"plain", "item", "kinds-id"} {
-			t.Run(name+" sends back to "+f.fixture+" what the provider's tool made, as it came", func(t *testing.T) {
-				ran, sent := rebuilt(t, name, f.model, f.tool, f.fixture)
+			t.Run(name+" sends back to "+f.fixture+" what the provider's tool made, as it came and in its order", func(t *testing.T) {
+				all, sent := rebuilt(t, name, f.model, f.tool, f.fixture)
+				ran, back := ranByProvider(all), ranByProvider(sent)
 				is.True(t, len(ran) > 0)
-				for _, it := range ran {
-					is.True(t, contains(sent, it.Whole), "missing or changed: "+string(it.Whole))
+				is.Equal(t, len(ran), len(back))
+				for i := range ran {
+					is.True(t, same(ran[i], back[i]), "changed: "+string(back[i]))
 				}
 			})
 		}
 
-		t.Run("kinds sends back to "+f.fixture+" what the provider's tool made, with record keys for IDs", func(t *testing.T) {
-			ran, sent := rebuilt(t, "kinds", f.model, f.tool, f.fixture)
-			all := string(mustJSON(t, sent))
-			// The ID of OpenAI's container is not the ID of a call, and stays.
-			is.True(t, !regexp.MustCompile(`"(id|tool_use_id|tool_id)":"[a-z_]*madeup`).MatchString(all), "a provider's ID is still there")
-			key := regexp.MustCompile(`"(id|tool_use_id|tool_id)":"(ws_|ci_|srvtoolu_)?3n56a6b[2-7a-z]{4}2b"`)
-			var calls int
-			for _, it := range ran {
-				if it.Kind == kindCall {
-					calls++
+		t.Run("kinds sends back to "+f.fixture+" what the provider's tool made, with a record key for each of the provider's IDs", func(t *testing.T) {
+			all, sent := rebuilt(t, "kinds", f.model, f.tool, f.fixture)
+			ran, back := ranByProvider(all), ranByProvider(sent)
+			is.True(t, len(ran) > 0)
+			is.Equal(t, len(ran), len(back))
+
+			// Every ID of the provider has become one record key, the same wherever the ID stood: on the call, on its
+			// result, and on a call that names its caller. Apart from that, nothing has changed.
+			id := regexp.MustCompile(`"(id|tool_use_id|tool_id)":\s*"([^"]+)"`)
+			key := regexp.MustCompile(`^(ws_|ci_|srvtoolu_)?3n56a6b[2-7a-z]{4}2b$`)
+			keys := map[string]string{}
+			for i := range ran {
+				was, now := id.FindAllStringSubmatch(string(ran[i]), -1), id.FindAllStringSubmatch(string(back[i]), -1)
+				is.Equal(t, len(was), len(now))
+				text := string(back[i])
+				for j := range was {
+					is.True(t, key.MatchString(now[j][2]), now[j][2])
+					if known, ok := keys[was[j][2]]; ok {
+						is.Equal(t, known, now[j][2])
+					}
+					keys[was[j][2]] = now[j][2]
+					text = strings.Replace(text, `"`+now[j][2]+`"`, `"`+was[j][2]+`"`, 1)
 				}
+				is.True(t, same(ran[i], []byte(text)), "changed: "+string(back[i]))
 			}
-			is.True(t, len(key.FindAllString(all, -1)) >= calls, "not every call has a record key for its ID")
+			seen := map[string]bool{}
+			for _, k := range keys {
+				is.True(t, !seen[k], "two of the provider's IDs got one record key")
+				seen[k] = true
+			}
 		})
 	}
 
-	t.Run("a call of a provider's tool that the app runs comes back in the provider's form with the record key", func(t *testing.T) {
+	t.Run("a call of a provider's tool that the app runs comes back in the provider's form with the record key, and its result after it", func(t *testing.T) {
 		for _, name := range []string{"plain", "kinds", "item"} {
 			_, sent := rebuilt(t, name, "gpt-6-luna", toolShell, "openai-shell")
+			// After the instructions and what the person said.
+			sent = sent[2:]
 			is.Equal(t, 2, len(sent))
 			var call, output struct {
 				Type   string
@@ -137,10 +178,17 @@ func TestCandidates(t *testing.T) {
 
 			_, sent = rebuilt(t, name, "claude-haiku-5-5", toolShell, "anthropic-shell")
 			var use struct{ Type, ID, Name string }
-			is.NotError(t, json.Unmarshal(sent[len(sent)-1], &use))
+			var result struct {
+				Type      string
+				ToolUseID string `json:"tool_use_id"`
+			}
+			is.NotError(t, json.Unmarshal(sent[len(sent)-2], &use))
+			is.NotError(t, json.Unmarshal(sent[len(sent)-1], &result))
 			is.Equal(t, "tool_use", use.Type)
 			is.Equal(t, "bash", use.Name)
 			is.True(t, strings.HasPrefix(use.ID, "3n56a6b"))
+			is.Equal(t, "tool_result", result.Type)
+			is.Equal(t, use.ID, result.ToolUseID)
 		}
 	})
 
@@ -200,7 +248,11 @@ func TestBuild(t *testing.T) {
 				for _, req := range []raw{function, text, leftOut} {
 					is.True(t, !strings.Contains(string(req), "made-up-"), second+" is sent sealed data: "+string(req))
 				}
-				is.True(t, len(function) > len(leftOut))
+				// Each form is what it says it is.
+				calls := regexp.MustCompile(`"(function_call|tool_use|functionCall|tool_calls)"`)
+				is.True(t, calls.MatchString(string(function)), second+": no function call")
+				is.True(t, !calls.MatchString(string(text)), second+": a function call in the text form")
+				is.True(t, !calls.MatchString(string(leftOut)), second+": a function call though left out")
 				is.True(t, len(text) > len(leftOut))
 			}
 		})

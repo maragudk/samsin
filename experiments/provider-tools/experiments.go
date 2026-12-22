@@ -58,22 +58,23 @@ type runner struct {
 // experiment.
 var errRejected = errors.New("the provider did not accept the request")
 
-// send a request built from the records of the conversation and nothing else, and write down what it showed.
-func (x *runner) send(ctx context.Context, conv *conversation, s settings, f finding) (reply, error) {
+// send a request built from the records of the conversation and nothing else. The finding it returns is to be written
+// with [runner.record], once it is known whether the answer held what it should.
+func (x *runner) send(ctx context.Context, conv *conversation, s settings, f finding) (reply, finding, error) {
 	pieces, err := conv.pieces()
 	if err != nil {
-		return reply{}, err
+		return reply{}, f, err
 	}
 	o, err := conv.offer(providerOf(s.Model))
 	if err != nil {
-		return reply{}, err
+		return reply{}, f, err
 	}
 	if s.IDs == "" {
 		s.IDs = conv.c.ids
 	}
 	body, err := build(pieces, o, s)
 	if err != nil {
-		return reply{}, err
+		return reply{}, f, err
 	}
 	label := fmt.Sprintf("%s/%s/%d/%s/%d", f.Tool, f.Candidate, f.Run, f.Step, f.Request)
 	if f.From != "" {
@@ -81,15 +82,20 @@ func (x *runner) send(ctx context.Context, conv *conversation, s settings, f fin
 	}
 	r, e, err := x.l.send(ctx, s.Model, label, body)
 	if err != nil {
-		return reply{}, err
+		return reply{}, f, err
 	}
 	f.Time, f.Model, f.Status, f.Error, f.File = e.Time, s.Model, e.Status, e.Error, e.File
 	f.Input, f.Read, f.Shape, f.Stop, f.Refused, f.Transformations = e.Usage.Input, e.Usage.Read, e.Shape, e.Stop, e.Refused, e.Transformations
+	return r, f, nil
+}
+
+// record writes a finding to findings.jsonl.
+func (x *runner) record(f finding) error {
 	line, err := json.Marshal(f)
 	if err != nil {
-		return reply{}, err
+		return err
 	}
-	return r, x.l.append("findings.jsonl", line)
+	return x.l.append("findings.jsonl", line)
 }
 
 // turn lets the model work until it has answered what the person said last. Every request is built from the records.
@@ -102,12 +108,12 @@ func (x *runner) turn(ctx context.Context, conv *conversation, sc scenario, s se
 	}
 	for request := 1; request <= 6; request++ {
 		f.Request = request
-		r, err := x.send(ctx, conv, s, f)
+		r, f, err := x.send(ctx, conv, s, f)
 		if err != nil {
 			return err
 		}
 		if r.Status != 200 {
-			return errRejected
+			return errors.Join(errRejected, x.record(f))
 		}
 		calls, err := conv.answer(s.Model, r.Items)
 		if err != nil {
@@ -119,6 +125,9 @@ func (x *runner) turn(ctx context.Context, conv *conversation, sc scenario, s se
 			}
 		}
 		if len(calls) > 0 || r.Stop == "pause_turn" {
+			if err := x.record(f); err != nil {
+				return err
+			}
 			continue
 		}
 		var answer string
@@ -128,6 +137,10 @@ func (x *runner) turn(ctx context.Context, conv *conversation, sc scenario, s se
 			}
 		}
 		check := sc.check(turn, answer)
+		f.Check = check
+		if err := x.record(f); err != nil {
+			return err
+		}
 		fmt.Printf("  %s: %.300s\n", check, strings.ReplaceAll(answer, "\n", " "))
 		return x.l.note(fmt.Sprintf("%s/%s/%d/%s", f.Tool, f.Candidate, f.Run, f.Step), "check "+check+" "+s.Model+cmpFrom(f.From))
 	}
@@ -146,19 +159,10 @@ type probe struct {
 	name string
 	// candidate is the candidate whose records the probe needs.
 	candidate string
-	change    func(*settings)
-}
-
-var probes = []probe{
-	// The first is the request as the candidate builds it, to compare the others with.
-	{name: "unchanged", candidate: "plain", change: func(*settings) {}},
-	{name: "left-out", candidate: "plain", change: func(s *settings) { s.LeaveOut = true }},
-	{name: "undeclared", candidate: "plain", change: func(s *settings) { s.Undeclared = true }},
-	{name: "left-out-undeclared", candidate: "plain", change: func(s *settings) { s.LeaveOut, s.Undeclared = true, true }},
-	{name: "as-function", candidate: "plain", change: func(s *settings) { s.Own, s.Foreign = true, foreignFunction }},
-	{name: "as-text", candidate: "plain", change: func(s *settings) { s.Own, s.Foreign = true, foreignText }},
-	{name: "ids-bare", candidate: "kinds", change: func(s *settings) { s.IDs = "bare" }},
-	{name: "ids-none", candidate: "kinds", change: func(s *settings) { s.IDs = "none" }},
+	// ran is whether the probe changes only what a tool run by the provider made. Without such a tool in the
+	// conversation it would send the unchanged request again.
+	ran    bool
+	change func(*settings)
 }
 
 // conversation has the scenario's conversation with a model, once for each candidate and run, and tries the probes
@@ -175,7 +179,7 @@ func (x *runner) conversation(ctx context.Context, model, tool string, names []s
 			if err != nil {
 				return err
 			}
-			x.l.group = fmt.Sprintf("conversation-%s-%s-%s-%d-%s", model, tool, name, run, time.Now().UTC().Format("150405"))
+			x.l.group = fmt.Sprintf("conversation-%s-%s-%s-%d-%s", model, tool, name, run, time.Now().UTC().Format("20060102-150405"))
 			conv, err := newConversation(filepath.Join(x.l.out, x.l.group, "records"), c, x.sketches)
 			if err != nil {
 				return err
@@ -186,14 +190,28 @@ func (x *runner) conversation(ctx context.Context, model, tool string, names []s
 					return err
 				}
 				if turn == 1 && x.probes {
-					for _, p := range probes {
-						if p.candidate != strings.TrimSuffix(name, "-id") || !has(conv, providerOf(model)) && tool != toolShell {
+					for _, p := range []probe{
+						// The first is the request as the candidate builds it, to compare the others with.
+						{name: "unchanged", candidate: "plain", change: func(*settings) {}},
+						{name: "left-out", candidate: "plain", ran: true, change: func(s *settings) { s.LeaveOut = true }},
+						{name: "undeclared", candidate: "plain", change: func(s *settings) { s.Undeclared = true }},
+						{name: "left-out-undeclared", candidate: "plain", ran: true, change: func(s *settings) { s.LeaveOut, s.Undeclared = true, true }},
+						{name: "as-function", candidate: "plain", ran: true, change: func(s *settings) { s.Own, s.Foreign = true, foreignFunction }},
+						{name: "as-text", candidate: "plain", ran: true, change: func(s *settings) { s.Own, s.Foreign = true, foreignText }},
+						{name: "ids-bare", candidate: "kinds", ran: true, change: func(s *settings) { s.IDs = "bare" }},
+						{name: "ids-none", candidate: "kinds", ran: true, change: func(s *settings) { s.IDs = "none" }},
+					} {
+						if p.candidate != strings.TrimSuffix(name, "-id") || p.ran && !has(conv, providerOf(model)) {
 							continue
 						}
 						changed := s
 						p.change(&changed)
 						f.Step, f.Request = p.name, 1
-						if _, err := x.send(ctx, conv, changed, f); err != nil {
+						_, sent, err := x.send(ctx, conv, changed, f)
+						if err != nil {
+							return err
+						}
+						if err := x.record(sent); err != nil {
 							return err
 						}
 					}
@@ -226,6 +244,10 @@ func (x *runner) cross(ctx context.Context, names []string, tool string, candida
 	if len(names) < 2 {
 		return errors.New("cross needs the model that starts and at least one that goes on")
 	}
+	if tool == toolShell {
+		// The app runs a shell, so its calls are function calls to every provider already.
+		return errors.New("cross is for the tools that a provider runs: search or code")
+	}
 	first := names[0]
 	for run := 1; run <= x.runs; run++ {
 		for _, name := range candidateNames {
@@ -238,13 +260,13 @@ func (x *runner) cross(ctx context.Context, names []string, tool string, candida
 			if err != nil {
 				return err
 			}
-			x.l.group = fmt.Sprintf("cross-%s-%s-%s-%d-%s", first, tool, name, run, time.Now().UTC().Format("150405"))
+			x.l.group = fmt.Sprintf("cross-%s-%s-%s-%d-%s", first, tool, name, run, time.Now().UTC().Format("20060102-150405"))
 			dir := filepath.Join(x.l.out, x.l.group)
 			conv, err := newConversation(filepath.Join(dir, "records"), c, x.sketches)
 			if err != nil {
 				return err
 			}
-			f := finding{Exp: "cross", Tool: tool, Candidate: name, Run: run, Step: "turn-1"}
+			f := finding{Exp: "cross", Tool: tool, Candidate: name, Run: run, Step: "turn-1", Think: x.think}
 			if err := conv.say(sc.turns[0]); err != nil {
 				return err
 			}
@@ -254,6 +276,11 @@ func (x *runner) cross(ctx context.Context, names []string, tool string, candida
 			}
 			if err != nil {
 				return err
+			}
+			if !has(conv, providerOf(first)) {
+				// The model answered without its tool, so the forms below would be one and the same request.
+				fmt.Printf("  %s did not use its tool\n", first)
+				continue
 			}
 			if err := conv.say(sc.turns[1]); err != nil {
 				return err
@@ -276,7 +303,7 @@ func (x *runner) cross(ctx context.Context, names []string, tool string, candida
 						return err
 					}
 					s.Foreign = foreign
-					f := finding{Exp: "cross", Tool: tool, Candidate: name, Run: run, From: first, Step: foreign}
+					f := finding{Exp: "cross", Tool: tool, Candidate: name, Run: run, From: first, Step: foreign, Think: x.think}
 					if err := x.turn(ctx, fork, sc, s, f, 1); err != nil && !errors.Is(err, errRejected) {
 						return err
 					}

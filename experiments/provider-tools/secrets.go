@@ -1,27 +1,42 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
-// secretMembers are the members of a tool's declaration that hold a secret, at any depth. The list is what the
-// providers' documentation names for their MCP tools. It is the weak point of any rule that says "leave the secret
-// out": the app has to know every such member of every provider.
-var secretMembers = []string{"authorization", "authorization_token", "headers", "api_key"}
-
-// withoutSecrets is a declaration without the members that hold a secret, and whether it held any.
+// withoutSecrets is a declaration without the members that hold a secret, at any depth, and whether it held any. The
+// names are what the providers' documentation gives for their MCP tools. They are the weak point of any rule that says
+// "leave the secret out": the app has to know every such member of every provider.
 func withoutSecrets(declaration raw) (raw, bool) {
+	removed := false
+	if strings.HasPrefix(strings.TrimSpace(string(declaration)), "[") {
+		var elements []json.RawMessage
+		if err := json.Unmarshal([]byte(declaration), &elements); err != nil {
+			return declaration, false
+		}
+		clean := make([]raw, len(elements))
+		for i, element := range elements {
+			var inside bool
+			clean[i], inside = withoutSecrets(raw(element))
+			removed = removed || inside
+		}
+		if len(clean) == 0 {
+			return declaration, false
+		}
+		return arr(clean...), removed
+	}
 	fields := members(string(declaration))
 	if fields == nil {
 		return declaration, false
 	}
 	var pairs []any
-	removed := false
 	for _, m := range fields {
-		if slices.Contains(secretMembers, m.name) {
+		if slices.Contains([]string{"authorization", "authorization_token", "headers", "api_key"}, strings.ToLower(m.name)) {
 			removed = true
 			continue
 		}
@@ -32,13 +47,10 @@ func withoutSecrets(declaration raw) (raw, bool) {
 	return obj(pairs...), removed
 }
 
-// standIn is in the place of a secret. It is not one.
-const standIn = "STAND-IN-NOT-A-SECRET"
-
 // secrets writes the tool set that each candidate would hold for a tool whose declaration carries a secret, with the
 // secret left out, and prints the records. Nothing is sent anywhere.
 func secrets(dir, sketches string) error {
-	declaration := raw(`{"type":"mcp","server_label":"harbour","server_url":"https://mcp.example.com/harbour","authorization":"` + standIn + `","require_approval":"never"}`)
+	declaration := raw(`{"type":"mcp","server_label":"harbour","server_url":"https://mcp.example.com/harbour","authorization":"STAND-IN-NOT-A-SECRET","require_approval":"never"}`)
 	clean, removed := withoutSecrets(declaration)
 	fmt.Printf("as sent:   %s\nas stored: %s\nremoved a secret: %v\n\n", declaration, clean, removed)
 	for _, name := range []string{"plain", "kinds", "item"} {
