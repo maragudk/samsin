@@ -38,6 +38,14 @@ func start(ctx context.Context) error {
 	budget := flag.Float64("budget", 20, "stop when this many US dollars are spent, counting earlier runs with the same -out")
 	flag.Parse()
 
+	if *times < 1 || *times > 100 {
+		return errors.New("-times must be from 1 to 100")
+	}
+	// Written so that NaN is refused too.
+	if !(*budget > 0 && *budget <= 1000) {
+		return errors.New("-budget must be more than 0 and at most 1000")
+	}
+
 	names := strings.Split(*model, ",")
 	for _, name := range names {
 		if _, ok := models[name]; !ok {
@@ -195,8 +203,13 @@ func (l *lab) conversation(ctx context.Context, model string, arms []string, pro
 		if err := l.probe(ctx, probes, provider, "end", c, s); err != nil {
 			return err
 		}
-		if err := l.probe(ctx, probes, provider, "open turn", loop, s, "same again", "first ID changed", "last ID changed", "all IDs changed", "no IDs", "no reasoning",
-			"oldest reasoning left out", "newest reasoning left out", "arguments in another order", "own item IDs", "made-up item IDs", "same again, at the end"); err != nil {
+		names := []string{"same again", "first ID changed", "last ID changed", "all IDs changed", "no IDs", "no reasoning",
+			"oldest reasoning left out", "newest reasoning left out", "arguments in another order", "own item IDs", "made-up item IDs"}
+		if provider == hetzner {
+			// Its requests can change servers in between, so a second look at the unchanged conversation is needed.
+			names = append(names, "same again, at the end")
+		}
+		if err := l.probe(ctx, probes, provider, "open turn", loop, s, names...); err != nil {
 			return err
 		}
 	}

@@ -43,7 +43,7 @@ Other flags:
 - `-arms verbatim,own,made-up`: which ways of building a request `conversation` compares. The probes run after the last.
 - `-probe=false`: leave out the probes in `conversation`.
 - `-wait 6m`: how long `lifetime` waits.
-- `-times 6`: how many times `rethink` and `recall` ask.
+- `-times 6`: how many times `rethink` and `recall` ask, at most 100.
 - `-rebuild experiments/caching/rebuild.py`: the second builder for `builders`.
 - `-budget 20`: see below.
 
@@ -73,7 +73,7 @@ made-up/3    200  in   2422  read   2259  write    161  out   126  thought    68
 - `out` and `thought`: the output tokens, and how many of them were reasoning.
 - `TM`: the parts of the answer in order, with `T` for a thought, `C` for a tool call, and `M` for a message.
 - After that, anything the provider says it removed from the request or let through, such as `thinking_dropped` or `prefix_mismatch`.
-- `same 9888 of 9888`, for Hetzner only: how many tokens at the start the prompt shares with the one it is compared with, and how many that one has. In a conversation, that is the request before it with its answer. In probes, it is the unchanged conversation. Hetzner's servers return the tokens they made of a request, so this shows whether two requests give the model the same prompt, whatever the cache did.
+- `same 9888 of 9888`, for Hetzner only: how many tokens at the start the prompt shares with the one it is compared with, and how many that one has. In a conversation, that is the request before it with its answer. In probes, it is the unchanged conversation. Hetzner's servers return the tokens they made of a request, so this shows whether two requests give the model the same prompt, whatever the cache did. It does not show a change to an image, which has the same tokens whatever is in it.
 
 A request that reads all but the last few tokens of its prompt hit the cache in full. Google always charges about the last 2,050 tokens in full. Hetzner caches whole blocks of 2,176 tokens, so there a full read is the largest multiple of 2,176 in the prompt. It also has several servers, each with a cache of its own, and a request that reaches another server than the last one reads nothing, or less. Look at `same` to tell that from a prompt that differs.
 
@@ -96,7 +96,7 @@ Roughly, per run, at the prices of 2026-12-22:
 | `order` | 0.01 on Sonnet and Sol; 0.06 on Neon |
 | `rethink` | 0.01 to 0.03 on Sonnet and Sol; 0.29 on Neon |
 
-On Hetzner, `conversation` and `image` cost about 0.04, and everything else under 0.04.
+On Hetzner, `conversation` and `image` cost 0.02 to 0.04, and nothing costs more than that.
 
 Google costs most, because its prompts must be larger to be cached and its models think longer.
 

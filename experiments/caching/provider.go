@@ -42,8 +42,8 @@ type provider struct {
 // The filler puts every request above the provider's minimum for caching. Gemini 4 also always charges the last 2,050
 // tokens in full, so there each tool result is made longer than that. OpenAI sometimes reports no usage at all for an
 // answer that is cut off while the model thinks, so its probes get more room. Hetzner caches in blocks of 2,176 tokens
-// and has many servers, each with a cache of its own. It finds the right one dependably only for a prompt that starts
-// with at least four blocks another prompt had, so the system prompt alone is longer than that.
+// and, as seen on 2026-12-22, has several servers, each with a cache of its own. A request found the server of an earlier
+// one every time only if they shared about 36,000 characters at the start, so the system prompt alone is longer than that.
 var providers = map[string]provider{
 	anthropic: {
 		keyName: "ANTHROPIC_API_KEY",

@@ -7,8 +7,14 @@ import (
 )
 
 func TestNamesIn(t *testing.T) {
-	t.Run("should count the names in a text, whatever their case and what is around them", func(t *testing.T) {
-		is.Equal(t, 2, namesIn([]string{"gull", " **Kettle**.", "Whale", " "}, "Gull, kettle, or Barrel?"))
+	const thought = "Gull, Kettle, Barrel, Wharfling, and Tar. Kettle is best."
+
+	t.Run("should count the different names from the thought, whatever their case and what is around them", func(t *testing.T) {
+		is.Equal(t, 4, namesIn("gull, **Barrel**, Wharfling, tar.", thought, "Kettle"))
+	})
+
+	t.Run("should not count a name twice, the chosen one, a part of a word, or a sentence", func(t *testing.T) {
+		is.Equal(t, 1, namesIn("Gull, gull, Kettle, Wharf, I had a barrel in mind", thought, "**Kettle**"))
 	})
 }
 

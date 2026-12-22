@@ -192,7 +192,7 @@ var probes = []probe{
 	{name: "same again, at the end", change: func(*conversation, *settings) {}},
 }
 
-// imageProbes are for a conversation in which the person's second message is an image.
+// imageProbes are for a conversation with an image that is followed by a text by the person.
 var imageProbes = []probe{
 	{name: "same again", change: func(*conversation, *settings) {}},
 	{name: "same pixels, other PNG bytes", change: func(c *conversation, _ *settings) { c.Pieces[c.image()].Blob = drawing(drawn{compact: true}) }},
@@ -213,7 +213,7 @@ var imageProbes = []probe{
 		i := c.image()
 		c.Pieces[i], c.Pieces[i+1] = c.Pieces[i+1], c.Pieces[i]
 	}},
-	{name: "image in a message of its own", change: func(_ *conversation, s *settings) { s.OtherGrouping = true }},
+	{name: "each of the person's messages on its own", change: func(_ *conversation, s *settings) { s.OtherGrouping = true }},
 	{name: "same again, at the end", change: func(*conversation, *settings) {}},
 }
 
@@ -254,7 +254,7 @@ func (l *lab) probe(ctx context.Context, list []probe, provider, where string, c
 		if err != nil {
 			return err
 		}
-		if l.compare == nil {
+		if control && l.compare == nil {
 			l.compare = a.Prompt
 		}
 		if control && e.Status != http.StatusOK {

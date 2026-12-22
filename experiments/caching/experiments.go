@@ -9,9 +9,11 @@ import (
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // switches holds one conversation where each turn goes to the next model, and starts over with the first. Every
@@ -19,7 +21,7 @@ import (
 func (l *lab) switches(ctx context.Context, models []string) error {
 	c := newConversation(mostFiller(models))
 	c.add(piece{By: byPerson, Kind: kindMessage, Clear: greeting})
-	// Only Hetzner gives tokens to compare, so its prompt is compared with its own last one, across the others' turns.
+	// Only Hetzner gives tokens, so its prompts are compared with its own last one, across the others' turns.
 	l.step, l.compare = 0, nil
 	turns := append(slices.Clone(userTurns), `How many lamps are there on both quays together, and what is that number in Roman numerals? Answer in one short sentence.`,
 		`Which was larger: the number of frayed ropes, or the number of pints that the south quay burns in a night? Answer in one short sentence.`,
@@ -33,7 +35,7 @@ func (l *lab) switches(ctx context.Context, models []string) error {
 	return l.save(c, "switches")
 }
 
-// mostFiller is the provider among the models' that needs the longest prompts.
+// mostFiller is the provider that needs the longest prompts: Google, or one of the models' that needs longer ones.
 func mostFiller(models []string) string {
 	most := google
 	for _, model := range models {
@@ -109,6 +111,7 @@ func (l *lab) builders(ctx context.Context, model, script string) error {
 		return fmt.Errorf("%w: %s", err, stderr.String())
 	}
 	fmt.Printf("  bytes: %d and %d, identical: %t\n", len(ours), len(theirs), string(ours) == string(theirs))
+	l.compare = nil
 	if string(ours) != string(theirs) {
 		return errors.New("the builders disagree")
 	}
@@ -116,9 +119,11 @@ func (l *lab) builders(ctx context.Context, model, script string) error {
 		label string
 		body  raw
 	}{{"first builder/last", ours}, {"second builder/last", raw(theirs)}} {
-		if _, _, err := l.send(ctx, provider, model, request.label, request.body); err != nil {
+		a, _, err := l.send(ctx, provider, model, request.label, request.body)
+		if err != nil {
 			return err
 		}
+		l.compare = a.Prompt
 	}
 	return nil
 }
@@ -243,7 +248,8 @@ func (l *lab) order(ctx context.Context, model string) error {
 		results = append(results, c.add(piece{By: byAssistant, Kind: kindToolResult, Call: call.Key, Clear: readPage(call.Clear, providers[provider].resultLines)}))
 	}
 	s.MaxOutput = providers[provider].probeOutput
-	for _, order := range []struct {
+	l.compare = nil
+	for i, order := range []struct {
 		label  string
 		pieces []piece
 	}{
@@ -257,7 +263,7 @@ func (l *lab) order(ctx context.Context, model string) error {
 		if err != nil {
 			return err
 		}
-		if l.compare == nil {
+		if i == 0 {
 			l.compare = a.Prompt
 		}
 	}
@@ -280,6 +286,9 @@ func (l *lab) rethink(ctx context.Context, model string, times int) error {
 	without := c.clone()
 	withoutReasoning(without, nil)
 	s.DummySignature = "skip_thought_signature_validator"
+	// 17 boats with 4 frayed ropes each, at 8 shells a rope.
+	correct := regexp.MustCompile(`(^|[^0-9.,])544([^0-9]|$)`)
+	l.compare = nil
 	for _, version := range []struct {
 		label string
 		c     *conversation
@@ -290,16 +299,15 @@ func (l *lab) rethink(ctx context.Context, model string, times int) error {
 			if err != nil {
 				return err
 			}
-			if e.Status != http.StatusOK || a.Stop == providers[provider].capped || len(a.Transformations) > 0 {
-				return fmt.Errorf("%s: refused, cut off, or without the reasoning that was sent", e.Label)
+			if e.Status != http.StatusOK || a.Stop == providers[provider].capped || len(a.Transformations) > 0 || len(a.Pieces) == 0 {
+				return fmt.Errorf("%s: refused, cut off, empty, or without the reasoning that was sent", e.Label)
 			}
 			output += a.Usage.Output
 			reasoning += a.Usage.Reasoning
 			last := a.Pieces[len(a.Pieces)-1]
 			if last.Kind == kindToolCall {
 				more++
-			} else if strings.Contains(last.Clear, "544") {
-				// 17 boats with 4 frayed ropes each, at 8 shells a rope.
+			} else if last.Kind == kindMessage && correct.MatchString(last.Clear) {
 				right++
 			}
 		}
@@ -317,15 +325,22 @@ func (l *lab) recall(ctx context.Context, model string, times int) error {
 		return errors.New("the recall experiment is for Hetzner's models")
 	}
 	s := settings{Model: model, MaxOutput: maxOutput}
-	found, named := map[string]int{}, map[string]int{}
+	asked, all := 0, map[string]int{}
+	// ask is a complete answer, or none.
+	ask := func(label string, c *conversation) (answer, bool, error) {
+		a, e, err := l.send(ctx, provider, model, label, build(provider, c, s))
+		complete := err == nil && e.Status == http.StatusOK && a.Stop != providers[provider].capped && len(a.Pieces) > 0 && a.Pieces[len(a.Pieces)-1].Kind == kindMessage
+		return a, complete, err
+	}
 	for i := range times {
 		c := &conversation{System: "Edition " + rand.Text() + " of the harbour master's rules.", ToolDescription: "Reads a page. It is not needed here."}
 		c.add(piece{By: byPerson, Kind: kindMessage, Clear: "Make up five names for a new boat, each a single unusual word. Write all five down in your thoughts, and compare them there. Then answer with the best one only."})
-		a, _, err := l.send(ctx, provider, model, fmt.Sprintf("choose/%d", i+1), build(provider, c, s))
+		l.compare = nil
+		a, complete, err := ask(fmt.Sprintf("choose/%d", i+1), c)
 		if err != nil {
 			return err
 		}
-		if shape(a.Pieces) != "TM" || len(strings.Fields(a.Pieces[1].Clear)) != 1 {
+		if !complete || shape(a.Pieces) != "TM" || len(strings.Fields(a.Pieces[1].Clear)) != 1 {
 			fmt.Println("  left out: not a thought and one name")
 			continue
 		}
@@ -335,35 +350,52 @@ func (l *lab) recall(ctx context.Context, model string, times int) error {
 		c.add(piece{By: byPerson, Kind: kindMessage, Clear: "Which four other names did you make up? Answer with the names only, with commas between them."})
 		without := c.clone()
 		withoutReasoning(without, nil)
-		for _, version := range []struct {
-			label string
-			c     *conversation
-		}{{"with", c}, {"without", without}} {
-			b, _, err := l.send(ctx, provider, model, fmt.Sprintf("%s the thought/%d", version.label, i+1), build(provider, version.c, s))
-			if err != nil {
-				return err
+		with, complete, err := ask(fmt.Sprintf("with the thought/%d", i+1), c)
+		if err != nil {
+			return err
+		}
+		// The prompt without the thought must part from the one with it where the thought was.
+		l.compare = with.Prompt
+		other, otherComplete, err := ask(fmt.Sprintf("without the thought/%d", i+1), without)
+		if err != nil {
+			return err
+		}
+		if !complete || !otherComplete {
+			fmt.Println("  left out: an answer that is not complete")
+			continue
+		}
+		asked++
+		for label, b := range map[string]answer{"with": with, "without": other} {
+			n := namesIn(b.Pieces[len(b.Pieces)-1].Clear, a.Pieces[0].Clear, a.Pieces[1].Clear)
+			fmt.Printf("  %s the thought: %d other names from it\n", label, n)
+			if n >= 4 {
+				all[label]++
 			}
-			if len(b.Pieces) == 0 {
-				return errors.New("an empty answer")
-			}
-			names := strings.FieldsFunc(b.Pieces[len(b.Pieces)-1].Clear, func(r rune) bool { return r == ',' || r == '\n' })
-			inThought := namesIn(names, a.Pieces[0].Clear)
-			fmt.Printf("  %s the thought: %d of %d names were in it\n", version.label, inThought, len(names))
-			found[version.label] += inThought
-			named[version.label] += len(names)
 		}
 	}
 	for _, label := range []string{"with", "without"} {
-		fmt.Printf("  %s the thought, in all: %d of %d names were in it\n", label, found[label], named[label])
+		fmt.Printf("  %s the thought: four other names from it in %d of %d conversations\n", label, all[label], asked)
 	}
 	return nil
 }
 
-// namesIn is how many of the names are in the text, whatever their case.
-func namesIn(names []string, text string) int {
+// namesIn is how many different names in a list with commas are whole words of the text, leaving out the one that was
+// chosen.
+func namesIn(list, text, chosen string) int {
+	words := func(s string) []string {
+		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) })
+	}
+	inText := map[string]bool{}
+	for _, word := range words(text) {
+		inText[word] = true
+	}
+	for _, word := range words(chosen) {
+		delete(inText, word)
+	}
 	n := 0
-	for _, name := range names {
-		if name = strings.Trim(name, " .*\""); name != "" && strings.Contains(strings.ToLower(text), strings.ToLower(name)) {
+	for _, name := range strings.Split(list, ",") {
+		if w := words(name); len(w) == 1 && inText[w[0]] {
+			delete(inText, w[0])
 			n++
 		}
 	}
@@ -371,8 +403,8 @@ func namesIn(names []string, text string) int {
 }
 
 // image holds a conversation about a drawing, with tool calls after it, and then sends it again with one change to the
-// drawing at a time. The server a request goes to depends on the image too, so a single change that misses does not show
-// what the servers compare. Many changes in a row do: if one of them counts as the same image, more and more of the
+// drawing at a time. The server a request goes to seems to depend on the image too, so a single change that misses does not
+// show what the servers compare. Many changes in a row do: if one of them counts as the same image, more and more of the
 // requests read the whole cache as the servers fill up.
 func (l *lab) image(ctx context.Context, model string) error {
 	provider := providerOf(model)
@@ -395,6 +427,10 @@ func (l *lab) image(ctx context.Context, model string) error {
 	}
 	if err := l.save(c, "image"); err != nil {
 		return err
+	}
+	if len(c.indices(kindToolResult)) == 0 {
+		// Without the long results the image can lie after the last whole block, which is never cached.
+		return errors.New("the model answered without the tool")
 	}
 	c.add(piece{By: byPerson, Kind: kindMessage, Clear: goodbye})
 	if err := l.probe(ctx, imageProbes, provider, "image", c, s); err != nil {
@@ -465,7 +501,7 @@ func (l *lab) routing(ctx context.Context, model string) error {
 		label, key string
 		change     func(text, spaces string) string
 	}{
-		{"spaces around the thought", thought.Key, func(text, spaces string) string { return spaces + text }},
+		{"spaces before the thought", thought.Key, func(text, spaces string) string { return spaces + text }},
 		{"spaces in the arguments", call.Key, func(text, spaces string) string { return "{" + spaces + text[1:] }},
 		{"spaces after the answer", answered.Key, func(text, spaces string) string { return text + spaces }},
 	} {
@@ -486,7 +522,8 @@ func (l *lab) routing(ctx context.Context, model string) error {
 
 // branch goes back to an earlier point of a conversation and goes on from there in another way, to see whether the cache is
 // read up to that point: first when the conversation was sent only as a whole, and then when it was also sent as it was at
-// that point, as an app does. The sizes are such that Hetzner's servers do not change between the requests.
+// that point, as an app does. The two histories are of the same size, so that if requests changed servers because of it,
+// they would do so in both.
 func (l *lab) branch(ctx context.Context, model string) error {
 	const steps, back = 10, 2
 	provider := providerOf(model)
@@ -520,9 +557,15 @@ func (l *lab) branch(ctx context.Context, model string) error {
 			requests = append(requests, request{"the point", point})
 		}
 		requests = append(requests, request{"whole", whole}, request{"whole, again", whole}, request{"branch", branch("another way")}, request{"second branch", branch("a third way")})
+		// The branches are compared with the whole conversation, to show how much they share.
+		l.compare = nil
 		for _, r := range requests {
-			if _, _, err := l.send(ctx, provider, model, history+"/"+r.label, build(provider, r.c, s)); err != nil {
+			a, _, err := l.send(ctx, provider, model, history+"/"+r.label, build(provider, r.c, s))
+			if err != nil {
 				return err
+			}
+			if r.label == "whole" {
+				l.compare = a.Prompt
 			}
 		}
 	}

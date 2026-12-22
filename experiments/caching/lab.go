@@ -198,6 +198,14 @@ func (l *lab) send(ctx context.Context, provider, model, label string, body raw)
 		return answer{}, entry{}, err
 	}
 	l.print(e)
+	// A key in the response is caught when the response is written, but not if it is spelled with escapes there.
+	for _, p := range a.Pieces {
+		for name, key := range l.keys {
+			if key != "" && strings.Contains(p.Clear, key) {
+				return answer{}, entry{}, fmt.Errorf("%s: the answer holds %s", file, name)
+			}
+		}
+	}
 	if parseErr != nil {
 		return answer{}, entry{}, fmt.Errorf("%s: %w", file, parseErr)
 	}

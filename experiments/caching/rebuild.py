@@ -133,7 +133,14 @@ def hetzner(c, model, limit):
             messages += [{"role": "tool", "tool_call_id": p["call"], "content": p.get("clear", "")} for p in run]
             continue
         if side == "person":
-            messages.append({"role": "user", "content": [{"type": "text", "text": p.get("clear", "")} for p in run]})
+            content = []
+            for p in run:
+                if "blob" in p:
+                    # The file holds the blob in base64 already.
+                    content.append({"type": "image_url", "image_url": {"url": f"data:{p['mime']};base64,{p['blob']}"}})
+                else:
+                    content.append({"type": "text", "text": p.get("clear", "")})
+            messages.append({"role": "user", "content": content})
             continue
         # A message holds a thought, a text, and calls, each at most once and in that order. Anything else starts another.
         order, last, message = {"thought": 0, "message": 1, "toolCall": 2}, -1, None
