@@ -1102,3 +1102,63 @@ The settings on `@app.server` in `/experiments/modal/gemma4.py` and `/experiment
 Whether Gemma's hearing fails in the model or in vLLM is unknown. Video, other GPUs, and a cache that runs full are untested.
 
 What `provider` should say for a model on a rented server is for Markus to decide.
+
+## Step 16: Gemma 4 26B beside the 12B
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-gemma26/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Serve Gemma 4 26B from a Modal app of its own, as the 12B is served, and put it through the same experiments. Say whether it shares the 12B's three weak points: earlier thoughts dropped, a turn spoiled when its reasoning is left out, and bad hearing in long prompts. Give both Gemmas Inkling's thoughts in the middle of a turn, which Step 15 had no result for.
+**Inferred intent:** Learn which findings are about one small model and which are about the way such models are served, before the design leans on them.
+
+### What I did
+
+Wrote `/experiments/modal/gemma4_26b.py`, for an A100 with 80 GB, since the weights are 52 GB. Added the model to `/experiments/caching/provider.go`, and made `rethink` count an answer that is cut off instead of ending. Ran 1,436 requests by the program: 1,139 to the 26B, 217 to Inkling, and 80 to the 12B. By hand I sent long answers to a server about to stop, 16 requests with a higher cap, and the same ten sound prompts to the 12B on vLLM and through Hugging Face transformers. A writing sub-agent extended the research note and the two READMEs from my facts, and I checked them.
+
+### Why
+
+The two Gemmas have the same chat template, byte for byte. So where they answer differently, the template is not the cause.
+
+### What worked
+
+Comparing two programs on identical token IDs settled the hearing. vLLM and transformers were both right in every answer up to 597 tokens and both wrong in every answer from 1,052, mostly in the same words.
+
+Reading the token IDs again showed why a thought sent as text goes wrong in the middle of a turn: the template puts it after the tool's result, so "Read." is the last thing the model sees, and it reads the page again.
+
+### What didn't work
+
+The first download returned, but the app stopped before Modal had written the file of 50 GB to the volume. The server then died at each start with "Weight files referenced in index but missing", about nine times in ten minutes on a paid GPU, while my client kept asking. `volume.commit()` at the end of `download` fixed it.
+
+Long answers from the 12B were lost with a 502, 13 times, one request five times in a row. Modal counts the idle time from the last request that came in, also while the server answers it. I kept the 12B awake with a tiny request every 45 seconds for the last runs. The 26B got `exit_grace_period`. Answers of up to 234 seconds then came whole, but two of 34,000 tokens ended with `IncompleteRead(109340 bytes read, 35859 more expected)`. A pause of five seconds in `stop()` did not help, so I took it out again.
+
+`rethink` with Inkling first ended at the first answer that was cut off, in 3 of 3 runs, before I changed it. `builders` stopped in 2 of 5 runs, once with "the answer is empty or cut off".
+
+`modal config show` prints the ID of the Modal account's token, though not its secret. It was on my screen only. Use `modal profile current` to see the workspace.
+
+### What I learned
+
+Without its reasoning in an open turn the 26B thinks anew and was right in 48 of 48. The 12B's 1 of 16 is its own weakness.
+
+No rule on another model's thoughts suits both. In the middle of a turn the 12B needs Inkling's, 16 of 24 right against 3 without. The 26B does better without them, 36 of 36 against 19, because it thinks until it reaches the cap. As text they mislead both.
+
+An answer cut off inside its thought, after a tool result, comes back from vLLM with the thought as its text and 0 reasoning tokens.
+
+### What was tricky
+
+Telling the cap from the model. 16 of the 36 answers with Inkling's thoughts were cut off at 6,000 tokens. With 24,000, two of those requests gave 15 right answers of 16.
+
+Self-review had three families: Claude fable, OpenAI gpt-6.3-astra at xhigh, and Gemini. Two or three of them found that the averages of thought tokens counted cut-off answers that report none, that the note's counts of cut-off answers and of lost requests could not be reconciled, that the two Gemmas' follow-ups were compared over different sets, that a comment in the server file named its client, and that `ropePrice` belonged in the function that uses it. OpenAI alone found that 544,000 and 544.50 counted as the right price of 544; no saved answer had been counted wrongly. All are fixed. Claude's guess that `stop()` should wait for vLLM is not taken up, as the pause I had tried did not help. Left as it is: a cut-off answer while `rethink` prepares the turn still ends the run, which the README now says.
+
+### What warrants review
+
+Section 14 and the proposals P13 and P14 in `/docs/research/prompt-caching-experiments-2026-12-22.md`, and the settings on `@app.server` in `/experiments/modal/gemma4_26b.py`.
+
+`go test ./experiments/caching` needs no network and no keys. `modal container list` should be empty.
+
+### Future work
+
+`gemma4.py` and `inkling2_mini.py` lack both `volume.commit()` and `exit_grace_period`. They were outside this task.
+
+Why the 26B thinks longer when it is sent its own reasoning is unknown, and so is why the end of a very large last answer is lost.
