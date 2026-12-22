@@ -353,10 +353,10 @@ func TestLexicons(t *testing.T) {
 			if f.mainType != "space" {
 				continue
 			}
-			space, ok := resolveMain(t, catalog, f.id).(lexicon.SchemaSpace)
+			space, ok := resolve(t, catalog, f.id).(lexicon.SchemaSpace)
 			is.True(t, ok, f.id)
 			for _, c := range space.Collections {
-				_, ok := resolveMain(t, catalog, c).(lexicon.SchemaRecord)
+				_, ok := resolve(t, catalog, c).(lexicon.SchemaRecord)
 				is.True(t, ok, c+" is not a record Lexicon")
 			}
 		}
@@ -369,7 +369,7 @@ func TestLexicons(t *testing.T) {
 		var collections []string
 		for _, f := range files {
 			if f.mainType == "space" {
-				collections = append(collections, resolveMain(t, catalog, f.id).(lexicon.SchemaSpace).Collections...)
+				collections = append(collections, resolve(t, catalog, f.id).(lexicon.SchemaSpace).Collections...)
 			}
 		}
 		for _, f := range files {
@@ -411,6 +411,7 @@ func TestLexicons(t *testing.T) {
 				return
 			}
 			if n["type"] == "union" {
+				found[path] = []string{}
 				for _, ref := range n["refs"].([]any) {
 					found[path] = append(found[path], ref.(string))
 				}
@@ -441,7 +442,7 @@ func TestLexicons(t *testing.T) {
 
 	// A record type whose fields are all plain has one example with every field. One with a union field cannot show
 	// every choice in one record. So the examples of a record type together show every field, every choice in each
-	// union, and every field of each choice and of each object in a list.
+	// union, and every field of each choice and of each object in a list. They also show every optional field left out.
 	t.Run("every record Lexicon has an example with only the required fields, and examples with every field", func(t *testing.T) {
 		// minimalExtra fields in the minimal example, which a samsin rule requires and the schema cannot: a part has
 		// clear content, opaque content, or both.
@@ -452,7 +453,7 @@ func TestLexicons(t *testing.T) {
 			if f.mainType != "record" {
 				continue
 			}
-			record := resolveMain(t, catalog, f.id).(lexicon.SchemaRecord).Record
+			record := resolve(t, catalog, f.id).(lexicon.SchemaRecord).Record
 			required := slices.Sorted(slices.Values(slices.Concat([]string{"$type"}, record.Required, minimalExtra[f.id])))
 			every := slices.Sorted(slices.Values(append([]string{"$type"}, slices.Collect(maps.Keys(record.Properties))...)))
 
@@ -481,10 +482,42 @@ func TestLexicons(t *testing.T) {
 			for _, example := range examples {
 				showPaths(t, catalog, f.id, "", record, example, shown)
 			}
+			is.True(t, len(shown) >= len(record.Properties), f.id+": the fields were not walked")
 			for _, path := range slices.Sorted(maps.Keys(shown)) {
 				is.True(t, shown[path], fmt.Sprintf("add an example under %v with %v", filepath.Join(examplesDir, f.id), path))
 			}
 		}
+	})
+
+	// This shows that the check above would catch what no example shows.
+	t.Run("the example check finds the fields and choices that no example shows", func(t *testing.T) {
+		catalog := newCatalog(t, "org")
+		record := resolve(t, catalog, toolsNSID).(lexicon.SchemaRecord).Record
+		missing := func(tools ...any) []string {
+			shown := map[string]bool{}
+			showPaths(t, catalog, toolsNSID, "", record, map[string]any{"createdAt": "2026-12-21T09:31:10.000Z", "tools": tools}, shown)
+			var paths []string
+			for path, ok := range shown {
+				if !ok {
+					paths = append(paths, path)
+				}
+			}
+			slices.Sort(paths)
+			return paths
+		}
+
+		full := map[string]any{"name": "get_frost_dates", "description": "Get the frost dates.", "schema": textForm("{}")}
+		is.EqualSlice(t, []string{
+			"tools[].description left out",
+			"tools[].schema as " + defsNSID + "#blob",
+			"tools[].schema as " + defsNSID + "#blob.blob",
+		}, missing(full))
+		is.EqualSlice(t, []string{
+			"tools[].description",
+			"tools[].schema as " + defsNSID + "#text",
+			"tools[].schema as " + defsNSID + "#text.text",
+		}, missing(map[string]any{"name": "draw_bed_plan", "schema": blobForm("application/json")}))
+		is.Equal(t, 0, len(missing(full, map[string]any{"name": "draw_bed_plan", "schema": blobForm("application/json")})))
 	})
 
 	// The part examples tell one small conversation, in the order of their file names, and link to each other and to
@@ -551,8 +584,7 @@ func TestLexicons(t *testing.T) {
 				checkLink(path, "tools", tools["uri"].(string), tools["cid"].(string), toolsNSID)
 			}
 			kind := part["kind"].(map[string]any)
-			if kind["$type"] == partNSID+"#toolCall" {
-				is.True(t, hasTools, path+": the call names no tool set")
+			if kind["$type"] == partNSID+"#toolCall" && hasTools {
 				set := readJSON(t, filepath.Join(examplesDir, byAddress[tools["uri"].(string)]))
 				is.True(t, slices.ContainsFunc(set["tools"].([]any), func(tool any) bool {
 					return tool.(map[string]any)["name"] == kind["name"]
@@ -565,16 +597,17 @@ func TestLexicons(t *testing.T) {
 				callPart := readJSON(t, callPath)
 				is.Equal(t, any(partNSID+"#toolCall"), callPart["kind"].(map[string]any)["$type"], path+": the call is not a tool call")
 				is.Equal(t, callPart["model"].(map[string]any)["uri"], model["uri"], path+": the result names another model than its call")
-				is.True(t, hasTools, path+": the result names no tool set")
-				is.Equal(t, callPart["tools"].(map[string]any)["uri"], tools["uri"], path+": the result names another tool set than its call")
+				callTools, _ := callPart["tools"].(map[string]any)
+				is.Equal(t, callTools["uri"], tools["uri"], path+": the result names another tool set than its call")
 				is.Equal(t, callPart["by"], part["by"], path+": the result is by another participant than its call")
 			}
 
-			// A part by the person names their model, brain from human, and a part by the assistant another.
+			// A part by the person names a model from human, and a part by the assistant another. The assistant is
+			// offered tools throughout this conversation, so each of its parts names a tool set, and the person's do not.
 			modelExample := readJSON(t, filepath.Join(examplesDir, byAddress[model["uri"].(string)]))
 			isPerson := filepath.Dir(byAddress[part["by"].(string)]) == personaNSID
 			is.Equal(t, isPerson, modelExample["provider"] == "human", path+": by and model disagree about who wrote it")
-			is.Equal(t, isPerson, !hasTools, path+": a part names its tool set exactly when it is by the assistant")
+			is.Equal(t, isPerson, !hasTools, path+": in this conversation, the parts by the assistant name a tool set, and the parts by the person do not")
 		}
 	})
 
@@ -586,7 +619,7 @@ func TestLexicons(t *testing.T) {
 			if !d.IsDir() {
 				continue
 			}
-			_, ok := resolveMain(t, catalog, d.Name()).(lexicon.SchemaRecord)
+			_, ok := resolve(t, catalog, d.Name()).(lexicon.SchemaRecord)
 			is.True(t, ok, d.Name()+" is not a record Lexicon")
 
 			paths, err := filepath.Glob(filepath.Join(examplesDir, d.Name(), "*.json"))
@@ -692,6 +725,7 @@ func recordCases(t *testing.T) []recordCase {
 
 		for _, field := range r.fields {
 			reject(r.nsid, field+" as a number", with(r.record, field, 42))
+			reject(r.nsid, field+" as null", with(r.record, field, nil))
 		}
 
 		for _, createdAt := range []string{"2026-12-21T09:30:00Z", "2026-12-21T09:30:00.123456Z", "2026-12-21T10:30:00+01:00"} {
@@ -863,7 +897,7 @@ func partCases(t *testing.T) []recordCase {
 	reject("a kind that is a record type, even a whole valid record", with(answer, "kind", readExample(t, assistantNSID, "assistant.json")))
 	reject("a kind without $type", with(answer, "kind", map[string]any{"name": "get_frost_forecast"}))
 	reject("a kind with $type as a number", with(answer, "kind", map[string]any{"$type": 42}))
-	accept("clear content of a form the schema does not know", with(answer, "clearContent", map[string]any{"$type": partNSID + "#video"}))
+	accept("clear content of a form the schema does not know", with(answer, "clearContent", map[string]any{"$type": defsNSID + "#video"}))
 	accept("opaque content of a form the schema does not know", with(thought, "opaqueContent", map[string]any{"$type": "com.example.sealed", "data": "x"}))
 
 	return cases
@@ -904,6 +938,9 @@ func toolsCases(t *testing.T) []recordCase {
 		reject("a tool with "+field+" as a number", withTools(with(tool, field, 42)))
 		reject("a tool with "+field+" null", withTools(with(tool, field, nil)))
 	}
+	accept("a tool with an empty name", withTools(with(tool, "name", "")))
+	accept("a tool with an empty description", withTools(with(tool, "description", "")))
+	accept("a tool with an empty text as its schema", withTools(with(tool, "schema", textForm(""))))
 	reject("a set whose last tool alone is without schema", withTools(tool, tool, without(tool, "schema")))
 
 	for _, f := range []struct {
@@ -1080,16 +1117,17 @@ func offeredTools() hegel.Generator[offeredTool] {
 		}},
 	}
 
+	// A character is at most 4 bytes, so text of a quarter of a limit is always within it.
 	return hegel.Composite(func(tc hegel.TestCase) offeredTool {
 		tool := map[string]any{
-			"name":   hegel.Draw(tc, hegel.Text().MaxSize(64)),
-			"schema": textForm(hegel.Draw(tc, hegel.Text())),
+			"name":   hegel.Draw(tc, hegel.Text().MaxSize(256/4)),
+			"schema": textForm(hegel.Draw(tc, hegel.Text().MaxSize(20480/4))),
 		}
 		if hegel.Draw(tc, hegel.Booleans()) {
 			tool["schema"] = blobForm("application/json")
 		}
 		if hegel.Draw(tc, hegel.Booleans()) {
-			tool["description"] = hegel.Draw(tc, hegel.Text())
+			tool["description"] = hegel.Draw(tc, hegel.Text().MaxSize(20480/4))
 		}
 		if hegel.Draw(tc, hegel.Integers(0, 19)) < 19 {
 			return offeredTool{tool: tool}
@@ -1144,16 +1182,16 @@ func countGraphemes(s string) int {
 	return n
 }
 
-// showPaths of the fields and union choices in a definition, each as true in shown if the value has it, and as false if
-// neither this value nor an earlier one does. The id is of the Lexicon the definition is in. A nil value has none of
-// them.
+// showPaths of the fields and union choices in a definition, and of its optional fields left out, each as true in shown
+// if the value shows it, and as false if neither this value nor an earlier one does. The id is of the Lexicon the
+// definition is in. A nil value shows none of them. A definition that refers to itself is not supported.
 func showPaths(t *testing.T, catalog lexicon.Catalog, id, path string, def, value any, shown map[string]bool) {
 	t.Helper()
 
 	follow := func(ref, path string, value any) {
 		full := fullRef(id, ref)
 		refID, _, _ := strings.Cut(full, "#")
-		showPaths(t, catalog, refID, path, resolveMain(t, catalog, full), value, shown)
+		showPaths(t, catalog, refID, path, resolve(t, catalog, full), value, shown)
 	}
 	switch d := def.(type) {
 	case lexicon.SchemaObject:
@@ -1162,6 +1200,10 @@ func showPaths(t *testing.T, catalog lexicon.Catalog, id, path string, def, valu
 			field, ok := object[name]
 			p := strings.TrimPrefix(path+"."+name, ".")
 			shown[p] = shown[p] || ok
+			if !slices.Contains(d.Required, name) {
+				leftOut := p + " left out"
+				shown[leftOut] = shown[leftOut] || object != nil && !ok
+			}
 			showPaths(t, catalog, id, p, property.Inner, field, shown)
 		}
 	case lexicon.SchemaArray:
@@ -1363,10 +1405,10 @@ func newCatalog(t *testing.T, dir string) *lexicon.BaseCatalog {
 	return catalog
 }
 
-// resolveMain definition of the Lexicon with the given NSID.
-func resolveMain(t *testing.T, catalog lexicon.Catalog, nsid string) any {
+// resolve the definition that the reference names: an NSID for the main one, or an NSID with a fragment for another.
+func resolve(t *testing.T, catalog lexicon.Catalog, ref string) any {
 	t.Helper()
-	schema, err := catalog.Resolve(nsid)
+	schema, err := catalog.Resolve(ref)
 	is.NotError(t, err)
 	return schema.Def
 }

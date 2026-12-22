@@ -89,7 +89,7 @@ func ruleCases(t *testing.T) []ruleCase {
 	accept("a part with opaque content only", thought)
 	accept("a part with clear and opaque content", answer)
 	reject("a part with neither clear nor opaque content", without(answer, "clearContent", "opaqueContent"))
-	accept("a part with content of a form the schema does not know", with(message, "clearContent", map[string]any{"$type": partNSID + "#video"}))
+	accept("a part with content of a form the schema does not know", with(message, "clearContent", map[string]any{"$type": defsNSID + "#video"}))
 
 	// by is the address of an assistant or a persona.
 	for _, a := range []struct{ kind, address string }{
@@ -146,7 +146,7 @@ func ruleCases(t *testing.T) []ruleCase {
 		reject(l.field+" as the address of an account", with(answer, l.field, link("at://did:plc:k3m7q2xw5vjd4nrf6tyhb2lc")))
 	}
 
-	// A part names a tool set only when one was on offer.
+	// A part without a tool set is one produced with no tools on offer.
 	accept("a part by an assistant without tools", without(answer, "tools"))
 
 	kind := result["kind"].(map[string]any)

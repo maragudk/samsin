@@ -17,6 +17,9 @@ import (
 // or a persona; and that conversation, model, tools, parent, and a tool result's call each name a record of the type
 // their descriptions give.
 //
+// Two rules in the description of tools are not checked: that a part by a persona names no tool set, and that a tool
+// call and its result name one.
+//
 // CheckRules expects a record that [Validator.Validate] accepts, and does not repeat what the schema checks. The schema
 // alone accepts records that CheckRules rejects.
 func CheckRules(nsid string, record []byte) error {
