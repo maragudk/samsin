@@ -1,6 +1,8 @@
 // Renders an HTML card to a PNG of an exact pixel size with WebKit.
 //
-// Usage: swift render.swift <input.html> <output.png>
+// Usage: swift render.swift <input.html> <output.png> [<width> <height>]
+//
+// The size is 1200 by 630 unless given.
 //
 // The page is rendered at twice the target size and scaled down, so text and
 // thin strokes are smooth at the final size whatever the screen's scale.
@@ -8,14 +10,15 @@
 import AppKit
 import WebKit
 
-let width = 1200
-let height = 630
-
 let args = CommandLine.arguments
-guard args.count == 3 else {
-  FileHandle.standardError.write("usage: swift render.swift <input.html> <output.png>\n".data(using: .utf8)!)
+let size = args.count == 3 ? [1200, 630] : args.dropFirst(3).compactMap { Int($0) }.filter { $0 > 0 }
+guard args.count == 3 || args.count == 5, size.count == 2 else {
+  FileHandle.standardError.write("usage: swift render.swift <input.html> <output.png> [<width> <height>]\n".data(using: .utf8)!)
   exit(2)
 }
+let width = size[0]
+let height = size[1]
+
 func fail(_ message: String) -> Never {
   FileHandle.standardError.write("render: \(message)\n".data(using: .utf8)!)
   exit(1)
