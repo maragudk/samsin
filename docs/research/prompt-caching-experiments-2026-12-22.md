@@ -1,8 +1,8 @@
 # Prompt caching and made-up tool call IDs, measured
 
-The [note of 2026-12-21](prompt-caching-and-tool-call-ids-2026-12-21.md) answered from documentation whether samsin can make up its own tool call IDs without losing prompt cache hits, and listed the experiments that would settle what the documentation left open. On 2026-12-22 maragubot ran them against the real APIs, between 09:49 and 11:16 UTC: 1,611 requests, 12.09 US dollars. This note says what the providers need, with the evidence, and proposes what samsin should do. Nothing in the spec or the Lexicons is changed by it.
+The [note of 2026-12-21](prompt-caching-and-tool-call-ids-2026-12-21.md) answered from documentation whether samsin can make up its own tool call IDs without losing prompt cache hits, and listed the experiments that would settle what the documentation left open. On 2026-12-22 maragubot ran them against the real APIs, between 09:49 and 11:16 UTC: 1,611 requests, 12.09 US dollars. From 11:20 UTC the same day it ran them against a fourth provider, Hetzner, which serves the open-weight model Qwen4 35B; that run is counted apart, under Cost. This note says what the providers need, with the evidence, and proposes what samsin should do. Nothing in the spec or the Lexicons is changed by it.
 
-A provider serving an open-weight model is to be tested later. The sections and tables below are laid out by provider so that it can be added.
+The sections and tables below are laid out by provider, so that the four can be compared.
 
 ## What was run
 
@@ -13,6 +13,9 @@ A provider serving an open-weight model is to be tested later. The sections and 
 | Anthropic | Messages, version `2026-10-21`, beta header `thinking-binding-controls-2026-08-01` | `claude-haiku-5-5`, `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-fable-5-2` | adaptive thinking, effort medium, top-level `cache_control` of type `ephemeral` |
 | OpenAI | Responses, `store: false` | `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.3-astra` | effort medium |
 | Google | generateContent | `gemini-4-neon`, `gemini-4-carbon` | `thinkingLevel` medium |
+| Hetzner | Chat Completions | `Qwen/Qwen4-35B-A3B`, called Qwen4 35B or Qwen below | `reasoning_effort` high |
+
+Hetzner has no medium effort: it documents none, low, high, and xhigh, with high the default, and the API answers `medium` with a 400. By its documentation it stores no responses and runs the FP8 quantization of the model, whose license is Apache 2.0. The API lists the model with a context of 1,048,576 tokens, and the extra fields in its responses show that the server is vLLM.
 
 **The conversation.** It is about made-up harbour books, with one tool, `read_page`. A person asks a question that takes two tool calls in a row, gets an answer, asks one that takes two calls in a single answer, gets an answer, and asks a third. That is six requests. Every request is built from stored parts only, the way a samsin app would build it. Each conversation starts its system prompt with a random line, so that no two share a cache by accident.
 
@@ -26,17 +29,21 @@ A provider serving an open-weight model is to be tested later. The sections and 
 
 **Terms.** A *prompt cache* lets a provider charge less for the start of a request that it has seen before; a *read* is the part of a request served from it, and a *write* is the part added to it. *Reasoning* is what a model thinks before it answers. A provider returns it partly as readable text and partly as *opaque data*, a string only the provider can read: Anthropic's `signature`, OpenAI's `encrypted_content`, and Google's `thoughtSignature`. Anthropic and OpenAI report in a response field, `input_transformations`, any reasoning they removed from the request, or let through although it did not match.
 
+**Terms for Hetzner.** Its reasoning is plain text, in the member `message.reasoning` beside `content` and `tool_calls`, and nothing in a response is opaque. It reports a read as `cached_tokens` and a write as `created_cache_tokens`. Its cache holds whole *blocks* of 2,176 tokens. A *full read* is therefore every whole block of the prompt that was sent before, and the tokens after the last whole block are paid in full. Asked with `return_token_ids: true`, the server returns the tokens it made of a request, after the model's chat template, and the tokens of the answer. *Same tokens* means that by this measure two requests gave the model the same prompt, whatever the cache did.
+
 **Markers.** Each claim carries one:
 
 - **Verified**: maragubot ran it. The number of runs is given.
 - **Likely**: inferred from what was run; the reasoning is given.
 - **Unknown**: not settled; what would settle it is given.
 
-Unless a row says otherwise, a probe ran once in each conversation that was probed: 2 conversations each on Haiku 5.5, Fable 5.2, Luna, and Carbon, and 3 each on Sonnet 5.6, Opus 5.6, Sol, Astra, and Neon.
+Unless a row says otherwise, a probe ran once in each conversation that was probed: 2 conversations each on Haiku 5.5, Fable 5.2, Luna, and Carbon, and 3 each on Sonnet 5.6, Opus 5.6, Sol, Astra, and Neon. Hetzner's counts are given with each claim.
 
 The probes of one conversation share its cache, so a later probe can read what an earlier one wrote. The figures quoted below are read with that in mind: "miss from there" compares a probe with what had been sent before it, not only with the unchanged conversation.
 
 ## Answers
+
+The open-weight model differs from the other three as a whole. Its reasoning is plain text, which must be stored as text, and which the model reads again when it is sent back. Hetzner checks nothing and refuses nothing, apart from a tool call without an ID. The whole cost of a difference between two requests is a cache miss.
 
 ### Anthropic
 
@@ -61,6 +68,24 @@ The probes of one conversation share its cache, so a later probe can read what a
 3. **What is the least to store?** The `thoughtSignature`, on the part it came with: the function call, or for an answer the text. Readable thoughts and IDs are not needed. **Verified**.
 4. **What must be identical between rebuilds?** Nothing is checked. The cache needs the same text, and the same member name around a tool result's text. IDs, the order of arguments, and the grouping of messages do not count. **Verified**.
 5. **Other providers in between, or reasoning left out?** Finished turns by other providers are accepted. In an open turn, a function call without a signature is rejected with a 400, whether another provider made it or the signature was left out. A documented dummy signature gets a call by another provider accepted. **Verified**.
+
+### Hetzner (Qwen4 35B)
+
+1. **Do made-up IDs cost cache hits?** No. IDs are not in the model's prompt, and the tokens were the same whatever the ID. A follow-up request in a short conversation often reads nothing, with Hetzner's own IDs as with made-up ones, **Likely** because Hetzner spreads requests over servers that share no cache. The rest is **Verified**, 30 probes with changed IDs, and 15 follow-up requests each with Hetzner's IDs and with made-up ones.
+2. **Do they cause a rejection, or dropped or distrusted reasoning?** No. Nothing is checked, reported, or removed. The one rule is that a call has an ID: without one, the request gets a 400. **Verified**.
+3. **What is the least to store?** For a thought, its text, which is all the reasoning there is. For a tool call, its name and its arguments as received. For a message, its text. The reasoning need not be sent back, but when it is, the model reads it and uses it. **Verified**.
+4. **What must be identical between rebuilds?** Nothing is checked. The cache needs the same tokens: the same system prompt, tool definitions, reasoning effort, text, order of a call's arguments, and grouping of messages. IDs and the spacing of the request do not count. Spacing inside a call's arguments leaves the tokens the same and still missed the cache, **Likely** because the text of a conversation's start picks the server. The rest is **Verified**.
+5. **Other providers in between, or reasoning left out?** Both are accepted. Turns by OpenAI and Google go in as plain messages and tool calls, and Qwen's prompt afterwards starts with its own earlier prompt and answer, token for token. Turns by Anthropic were not sent; they are **Likely** accepted. Any reasoning may be left out, at the cost of a cache miss from the first thought left out. The rest is **Verified**.
+6. **Can a conversation hold an image?** Yes. The model answers questions about it for as long as it is sent. The cache needs the same file, byte for byte: the same pixels in other bytes miss from the image on. **Verified**, 4 runs. This was asked only of Hetzner.
+7. **Do its answers fit samsin's records?** Yes, with no change to the Lexicons. Nothing that Hetzner returns lacks a place. This was asked only of Hetzner.
+   - A thought: `clearContent` is the text of `reasoning`. It has no `opaqueContent`.
+   - A message: `clearContent` is its text. It has no `opaqueContent`.
+   - A tool call: its name, and as `clearContent` the `arguments` string as received. It has no `opaqueContent`, and its ID is the record key.
+   - A tool result: as today.
+   - An image: a message part whose `clearContent` is a blob. The app makes the data URL from the blob's bytes and its MIME type.
+   - One answer becomes up to 1 + 1 + n parts, in the order thought, text, calls. The API can express no other order, so nothing is lost.
+   - The model record: `name` is `Qwen/Qwen4-35B-A3B`, exactly as sent, `displayName` is "Qwen4 35B", and `provider` is `hetzner`. That value is not among the Lexicon's `knownValues`, but the list is open, so the record is valid today.
+   - The response ID, the finish reason, and the token counts are not needed for a rebuild. The record cannot say which quantization ran, here FP8.
 
 ## Evidence
 
@@ -107,9 +132,26 @@ Gemini 4 Neon, one run.
 
 Carbon read nothing at request 3 in one made-up conversation (0 of 10,928 tokens), and nothing at requests 3 and 4 in one conversation with Google's own IDs (0 of 10,862 and of 14,134). Neon once read nothing for an identical request sent straight after the first. These are misses of a best-effort cache, not an effect of the IDs.
 
-**IDs are not part of the prompt, Verified** on all 9 models. With reasoning left out, a changed ID, IDs of 1 character, and IDs of 64 characters all gave the same token count and a full read: 2,939 tokens with 2,935 read on Sonnet 5.6, and 16,616 with 14,567 read on Neon. So an ID costs no tokens and no cache, whatever its length.
+**Hetzner, Verified.** The strongest evidence is the tokens themselves. In all 97 follow-up requests, the prompt started with the whole prompt before it plus the whole answer, token for token: 16 verbatim, 15 with Hetzner's IDs, 15 with made-up IDs, 16 with an image, 15 from the two builders, and 20 in switches between providers. So the thought's text, the answer's text, the tool's name, and the arguments, as the parts store them, rebuild exactly what the model wrote. The model's published chat template says why the IDs make no difference: it uses them only to put results in the order of their calls, and does not print them.
 
-**No provider caches its own output, Verified.** A request never read more than the prompt of the request before it, apart from a token or two. A model's answer reaches the cache only when the app sends it back.
+The probes agree. Changing the first ID, the last, or all of them, and going over to Hetzner's own, gave the same tokens and a full read in 12 of 12 probes on 3 finished conversations. Another 18 variants of all the IDs gave 18 full reads. IDs of 1 character and of 64 gave the same (3 runs each).
+
+In the conversations themselves a follow-up often read nothing. Full reads were 9 of 16 verbatim, 10 of 15 with Hetzner's IDs, and 7 of 15 with made-up ones. The tokens were the same, so this is the choice of server (section 7), not the IDs.
+
+Qwen4 35B, one run. Requests 2 and 3 on the made-up side read nothing and wrote the same blocks again.
+
+| Request | Own IDs: in | read | written | Made-up IDs: in | read | written |
+|---|---|---|---|---|---|---|
+| 1 | 9,788 | 0 | 8,704 | 9,788 | 0 | 8,704 |
+| 2 | 12,825 | 8,704 | 2,176 | 12,815 | 0 | 10,880 |
+| 3 | 15,764 | 10,880 | 4,352 | 15,753 | 0 | 15,232 |
+| 4 | 16,138 | 15,232 | 0 | 16,158 | 15,232 | 0 |
+| 5 | 22,238 | 15,232 | 6,528 | 22,233 | 15,232 | 6,528 |
+| 6 | 22,908 | 21,760 | 0 | 22,935 | 21,760 | 0 |
+
+**IDs are not part of the prompt, Verified** on all 9 models of the first three providers; for Qwen4 35B the tokens above show it. With reasoning left out, a changed ID, IDs of 1 character, and IDs of 64 characters all gave the same token count and a full read: 2,939 tokens with 2,935 read on Sonnet 5.6, and 16,616 with 14,567 read on Neon. So an ID costs no tokens and no cache, whatever its length.
+
+**Anthropic, OpenAI, and Google do not cache their own output, Verified.** A request never read more than the prompt of the request before it, apart from a token or two. A model's answer reaches the cache only when the app sends it back.
 
 ### 2. Rejection and distrust
 
@@ -128,6 +170,7 @@ Carbon read nothing at request 3 in one made-up conversation (0 of 10,928 tokens
 | GPT-6 Luna | 2 | 200, nothing reported, full cache read |
 | Gemini 4 Neon | 3 | 200, full cache read |
 | Gemini 4 Carbon | 2 | 200, full cache read |
+| Qwen4 35B | 3 | 200, nothing reported, same tokens, full cache read |
 
 Anthropic's error, on Sonnet 5.6:
 
@@ -143,7 +186,9 @@ Three more results fill in the picture, all **Verified**:
 
 On Gemini, sending no IDs at all changed nothing (Neon 3 runs, Carbon 2).
 
-**Unknown: a thought after a tool call in the same answer.** It would have been made after the provider's own ID, so a made-up ID would **Likely** get it refused or removed, by the mechanism above. No answer of any model held one, in 64 tries over 8 models (not Carbon). Anthropic refused three of those requests (Sonnet 5.6 twice, Opus 5.6 once; stop reason `refusal`, category `reasoning_extraction`, with a reference to its terms). The attempt stopped there, nothing more was sent to Anthropic, and the prompt is not kept as code.
+**Hetzner checks nothing but that a call has an ID. Verified.** No request had anything reported or removed. Sent without IDs, the request got a 400, "Field required", in 6 probes on 3 conversations.
+
+**Unknown: a thought after a tool call in the same answer.** It would have been made after the provider's own ID, so a made-up ID would **Likely** get it refused or removed, by the mechanism above. No answer of any model held one, in 64 tries over 8 models (not Carbon). Anthropic refused three of those requests (Sonnet 5.6 twice, Opus 5.6 once; stop reason `refusal`, category `reasoning_extraction`, with a reference to its terms). The attempt stopped there, nothing more was sent to Anthropic, and the prompt is not kept as code. At Hetzner the case cannot arise in Chat Completions, where a message has one member for the reasoning.
 
 ### 3. The least to store
 
@@ -158,6 +203,16 @@ On Gemini, sending no IDs at all changed nothing (Neon 3 runs, Carbon 2).
 > The encrypted content for item rs_3n56a6b222m2b could not be verified. Reason: Encrypted content item_id did not match the target item id.
 
 **Google, Verified.** The `thoughtSignature` came on the function call, on the first only when an answer held two, or on the text of an answer. Sending the readable thoughts back as well changed neither the token count nor the read (20,338 tokens on Neon either way). When an answer is streamed, the signature arrives on a last chunk with empty text (4 runs on Neon). Joining the chunks into one message with that signature was accepted, with the same token count as sending the chunks apart. The two forms also share a cache: sent after the joined form, the chunks read 7,590 of 9,898 tokens, which is everything up to the end of the answer (2 runs; the first 2 runs could not show this, because the answer lay within the last tokens that Google always charges in full).
+
+**Hetzner, Verified.**
+
+- A thought needs its text, a tool call its name and arguments, and a message its text. One message of an answer holds at most one thought, one text, and then calls. The arguments are a JSON string, such as `{"book": "lamps", "page": 11}`. Sent back, the thought goes under `reasoning` or `reasoning_content`; both work.
+- The reasoning need not be sent back. Every request without it was accepted: in finished and open turns, with all thoughts left out, the oldest, one in the middle, or the newest (3 runs each).
+- Sent back, the reasoning goes into the prompt: a thought of 33 tokens made the prompt 33 tokens longer.
+- The model uses it. In the `recall` experiment the model makes up five boat names in its thought, answers with one, and is then asked for the other four. Of 25 tries, 7 were set aside because the first answer was not one name only. In the other 18, the model named all four with the thought sent back in 12, and without it in none. In the rest it gave fewer of the names, or none; in an earlier series it sometimes said that it had kept no list. That earlier series of 20 tries, counted less strictly, gave 6 of 11 and none.
+- The template trims space around a thought or an answer: the tokens were the same (3 runs). The whole message as Hetzner sent it, with all its extra null members, is accepted too.
+- Hetzner's documentation advises the same: "include the reasoning of each response unchanged in the history. The model is designed to work with its earlier reasoning." The model card says so too (`preserve_thinking`, on by default). Hetzner also warns that the model sometimes puts Chinese words into other languages, and that sending the reasoning back reduces it. That was not tested.
+- Hetzner's other two APIs got a glance by hand, 2 small runs each. Responses gives the reasoning as plain `reasoning_text`, and no `encrypted_content` even when asked for it. Messages gives each thought a `signature` of 32 hexadecimal digits, but takes the thought back without it, with the same token count.
 
 **Keep the opaque data byte for byte.** One changed byte got a 400 from Anthropic (Haiku 1 run, Sonnet 1, Opus 1, Fable 2) and from OpenAI ("could not be verified"; 1 run per model), and Google accepted it without a word (Neon 2 runs, Carbon 2), counting as many tokens as if that part's reasoning had been left out; this was run only on 2026-12-22, and the code was not kept.
 
@@ -179,34 +234,48 @@ On Gemini, sending no IDs at all changed nothing (Neon 3 runs, Carbon 2).
 
 Carbon's largest came with an answer that thought for about 4,500 tokens. The text of a part holds 20,480 bytes, so long reasoning needs the blob form.
 
+Qwen4 35B has no opaque strings. Its 327 thoughts were 20 to 8,973 bytes of plain text, with a median of 275.
+
 ### 4. What must be identical
 
 Each row is one change to a finished conversation that was built with made-up IDs. "Refused" is a 400. "Removed" means the request was accepted and later reasoning was removed and reported. "Miss from there" means the cache was read only up to the change. All **Verified**.
 
-| Change | Anthropic | OpenAI | Google |
-|---|---|---|---|
-| System prompt, or a tool's description | Sonnet, Opus, Fable: refused. Haiku: allowed, whole cache missed. | Sol, Astra: all reasoning removed, whole cache missed. Luna: whole cache missed. | Whole cache missed. |
-| First message reworded | Sonnet, Opus, Fable: refused. Haiku: allowed, whole cache missed. | Sol, Astra: removed, miss from there. Luna: miss from there. | Whole cache missed. |
-| First tool result, or first answer, reworded | Sonnet, Opus, Fable: refused. Haiku: allowed, miss from there. | Sol, Astra: removed, miss from there. Luna: miss from there. | Miss from there. |
-| One space added to the end of a tool result | Accepted, nothing reported, miss from there. | Sol, Astra: removed, miss from there. Luna: miss from there. | Miss from there. |
-| Members of a call's arguments in another order | Accepted, nothing reported, miss from there. | Sol, Astra: removed, miss from there. Luna: miss from there. | No effect. |
-| Spacing inside a call's arguments | No effect. | No effect. | No effect, with one unexplained miss on Carbon. |
-| Spacing of the whole request | No effect. | No effect. | No effect. |
-| Two consecutive messages by the person sent as two messages instead of one with two texts | Accepted, nothing reported, whole cache missed. | Sol, Astra: removed, miss from there. Luna: miss from there. | No effect. |
-| A message as a plain string instead of a list with one text | No effect. | No effect. | Not applicable. |
-| Each tool result in a message of its own instead of all in one | No effect. | Not applicable. | No effect. |
-| A tool result as a list with one text; `is_error: false` given | No effect. | Not applicable. | Not applicable. |
-| The member a tool result's text sits under, `result` for `output` | Not applicable. | Not applicable. | Miss from there, with one whole miss on Carbon. |
+Hetzner's column is from 3 runs each on a finished conversation of about 23,400 tokens, where a full read is 21,760. There "miss from there" means that the tokens differ from the change on, and that the cache was read at most up to it: 8,704 tokens or none.
+
+| Change | Anthropic | OpenAI | Google | Hetzner |
+|---|---|---|---|---|
+| System prompt, or a tool's description | Sonnet, Opus, Fable: refused. Haiku: allowed, whole cache missed. | Sol, Astra: all reasoning removed, whole cache missed. Luna: whole cache missed. | Whole cache missed. | Whole cache missed. Nothing refused. |
+| First message reworded | Sonnet, Opus, Fable: refused. Haiku: allowed, whole cache missed. | Sol, Astra: removed, miss from there. Luna: miss from there. | Whole cache missed. | Miss from there. |
+| First tool result, or first answer, reworded | Sonnet, Opus, Fable: refused. Haiku: allowed, miss from there. | Sol, Astra: removed, miss from there. Luna: miss from there. | Miss from there. | Miss from there. |
+| One space added to the end of a tool result | Accepted, nothing reported, miss from there. | Sol, Astra: removed, miss from there. Luna: miss from there. | Miss from there. | Miss from there. |
+| Members of a call's arguments in another order | Accepted, nothing reported, miss from there. | Sol, Astra: removed, miss from there. Luna: miss from there. | No effect. | Miss from there. |
+| Spacing inside a call's arguments | No effect. | No effect. | No effect, with one unexplained miss on Carbon. | Same tokens, but no full read in any of 3 runs (0; 8,704; 0): another server, see section 7. |
+| Spacing of the whole request | No effect. | No effect. | No effect. | No effect. |
+| Two consecutive messages by the person sent as two messages instead of one with two texts | Accepted, nothing reported, whole cache missed. | Sol, Astra: removed, miss from there. Luna: miss from there. | No effect. | Other tokens, miss from there. |
+| A message as a plain string instead of a list with one text | No effect. | No effect. | Not applicable. | No effect. |
+| Each tool result in a message of its own instead of all in one | No effect. | Not applicable. | No effect. | Not run. |
+| A tool result as a list with one text; `is_error: false` given | No effect. | Not applicable. | Not applicable. | The list: no effect. |
+| The member a tool result's text sits under, `result` for `output` | Not applicable. | Not applicable. | Miss from there, with one whole miss on Carbon. | Not applicable. |
 
 Anthropic's errors name what differs: "The `system` prompt differs from the one this block was created with." and "The `tools` list differs from the one this block was created with."
+
+**Three more changes at Hetzner, Verified**, 3 runs each.
+
+- **One space after the first answer** left the tokens the same, since the template trims it, but gave no full read in 3 runs. The reason is the same as for spacing in arguments: another server.
+- **The thought under the other member name, or with space around it**, had no effect.
+- **A lower reasoning effort** missed the whole cache, because the effort is written at the very start of the prompt. The other providers were not tested on this.
 
 **Order of two calls made in one answer, and their results. Verified**, 2 runs each on Sonnet 5.6, Sol, and Neon. All three accepted the results in the other order from the calls. Anthropic and OpenAI accepted call 1, result 1, call 2, result 2. Google refused it with a 400, because the second call then starts a step without a signature:
 
 > Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly, and missing thought_signature may lead to degraded model performance.
 
+Hetzner accepted the results in the other order with the same tokens (2 runs), since its server sorts them by ID. It accepted call 1, result 1, call 2, result 2 as well (4 runs), with other tokens.
+
 So an app writes all the calls of an answer before their results, or puts them in that order when it builds the request.
 
 **Two builders, Verified**, 2 runs each on Sonnet 5.6, Sol, and Neon. A builder in Go and one in Python, which share no code, built the next request from the same stored conversation. The bodies were identical byte for byte: 15,801 and 15,911 bytes for Sonnet, 22,749 and 26,821 for Sol, and 72,145 and 73,042 for Neon. Sent second, the Python builder's request read the whole cache that the Go builder's had written. The conversation held U+2028, quotation marks, angle brackets, an ampersand, non-ASCII letters, and a tab.
+
+For Hetzner the two builders ran 3 times. The bodies were identical byte for byte, 81,887 to 82,969 bytes, and the second request read the whole cache of the first, 21,760 of 23,630 tokens in the last run. The Python builder also rebuilt a conversation with an image, byte for byte as the Go one had sent it (1 run, compared without sending it).
 
 ### 5. Other providers in between, and reasoning left out
 
@@ -222,19 +291,53 @@ So an app sends a provider all of that provider's opaque data, whichever of its 
 
 **Handing over in an open turn, Verified**, 2 runs each way. One model made the tool call, and another provider's model got the result. Anthropic and OpenAI accepted a call made by another provider. Google refused it with the 400 quoted above, unless the call carried one of the two documented dummy signatures, `skip_thought_signature_validator` or `context_engineering_is_the_way_to_go`; both worked.
 
-**Leaving out all reasoning, Verified.** Every model accepted it in a finished conversation. Anthropic and OpenAI accepted it in an open turn too; Google refused that with the same 400. It costs one cache miss from the first removed part on, and the next request reads the cache in full again: 2,069 of 2,939 tokens read on Sonnet 5.6, then 2,935.
+**Hetzner between other providers, Verified.** Qwen took turns with Neon and Sol (3 runs) and with Luna (3 runs), with made-up IDs throughout, and each model was sent only its own reasoning. Every request was answered 200 with nothing reported. Coming back, Qwen's prompt started with its own earlier prompt and answer, token for token. After Luna it read its whole earlier cache (6 of 6). After Neon and Sol it read nothing (3 of 3): the turns between had made the conversation 6,000 tokens longer, and it went to another server (section 7).
+
+In an open turn, 2 runs each way, Qwen accepted a call made by Sol and a call made by Neon, and Sol accepted Qwen's call. Neon refused Qwen's call with the 400 quoted above, unless the call carried one of the two dummy signatures.
+
+Nothing was sent to Anthropic in Hetzner's run, by Markus's decision, and Anthropic's saved responses were not used. Of a turn by Anthropic, Qwen would get only messages and calls, in the same form as from the others, so it **Likely** accepts them.
+
+**Leaving out all reasoning, Verified.** Every model accepted it in a finished conversation. Anthropic and OpenAI accepted it in an open turn too; Google refused that with the same 400. It costs one cache miss from the first removed part on, and the next request reads the cache in full again: 2,069 of 2,939 tokens read on Sonnet 5.6, then 2,935. Hetzner accepted it in finished and open turns alike (3 runs each), with nothing removed, a miss from the first thought on, and full reads again after that.
 
 **Leaving out one part's reasoning, Verified.**
 
-| Left out | Anthropic | OpenAI | Google, finished turn |
-|---|---|---|---|
-| The oldest | Accepted, nothing reported. | Sol, Astra: every later item removed. Luna: accepted. | Accepted. |
-| One in the middle | Sonnet, Opus, Fable: refused. Haiku: allowed. | Sol, Astra: every later item removed. Luna: accepted. | Accepted. |
-| The newest | Accepted. | Accepted. | Accepted. |
+| Left out | Anthropic | OpenAI | Google, finished turn | Hetzner |
+|---|---|---|---|---|
+| The oldest | Accepted, nothing reported. | Sol, Astra: every later item removed. Luna: accepted. | Accepted. | Accepted, miss from there. |
+| One in the middle | Sonnet, Opus, Fable: refused. Haiku: allowed. | Sol, Astra: every later item removed. Luna: accepted. | Accepted. | Accepted, miss from there. |
+| The newest | Accepted. | Accepted. | Accepted. | Accepted, no loss. |
 
 Anthropic's error for the middle one: "The `thinking` block that preceded this one when it was created is missing from this request."
 
-**Does a model think again when its reasoning is left out? Likely a little**, on weak evidence: 1 run per model, 6 answers with the reasoning and 6 without. Thinking tokens rose on average from 46 to 103 on Sonnet 5.6, from 27 to 44 on Sol, and from 680 to 755 on Neon.
+**Does a model think again when its reasoning is left out? Likely a little**, on weak evidence: 1 run per model, 6 answers with the reasoning and 6 without. Thinking tokens rose on average from 46 to 103 on Sonnet 5.6, from 27 to 44 on Sol, and from 680 to 755 on Neon. Qwen4 35B showed no clear difference: it was asked 20 times each way in each of 3 conversations, and thought on average for 101, 124, and 152 tokens with its reasoning against 149, 180, and 115 without. All 120 answers to the harbour sum were right (544 shells), so on this easy task leaving the reasoning out did not change the answers.
+
+### 6. Images
+
+Images were tested at Hetzner only. **Verified**, 4 runs unless a count is given.
+
+The conversation holds a drawing of 640 by 480 pixels, five red squares and three blue ones on yellow, sent in a message. Then come a question about it, a turn with two tool calls, and a question about the drawing again. By the documentation Hetzner takes images as base64 data URLs only, in JPEG, PNG, WebP, GIF, BMP, and TIFF, refuses HEIC, and allows a request 32 MiB. The drawing counted as 300 tokens.
+
+- **The model sees the image for as long as it is sent.** It answered right each time about the count and the colour, also several requests later, when the image had only been sent again. The image was accepted in every later request, and leaving it out was accepted too.
+- **The cache needs the same file, byte for byte.** With the same pixels in other PNG bytes, made by a comment of another length in the file, none of 60 requests in 3 conversations read past the image. With one other pixel each time, none of 60 did. A GIF with the same pixels gave no full read in 4 of 4.
+- **The tokens prove nothing here.** An image has the same tokens whatever it shows, so the cache compares the file besides.
+- **A changed image misses everything after it.** What comes before it can still be read.
+- **Where the image sits counts.** After its question instead of before, or with each of the person's messages sent as a message of its own, it gave other tokens and a miss from there. The `detail` setting has no effect (4 of 4 full reads). A wrong MIME type in the data URL is accepted, but gave no full read.
+
+### 7. Hetzner's servers and where the cache can be resumed
+
+By the documentation Hetzner's cache is always on, works by blocks of tokens whose size depends on the model, holds them "briefly", guarantees no hit, and cannot be steered. Two things found by asking the API explain most of its misses. The API names no server and says nothing about them, so what is said of servers here is inferred from what was read and written.
+
+**Requests are Likely spread over several servers that share no cache.** 24 requests with the same start and other ends caused 12 separate writes of the same block, while the same request sent again always found it. One shared cache would have written the block once.
+
+**What picks the server is Likely the text of the conversation's start**, its messages and arguments, and not its tokens. The counts are **Verified**.
+
+- With the same tokens, spaces added in the first call's arguments missed in 13 of 18 variants, and spaces after the first answer in 10 of 18. Spaces before the first thought, spaces after the last answer, and other IDs hit in 54 of 54. That is 3 conversations with 6 variants each. In the program's own test, spaces in the arguments hit in 0 of 6, and spaces before the thought in 6 of 6.
+- With a short shared start, whether a request with another end finds the cache is chance. Below about 33,000 characters of shared start, or 9,100 tokens, 39 of 101 follow-ups found it. From about 36,500 characters, which is 8,700 to 10,300 tokens depending on the text, all 95 did.
+- A growing conversation changes servers at certain lengths, and then misses its whole cache once. In 3 runs this happened at the same lengths, 11,980 and 16,731 tokens.
+
+So short conversations often pay the full price, and long ones mostly do not. An app can do nothing about it but keep the text as it was. At 0.055 euros for a million tokens it hardly matters.
+
+**The cache can be resumed only where an earlier request ended. Verified**, 5 runs by hand and 4 with the `branch` experiment. The cache is kept up to the last full block of an earlier request, not at every block before it. In `branch`, a conversation was sent only as a whole, and then a branch from two exchanges earlier. The branch read nothing, though it shared its first 14,685 tokens with the whole, which is 6 blocks. When the conversation had also been sent as it stood at that point, the branch read all 6. An app that sends the conversation at every step leaves such a point at every request, so rewinding or regenerating mostly reads the cache. The reason is **Likely** the model's architecture: it mixes in linear attention, whose state can be taken up only where it was saved.
 
 ## The earlier note, corrected and settled
 
@@ -255,8 +358,9 @@ Anthropic's error for the middle one: "The `thinking` block that preceded this o
 | Anthropic (Haiku 5.5) | 512 tokens | 505 not cached (1 run); 543 and 544 cached (2 runs) | 5 minutes | Gone (2 runs) |
 | OpenAI (Luna) | 1,024 tokens | 1,010 not cached (2 runs); 1,197 and 1,201 cached (2 runs) | 30 minutes | Still there (2 runs) |
 | Google (Neon) | 4,096 tokens | 2,425 and 2,430 not cached; 3,278 and 3,279 cached, with 1,206 and 1,207 read (2 runs) | Best effort, up to 24 hours | Still there in 1 run; the other run never hit at all |
+| Hetzner (Qwen4 35B) | One block, no figure given | 2,140 and 2,141 not cached; 2,197 and 2,199 cached (2 runs); a block is 2,176 tokens | "Briefly", no figure given | Still there (2 runs); after 20 minutes too (2 runs); after 60 minutes gone (2 runs) |
 
-All **Verified**. Google cached below its documented minimum, and always charged the last 2,047 to 2,072 tokens of a prompt in full.
+All **Verified**. Google cached below its documented minimum, and always charged the last 2,047 to 2,072 tokens of a prompt in full. Hetzner caches whole blocks only, so up to 2,175 tokens at the end of a prompt are paid in full; its documentation says "Prompts that are shorter than one block are never cached".
 
 ## Departures from the planned experiments
 
@@ -271,46 +375,70 @@ All **Verified**. Google cached below its documented minimum, and always charged
 - **Four early conversation runs** (Sonnet, Opus, Sol, Astra) ended in the open-turn probes with a crash of our own program. Their figures up to that point are used.
 - **Four early OpenAI probes in open turns came back without usage figures**, because the answer was cut off at 16 tokens while the model was thinking. They count for whether the request was accepted, not for the cache. Later probes had more room.
 - **In the probe that reorders arguments**, the spaces between them changed too. The probe that changes only the spaces shows that those have no effect.
+- **Hetzner was tested on Chat Completions only**, at effort high, since it has no medium. Its Responses and Messages APIs got a glance by hand, outside the program.
+- **Nothing was sent to Anthropic in Hetzner's run**, by Markus's decision, and Anthropic's saved responses were not used. So Qwen was never sent a turn by Anthropic.
+- **Added for Hetzner**: comparing the tokens of requests, a changed reasoning effort, whether the model uses its earlier thoughts, images, the servers, and branches.
 
 ## Still unknown
 
 - **A thought after a tool call in one answer.** See section 2. It is settled when such an answer turns up in ordinary use, since the app then has a case to send back with its made-up ID.
-- **A fourth provider**, serving an open-weight model, is to be tested later.
-- **Not tested**: images, a changed effort or thinking setting, failed tool results, server-side tools, compaction, and other APIs (Chat Completions, Interactions, Bedrock, Vertex). Each needs its own probe in the same program.
+- **Not tested at Anthropic, OpenAI, and Google**: images, a changed effort or thinking setting, failed tool results, server-side tools, compaction, and other APIs (Chat Completions, Interactions, Bedrock, Vertex). Each needs its own probe in the same program.
+- **Not tested at Hetzner**: images in tool results, large images, JPEG and WebP, video, streaming, failed tool results, turns by Anthropic sent to it, and its Responses and Messages APIs beyond a glance.
+- **A second provider serving the same open-weight model.** Only Hetzner served Qwen4 35B, so nothing shows whether a thought made at one provider works at another. See P9.
 - **Where Google's minimum lies** between 2,430 and 3,278 tokens. More sizes in the minimum experiment would find it.
 - **Whether leaving out reasoning makes answers worse.** The rethink experiment measures only how much the model thinks. It would take a task with a checkable answer and many runs.
 
 ## What this means for samsin
 
-These are proposals for Markus. Nothing is changed. The quoted blocks are wording proposed for `docs/spec.md`.
+These are proposals for Markus. Nothing is changed. The quoted blocks are wording proposed for `docs/spec.md`. The open-weight model showed P2, P3, P5, and P6 to be too narrow; each is reworded below and says what changed. P9 and P10 are new.
 
 **P1. A tool call's ID.** Under Data, after the entry on opaque data:
 
 > **A tool call's ID is the record key of its part.** An app sends that ID to every provider, from the first time it sends the call back, and never another.
 
-The record key exists already, is 13 characters of letters and digits, is accepted by all three providers, and survives branching, since the parts before a branch keep their keys. It follows that copying a conversation must keep its record keys. The alternative is to keep the provider's ID in the call's opaque content. That would cover the unknown case of a thought after a call, but a call made by another provider would still need a rule.
+The record key exists already, is 13 characters of letters and digits, is accepted by all four providers, and survives branching, since the parts before a branch keep their keys. It follows that copying a conversation must keep its record keys. The alternative is to keep the provider's ID in the call's opaque content. That would cover the unknown case of a thought after a call, but a call made by another provider would still need a rule. Hetzner adds one requirement, which the proposal meets: a call must have an ID.
 
 **P2. What goes in opaque content.** This answers the open question in the to-do list.
 
-> **A part's opaque content is the text of a JSON object, with the provider's own names for its members.** Each value is exactly as the provider sent it.
+> **A part's opaque content is the text of a JSON object, with the provider's own names for its members.** Each value is exactly as the provider sent it. A part has opaque content only if the provider sent some.
 
 The objects would be `{"signature":"..."}` for Anthropic, `{"encrypted_content":"..."}` for OpenAI, `{"thoughtSignature":"..."}` for Google, and `{"phase":"final_answer"}` on an OpenAI message. This gives `phase` a place without a Lexicon change. It needs Markus's view, because `phase` is readable and not really opaque. The member names are those of the API that was tested for each provider; a provider's other APIs are not covered.
 
-**P3. Arguments and text are kept as received.**
+The last sentence of the block is new. The proposal took for granted that a thought has opaque content, and a thought by Qwen4 35B has none: its clear content is the reasoning itself. If an app used Hetzner's Messages API, the `signature` it gives would be stored like Anthropic's, though Hetzner does not need it back.
 
-> **A tool call's arguments are stored as the JSON text the provider sent, with its members in that order.** An app does not decode and re-encode them, and does not trim the text of any part.
+**P3. Text is kept as received.**
 
-**P4. One written set of rules for turning records into a request**, shared by all samsin apps: how consecutive messages are grouped, the member name around a tool result for Google, calls before results, and how a failed result is expressed. The two-builders experiment shows that two apps following the same rules produce the same bytes. Where the rules live is a question for Markus; they are too detailed for the spec text.
+> **A part's text is stored exactly as the provider sent it.** A tool call's arguments are the JSON text received, with its members in that order and its spacing. An app does not decode and re-encode them, and does not trim or shorten any text, a thought's included.
 
-**P5. The system prompt and tool definitions.** To continue with the same provider, an app needs both unchanged. Otherwise Sonnet 5.6, Opus 5.6, and Fable 5.2 refuse the reasoning, Sol and Astra remove it, and every model misses its whole cache. This is input to the two open questions in the to-do list and does not decide them. An app without them can still continue, by leaving out all reasoning: at Anthropic and OpenAI at any point, and at Google once the turn is finished.
+The earlier wording named the arguments first and left out their spacing and the thought. At Hetzner the spaces inside the arguments count for the cache too, and the text of a thought is all the reasoning there is. At the other three providers the text of a thought did not matter.
 
-**P6. Opaque data goes by provider, not by model.** The spec already says so, and the experiments confirm it. One sentence could be added to that entry:
+**P4. One written set of rules for turning records into a request**, shared by all samsin apps: how consecutive messages are grouped, the member name around a tool result for Google, calls before results, and how a failed result is expressed. Hetzner adds three: for Chat Completions a thought, a text, and calls go into one message, and anything out of that order starts another; the reasoning effort; and whether an image comes before or after its text, which follows the order of the parts. The two-builders experiment shows that two apps following the same rules produce the same bytes. Where the rules live is a question for Markus; they are too detailed for the spec text.
 
-> An app sends a provider all the opaque data that came from it, or none.
+**P5. The system prompt, the tool definitions, and the reasoning effort.** To continue with the same provider, an app needs the system prompt and the tool definitions unchanged. Otherwise Sonnet 5.6, Opus 5.6, and Fable 5.2 refuse the reasoning, Sol and Astra remove it, and every model misses its whole cache. Qwen4 35B only misses its cache. This is input to the two open questions in the to-do list and does not decide them. An app without them can still continue, by leaving out all reasoning: at Anthropic and OpenAI at any point, and at Google once the turn is finished. At Hetzner it can continue with the reasoning.
 
-**P7. The Lexicon can hold all of this today**, as text up to 20,480 bytes or as a blob. Nothing has to change.
+Two things changed. The need is absolute only where a provider checks; at Hetzner it holds for the cache alone, since nothing is refused there. And the reasoning effort belongs with the other two, at least at Hetzner, where another effort misses the whole cache. The other providers were not tested on the effort.
 
-**P8. The to-do entry "Does a tool call need the provider's own ID for the call?"** is answered: no, apart from the unknown case above.
+**P6. Reasoning goes back to its provider whole, or not at all.** The spec already says that opaque data goes by provider, not by model, and the experiments confirm it. This could be added to that entry:
+
+> **An app sends a provider all the reasoning that came from it, or none.** That is its opaque data, and for a model whose reasoning is plain text, the text of its thoughts.
+
+The earlier wording spoke of opaque data only, and so said nothing about reasoning that is not opaque. Qwen4 35B has only that kind.
+
+**P7. The Lexicon can hold all of this today**, as text up to 20,480 bytes or as a blob. Nothing has to change. That includes Hetzner, as answer 7 for Hetzner shows. `hetzner` could be added to the known providers of the model Lexicon; that is optional, and for Markus to decide.
+
+**P8. The to-do entry "Does a tool call need the provider's own ID for the call?"** is answered: no, apart from the unknown case above. At Hetzner that case cannot arise in Chat Completions.
+
+**P9. A thought in plain text, and other providers.** This is a question for Markus. Plain reasoning is not tied to a provider. The same open-weight model can be served by another provider, or on the person's own machine, and could go on there with its own earlier thoughts. The spec's entry on opaque data does not cover this.
+
+> **A thought in plain text can be sent to any provider that serves the model that thought it.**
+
+Whether it may go to other models too is open. None of this was tested, since only one provider served the model.
+
+**P10. Images.** A changed image is a changed conversation: at Hetzner one other byte in the file misses the cache from the image on.
+
+> **A blob is sent as it is stored.** An app does not resize or re-encode an image for one request and not for the next.
+
+A provider that cannot take the blob's format needs a converted copy, and the conversion must then come out the same every time. The evidence is from Hetzner only.
 
 ## Cost
 
@@ -322,6 +450,17 @@ The objects would be `{"signature":"..."}` for Anthropic, `{"encrypted_content":
 | Total | 1,611 | 7,988,853 | 5,365,514 | 715,620 | 162,734 | 12.09 |
 
 The cost is computed from the usage in each response and the prices published on 2026-12-22. Of the 1,611 requests, 130 were answered with a 400 and cost nothing. Google costs most because its prompts had to be larger and its answers think longer.
+
+The later run, from 11:20 UTC, is counted apart. Its switches and handovers also sent requests to OpenAI and Google, and one conversation at OpenAI checked the program after its last changes. Hetzner's row includes 611 requests made by hand.
+
+| Provider | Requests | Input tokens | Read from cache | Written to cache | Output tokens | US dollars |
+|---|---|---|---|---|---|---|
+| Hetzner | 1,619 | 18,952,901 | 10,921,344 | 6,625,920 | 162,439 | 0.65 |
+| OpenAI | 66 | 448,047 | 278,122 | 169,736 | 4,954 | 0.28 |
+| Google | 17 | 248,244 | 126,276 | not reported | 6,552 | 0.48 |
+| Total | 1,702 | 19,649,192 | 11,325,742 | 6,795,656 | 173,945 | 1.41 |
+
+Hetzner's documented prices for a million tokens, without VAT, are 0.055 euros for input, 0.01 for cached input, and 0.33 for output, with nothing extra for writing to the cache. The euros are turned into US dollars at the European Central Bank's reference rate of the day before.
 
 ## Sources
 
@@ -352,6 +491,25 @@ Official, Google (the generateContent versions of the pages):
 - https://aistudio.google.com/docs/thought-signatures and https://aistudio.google.com/docs/thought-signatures.md?generate-content=true
 - https://aistudio.google.com/docs/models
 - https://aistudio.google.com/docs/pricing
+
+Official, Hetzner:
+
+- https://docs.hetzner.com/ai/inference-api/overview
+- https://docs.hetzner.com/ai/inference-api/api-usage/compatibility
+- https://docs.hetzner.com/ai/inference-api/api-usage/text-generation
+- https://docs.hetzner.com/ai/inference-api/api-usage/production-best-practices
+- https://docs.hetzner.com/ai/inference-api/api-usage/limits
+- https://docs.hetzner.com/ai/inference-api/models/models-and-licences
+- https://docs.hetzner.com/ai/inference-api/billing
+- https://www.hetzner.com/ai/inference-api/
+
+The model, Qwen4 35B:
+
+- https://huggingface.co/Qwen/Qwen4-35B-A3B, the model card and `tokenizer-compat/chat_template.jinja`
+
+Exchange rate:
+
+- The European Central Bank's reference rate for the euro
 
 Earlier notes:
 
