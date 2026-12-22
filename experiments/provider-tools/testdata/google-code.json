@@ -1,0 +1,75 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "made-up thought",
+            "thought": true
+          },
+          {
+            "executableCode": {
+              "language": "PYTHON",
+              "code": "import hashlib\ntext = \"samsin harbour DQQNVNQ4HJTH\"\ndigest = hashlib.sha256(text.encode('utf-8')).hexdigest()\nprint(digest)\n",
+              "id": "call_madeup01"
+            },
+            "thoughtSignature": "made-up-thoughtsignature-1"
+          },
+          {
+            "codeExecutionResult": {
+              "outcome": "OUTCOME_OK",
+              "output": "adc9f6692e9bb46483dc72d18c1695258fb2825ac6354f8cea4ac64169c409c4\n",
+              "id": "call_madeup01"
+            }
+          },
+          {
+            "text": "made-up thought",
+            "thought": true
+          },
+          {
+            "text": "Characters 9 to 16 of the digest are 2e9bb464.",
+            "thoughtSignature": "made-up-thoughtsignature-2"
+          }
+        ],
+        "role": "model"
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 5205,
+    "candidatesTokenCount": 81,
+    "totalTokenCount": 11059,
+    "cachedContentTokenCount": 3090,
+    "promptTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 5205
+      }
+    ],
+    "cacheTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 3090
+      }
+    ],
+    "candidatesTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 81
+      }
+    ],
+    "toolUsePromptTokenCount": 5441,
+    "toolUsePromptTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 5441
+      }
+    ],
+    "thoughtsTokenCount": 332,
+    "serviceTier": "standard"
+  },
+  "modelVersion": "gemini-helium",
+  "responseId": "madeup"
+}

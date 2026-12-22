@@ -21,7 +21,7 @@ func main() {
 }
 
 func run() error {
-	exp := flag.String("exp", "", "the experiment: conversation, cross, ids, secrets, or raw")
+	exp := flag.String("exp", "", "the experiment: conversation, cross, secrets, raw, or models")
 	names := flag.String("model", "", "the model, or for cross the model that starts and those that go on, with commas between")
 	tool := flag.String("tool", toolSearch, "the kind of tool: search, code, or shell")
 	candidateNames := flag.String("candidate", "plain,kinds,item", "the candidates to try, with commas between")
@@ -29,6 +29,8 @@ func run() error {
 	out := flag.String("out", "", "the directory for requests, responses, records, and the ledger; it must be outside the repository")
 	budget := flag.Float64("budget", 12, "the most to spend in US dollars, across all runs with the same -out")
 	body := flag.String("body", "", "for raw: the file with the request body")
+	runs := flag.Int("runs", 3, "how many times each conversation is had")
+	probes := flag.Bool("probes", true, "for conversation: whether the other ways of building a request are tried before the second turn")
 	lexicons := flag.String("lexicons", "experiments/provider-tools/candidates", "the directory with the candidates' Lexicon sketches")
 	flag.Parse()
 
@@ -45,6 +47,9 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
+	if *exp == "secrets" {
+		return secrets(filepath.Join(*out, "secrets"), *lexicons)
+	}
 	modelNames := strings.Split(*names, ",")
 	for _, name := range modelNames {
 		if _, ok := models[name]; !ok {
@@ -67,10 +72,20 @@ func run() error {
 		if err != nil {
 			return err
 		}
-	default:
-		if err := experiment(ctx, l, *exp, modelNames, *tool, strings.Split(*candidateNames, ","), *lexicons); err != nil {
+	case "conversation":
+		x := runner{l: l, sketches: *lexicons, runs: *runs, probes: *probes}
+		for _, name := range modelNames {
+			if err := x.conversation(ctx, name, *tool, strings.Split(*candidateNames, ",")); err != nil {
+				return err
+			}
+		}
+	case "cross":
+		x := runner{l: l, sketches: *lexicons, runs: *runs}
+		if err := x.cross(ctx, modelNames, *tool, strings.Split(*candidateNames, ",")); err != nil {
 			return err
 		}
+	default:
+		return fmt.Errorf("no experiment %q", *exp)
 	}
 
 	spent, err := l.spent()

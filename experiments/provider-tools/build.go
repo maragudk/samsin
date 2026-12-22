@@ -38,7 +38,7 @@ type settings struct {
 	// whole.
 	Assemble bool
 	// IDs is the ID that a call put together gets: "" for the record key after the provider's prefix, "bare" for the
-	// record key alone, or "none".
+	// record key alone, "none", or "provider" for the provider's own ID, where the call's opaque content holds it.
 	IDs string
 	// Foreign is how the calls and results of another provider's own tools are sent. "" is foreignFunction.
 	Foreign string
@@ -46,15 +46,19 @@ type settings struct {
 	Own bool
 }
 
-// id is the ID of a call that is put together: the record key of its part, in the form that s says.
-func (s settings) id(prefix, key string) raw {
+// id is the ID of a call that is put together: the record key of its part, or what s says instead.
+func (s settings) id(prefix string, call piece) raw {
 	switch s.IDs {
 	case "bare":
-		return str(key)
+		return str(call.Key)
 	case "none":
 		return ""
+	case "provider":
+		if id := valueOf(call.Sealed, "id"); id != "" {
+			return id
+		}
 	}
-	return str(prefix + key)
+	return str(prefix + call.Key)
 }
 
 // build is the request body for the next answer by the model in s, from the pieces of a conversation and what the
@@ -89,7 +93,7 @@ func declared(provider string, o offer, s settings) raw {
 		case anthropic:
 			tools = append(tools, obj("name", str(f.Name), "description", str(f.Description), "input_schema", raw(f.Schema)))
 		case google:
-			tools = append(tools, obj("name", str(f.Name), "description", str(f.Description), "parameters", raw(f.Schema)))
+			tools = append(tools, obj("name", str(f.Name), "description", str(f.Description), "parametersJsonSchema", raw(f.Schema)))
 		case hetzner:
 			tools = append(tools, obj("type", str("function"), "function", obj("name", str(f.Name), "description", str(f.Description), "parameters", raw(f.Schema))))
 		}

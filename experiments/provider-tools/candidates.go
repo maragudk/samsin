@@ -32,6 +32,8 @@ type candidate struct {
 	// ns is what the names of its Lexicons start with, and sketches the directory with its Lexicon sketches under the
 	// candidates directory. A candidate that changes no Lexicon has no sketches.
 	ns, sketches string
+	// ids is the ID that a call put together gets, as in [settings].
+	ids string
 	// toolSet is the tool set record for what a provider was offered: the functions, the provider's own tools as it
 	// declares them, and the whole list as sent. It is nil if the candidate writes no set for these.
 	toolSet func(s *store, provider string, functions []function, builtIn []raw, sent raw) (map[string]any, error)
@@ -81,8 +83,11 @@ type piece struct {
 
 var candidates = map[string]candidate{
 	"plain": plain,
-	"kinds": kinds,
-	"item":  whole,
+	"kinds": kinds(false),
+	// kinds-id is kinds with one change: the provider's own ID of a call is kept in the call's opaque content, and
+	// goes back to that provider in place of the record key.
+	"kinds-id": kinds(true),
+	"item":     whole,
 }
 
 // tools are the function tools as today's tool set holds them.
@@ -157,10 +162,12 @@ var plain = candidate{
 		case "thought":
 			out.What, out.Sealed = pieceThought, p.Opaque
 		case "toolCall":
-			out.What, out.Run, out.Whole = pieceCall, runApp, p.Opaque
-			if p.Opaque != "" {
-				out.ProviderType = typeOf(p.Opaque)
-				out.Run = runOf(out.ProviderType)
+			out.What, out.Run = pieceCall, runApp
+			// The opaque content of a function call is what is sealed. That of a provider's tool is the whole item.
+			if out.ProviderType = typeOf(p.Opaque); out.ProviderType == "" {
+				out.Sealed = p.Opaque
+			} else {
+				out.Whole, out.Run = p.Opaque, runOf(out.ProviderType)
 			}
 		case "toolResult":
 			out.What, out.Run, out.Whole = pieceResult, runApp, p.Opaque
@@ -184,7 +191,21 @@ var plain = candidate{
 // a call and a result of a tool that the provider ran. Clear content is what anyone can read, opaque content only what
 // nobody else can, and the ID of a call is the record key of its part. The provider's item is put together again from
 // these when it is sent back.
-var kinds = candidate{
+func kinds(providerIDs bool) candidate {
+	c := kindsCandidate
+	if providerIDs {
+		c.name, c.ids = "kinds-id", "provider"
+		c.write = func(it item, call, caller *ref) ([]draft, error) {
+			if it.Kind == kindCall && it.Run == runProvider && it.ID != "" {
+				it.Sealed = string(with(cmp.Or(it.Sealed, "{}"), "id", str(it.ID)))
+			}
+			return kindsCandidate.write(it, call, caller)
+		}
+	}
+	return c
+}
+
+var kindsCandidate = candidate{
 	name: "kinds", ns: "org.samsin.sketch.kinds", sketches: "kinds",
 	toolSet: func(s *store, provider string, functions []function, builtIn []raw, _ raw) (map[string]any, error) {
 		tools, err := s.tools(functions, true)

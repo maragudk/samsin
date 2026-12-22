@@ -1,0 +1,95 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "text": "made-up thought",
+            "thought": true
+          },
+          {
+            "thoughtSignature": "made-up-thoughtsignature-1",
+            "toolCall": {
+              "toolType": "GOOGLE_SEARCH_WEB",
+              "args": {
+                "queries": [
+                  "Smeaton lighthouse Eddystone rocks first lit year"
+                ]
+              },
+              "id": "call_madeup01"
+            }
+          },
+          {
+            "thoughtSignature": "made-up-thoughtsignature-2",
+            "toolResponse": {
+              "toolType": "GOOGLE_SEARCH_WEB",
+              "response": {
+                "search_suggestions": "<div>made-up suggestions</div>"
+              },
+              "id": "call_madeup01"
+            }
+          },
+          {
+            "text": "made-up thought",
+            "thought": true
+          },
+          {
+            "text": "Smeaton's lighthouse on the Eddystone rocks was first lit in 1759, as reported at https://redirect.example.com/made-up.",
+            "thoughtSignature": "made-up-thoughtsignature-3"
+          }
+        ],
+        "role": "model"
+      },
+      "finishReason": "STOP",
+      "index": 0,
+      "groundingMetadata": {
+        "searchEntryPoint": {
+          "renderedContent": "<div>made-up suggestions</div>"
+        },
+        "groundingChunks": [
+          {
+            "web": {
+              "uri": "https://redirect.example.com/made-up",
+              "title": "mainsailcafe.com"
+            }
+          }
+        ],
+        "groundingSupports": [
+          {
+            "segment": {
+              "endIndex": 281,
+              "text": "Smeaton's lighthouse on the Eddystone rocks was first lit in 1759, as reported at https://redirect.example.com/made-up"
+            },
+            "groundingChunkIndices": [
+              0
+            ]
+          }
+        ],
+        "webSearchQueries": [
+          "Smeaton lighthouse Eddystone rocks first lit year"
+        ]
+      }
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 5213,
+    "candidatesTokenCount": 168,
+    "totalTokenCount": 6052,
+    "promptTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 5213
+      }
+    ],
+    "candidatesTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 168
+      }
+    ],
+    "thoughtsTokenCount": 671,
+    "serviceTier": "standard"
+  },
+  "modelVersion": "gemini-helium",
+  "responseId": "madeup"
+}

@@ -73,15 +73,17 @@ func members(text string) []member {
 	}
 	var out []member
 	for dec.PeekKind() == '"' {
-		name, err := dec.ReadToken()
+		token, err := dec.ReadToken()
 		if err != nil {
 			return nil
 		}
+		// The name is taken before the next read, which makes the token unusable.
+		name := token.String()
 		value, err := dec.ReadValue()
 		if err != nil {
 			return nil
 		}
-		out = append(out, member{name: name.String(), value: raw(value.Clone())})
+		out = append(out, member{name: name, value: raw(value.Clone())})
 	}
 	return out
 }

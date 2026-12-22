@@ -1,0 +1,73 @@
+{
+  "model": "claude-haiku-5-5",
+  "id": "msg_madeup01",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "thinking",
+      "thinking": "made-up thought",
+      "signature": "made-up-signature-1"
+    },
+    {
+      "type": "server_tool_use",
+      "id": "srvtoolu_madeup02",
+      "name": "bash_code_execution",
+      "input": {
+        "command": "printf '%s' \"samsin harbour SW56B5FJCUH2\" | sha256sum | cut -d' ' -f1"
+      },
+      "caller": {
+        "type": "direct"
+      }
+    },
+    {
+      "type": "bash_code_execution_tool_result",
+      "tool_use_id": "srvtoolu_madeup02",
+      "content": {
+        "type": "bash_code_execution_result",
+        "stdout": "5d202ebcc4555c61321acf63a45d5ec7789e19de6b7ae8faf0787a6f687bb318\n",
+        "stderr": "",
+        "return_code": 0,
+        "content": []
+      }
+    },
+    {
+      "type": "thinking",
+      "thinking": "made-up thought",
+      "signature": "made-up-signature-2"
+    },
+    {
+      "type": "text",
+      "text": "Characters 9 to 16 of the digest are c4555c61."
+    }
+  ],
+  "container": {
+    "id": "container_madeup03",
+    "expires_at": "2026-12-22T23:08:55.433397Z"
+  },
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 5582,
+    "cache_read_input_tokens": 5321,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 5582,
+      "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 600,
+    "output_tokens_details": {
+      "thinking_tokens": 484
+    },
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    }
+  },
+  "input_transformations": [],
+  "diagnostics": null
+}

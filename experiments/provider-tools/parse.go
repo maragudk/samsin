@@ -50,9 +50,9 @@ func parseOpenAI(body []byte) (reply, error) {
 				Type, Text, Refusal string
 				Annotations         json.RawMessage
 			}
-			Container string `json:"container_id"`
-			Action, Operation                      json.RawMessage
-			Outputs                                []struct{ Type, Logs string }
+			Container         string `json:"container_id"`
+			Action, Operation json.RawMessage
+			Outputs           []struct{ Type, Logs string }
 		}
 		if err := json.Unmarshal(whole, &it); err != nil {
 			return reply{}, err

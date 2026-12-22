@@ -126,7 +126,8 @@ func (c *conversation) answer(model string, items []item) ([]pending, error) {
 			}
 		case it.Kind == kindCall && (it.Run == runApp || it.Run == runBuiltIn && runOf(it.Type) == runApp):
 			// A function call, or a call of a provider's tool that comes in the form of one.
-			call, err := c.add(model, draft{kind: "toolCall", members: map[string]any{"name": it.Name}, clear: it.Clear})
+			// What is sealed is Google's signature, which it wants back with the call.
+			call, err := c.add(model, draft{kind: "toolCall", members: map[string]any{"name": it.Name}, clear: it.Clear, opaque: it.Sealed})
 			if err != nil {
 				return nil, err
 			}
@@ -214,32 +215,29 @@ func (c *conversation) pieces() ([]piece, error) {
 	return pieces, nil
 }
 
-// offer reads the tool set that the last part by a model of the provider names. If no part is by that provider, it is
-// the functions of the last tool set that any part names, since another provider's own tools mean nothing to this one.
+// offer reads what a provider is offered from the tool set record written for it. If there is none for that provider,
+// it is the functions of the last tool set that any part names, since another provider's own tools mean nothing to
+// this one.
 func (c *conversation) offer(provider string) (offer, error) {
+	var record json.RawMessage
+	if set, ok := c.sets[provider]; ok {
+		if err := c.s.get(set.URI, &record); err != nil {
+			return offer{}, err
+		}
+		return c.c.offers(c.s, record)
+	}
 	parts, err := c.s.parts()
 	if err != nil {
 		return offer{}, err
 	}
-	var last, own string
+	var last string
 	for _, p := range parts {
-		if p.Tools == "" {
-			continue
-		}
-		last = p.Tools
-		if p.Provider == provider {
-			own = p.Tools
+		if p.Tools != "" {
+			last = p.Tools
 		}
 	}
 	if last == "" {
 		return offer{}, nil
-	}
-	var record json.RawMessage
-	if own != "" {
-		if err := c.s.get(own, &record); err != nil {
-			return offer{}, err
-		}
-		return c.c.offers(c.s, record)
 	}
 	if err := c.s.get(last, &record); err != nil {
 		return offer{}, err

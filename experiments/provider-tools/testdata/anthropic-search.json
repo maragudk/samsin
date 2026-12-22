@@ -1,0 +1,166 @@
+{
+  "model": "claude-haiku-5-5",
+  "id": "msg_madeup01",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+    {
+      "type": "thinking",
+      "thinking": "made-up thought",
+      "signature": "made-up-signature-1"
+    },
+    {
+      "type": "server_tool_use",
+      "id": "srvtoolu_madeup02",
+      "name": "code_execution",
+      "input": {
+        "code": "import json\nr = await web_search({\"query\": \"Smeaton's Tower Eddystone lighthouse first lit year\"})\nprint(json.dumps(r, indent=1)[:4000])"
+      },
+      "caller": {
+        "type": "direct"
+      }
+    },
+    {
+      "type": "server_tool_use",
+      "id": "srvtoolu_madeup03",
+      "name": "web_search",
+      "input": {
+        "query": "Smeaton's Tower Eddystone lighthouse first lit year"
+      },
+      "caller": {
+        "type": "code_execution_20260120",
+        "tool_id": "srvtoolu_madeup02"
+      }
+    },
+    {
+      "type": "web_search_tool_result",
+      "tool_use_id": "srvtoolu_madeup03",
+      "content": [
+        {
+          "type": "web_search_result",
+          "title": "About Smeaton's Tower",
+          "url": "https://www.theboxplymouth.com/outside-the-box/smeatons-tower/about-smeatons-tower",
+          "encrypted_content": "made-up-encrypted-content-2",
+          "page_age": "352 days ago"
+        },
+        {
+          "type": "web_search_result",
+          "title": "Plaque honouring ‘father of civil engineering’ restored to Smeaton’s Tower - The Box Plymouth",
+          "url": "https://theboxplymouth.com/plaque-honouring-father-of-civil-engineering-restored-to-smeatons-tower/",
+          "encrypted_content": "made-up-encrypted-content-3",
+          "page_age": "797 days ago"
+        },
+        {
+          "type": "web_search_result",
+          "title": "Minot%27s Ledge Light",
+          "url": "https://en.wikipedia.org/wiki/Minot%27s_Ledge_Light",
+          "encrypted_content": "made-up-encrypted-content-4",
+          "page_age": null
+        },
+        {
+          "type": "web_search_result",
+          "title": "Smeaton's Tower - Lighthouse Accommodation",
+          "url": "https://lighthouseaccommodation.co.uk/listings/smeatons-tower/",
+          "encrypted_content": "made-up-encrypted-content-5",
+          "page_age": "805 days ago"
+        },
+        {
+          "type": "web_search_result",
+          "title": "Smeaton%27s Tower",
+          "url": "https://en.wikipedia.org/wiki/Smeaton%27s_Tower",
+          "encrypted_content": "made-up-encrypted-content-6",
+          "page_age": null
+        },
+        {
+          "type": "web_search_result",
+          "title": "New Brighton Lighthouse",
+          "url": "https://en.wikipedia.org/wiki/New_Brighton_Lighthouse",
+          "encrypted_content": "made-up-encrypted-content-7",
+          "page_age": null
+        },
+        {
+          "type": "web_search_result",
+          "title": "Eddystone Lighthouse",
+          "url": "https://en.wikipedia.org/wiki/Eddystone_Lighthouse",
+          "encrypted_content": "made-up-encrypted-content-8",
+          "page_age": null
+        },
+        {
+          "type": "web_search_result",
+          "title": "Plymouth Lighhouse Smeatons tower that refused to dies",
+          "url": "https://plymouthpost.uk/plymouth-history-smeatons-tower/",
+          "encrypted_content": "made-up-encrypted-content-9",
+          "page_age": "130 days ago"
+        },
+        {
+          "type": "web_search_result",
+          "title": "Dungeness Lighthouse",
+          "url": "https://en.wikipedia.org/wiki/Dungeness_Lighthouse",
+          "encrypted_content": "made-up-encrypted-content-10",
+          "page_age": null
+        }
+      ],
+      "caller": {
+        "type": "code_execution_20260120",
+        "tool_id": "srvtoolu_madeup02"
+      }
+    },
+    {
+      "type": "code_execution_tool_result",
+      "tool_use_id": "srvtoolu_madeup02",
+      "content": {
+        "type": "encrypted_code_execution_result",
+        "encrypted_stdout": "made-up-encrypted-stdout-11",
+        "stderr": "",
+        "return_code": 0,
+        "content": []
+      }
+    },
+    {
+      "type": "thinking",
+      "thinking": "made-up thought",
+      "signature": "made-up-signature-12"
+    },
+    {
+      "type": "text",
+      "text": "Smeaton's Tower on the Eddystone reef was first lit in 1759, according to "
+    },
+    {
+      "type": "text",
+      "text": "The Box Plymouth's page on the tower"
+    },
+    {
+      "type": "text",
+      "text": ", at https://www.theboxplymouth.com/outside-the-box/smeatons-tower/about-smeatons-tower"
+    }
+  ],
+  "container": {
+    "id": "container_madeup04",
+    "expires_at": "2026-12-22T23:07:48.885272Z"
+  },
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 10480,
+    "cache_read_input_tokens": 8542,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 10480,
+      "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 630,
+    "output_tokens_details": {
+      "thinking_tokens": 418
+    },
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "server_tool_use": {
+      "web_search_requests": 1,
+      "web_fetch_requests": 0
+    }
+  },
+  "input_transformations": [],
+  "diagnostics": null
+}

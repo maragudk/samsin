@@ -40,13 +40,13 @@ func buildOpenAI(pieces []piece, o offer, s settings) (raw, error) {
 			case p.Whole != "" && !s.Assemble:
 				items = append(items, raw(p.Whole))
 			case p.ProviderType == "web_search_call":
-				items = append(items, obj("type", str(p.ProviderType), "id", s.id("ws_", p.Key), "status", str("completed"), "action", raw(p.Clear)))
+				items = append(items, obj("type", str(p.ProviderType), "id", s.id("ws_", p), "status", str("completed"), "action", raw(p.Clear)))
 			case p.ProviderType == "code_interpreter_call":
 				var outputs []raw
 				if result != nil {
 					outputs = append(outputs, obj("type", str("logs"), "logs", str(result.Clear)))
 				}
-				items = append(items, obj("type", str(p.ProviderType), "id", s.id("ci_", p.Key), "status", str("completed"),
+				items = append(items, obj("type", str(p.ProviderType), "id", s.id("ci_", p), "status", str("completed"),
 					"code", str(p.Clear), "container_id", valueOf(p.Sealed, "container_id"), "outputs", arr(outputs...)))
 			default:
 				return "", fmt.Errorf("part %s: no way to put a %q together", p.Key, p.ProviderType)
