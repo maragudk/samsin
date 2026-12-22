@@ -155,8 +155,10 @@ var models = map[string]model{
 	"Qwen/Qwen4-35B-A3B":    {provider: hetzner, input: 0.055 * 1.0707, read: 0.01 * 1.0707, write: 0.055 * 1.0707, output: 0.33 * 1.0707},
 	"zai-org/GLM-5.3-Flash": {provider: hetzner, input: 0.10 * 1.0707, read: 0.025 * 1.0707, write: 0.10 * 1.0707, output: 0.40 * 1.0707},
 
-	// Both run on a GPU that is 1.99 an hour. The rest is what Modal billed for the processor and the memory.
+	// The GPU is 2.69 an hour for Gemma 4 26B, and 1.99 for the other two. The rest is what Modal billed for the processor
+	// and the memory.
 	"google/gemma-4-12B-it":           {provider: modal, perHour: 2.10, urlName: "MODAL_GEMMA4_URL"},
+	"google/gemma-4-26B-A4B-it":       {provider: modal, perHour: 2.80, urlName: "MODAL_GEMMA4_26B_URL"},
 	"thinkingmachines/Inkling-2-Mini": {provider: modal, perHour: 2.10, urlName: "MODAL_INKLING2_MINI_URL"},
 }
 

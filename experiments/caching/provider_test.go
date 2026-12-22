@@ -32,6 +32,22 @@ func TestModels(t *testing.T) {
 	}
 }
 
+func TestModels_ownServers(t *testing.T) {
+	t.Run("should give each model on a server of our own an address of its own", func(t *testing.T) {
+		urls := map[string]string{}
+		for name, m := range models {
+			if m.provider != modal {
+				continue
+			}
+			is.Equal(t, "", urls[m.urlName], name)
+			urls[m.urlName] = name
+		}
+		is.Equal(t, "google/gemma-4-12B-it", urls["MODAL_GEMMA4_URL"])
+		is.Equal(t, "google/gemma-4-26B-A4B-it", urls["MODAL_GEMMA4_26B_URL"])
+		is.Equal(t, "thinkingmachines/Inkling-2-Mini", urls["MODAL_INKLING2_MINI_URL"])
+	})
+}
+
 func TestCost(t *testing.T) {
 	t.Run("should price uncached input, reads, writes, and output each at their own rate", func(t *testing.T) {
 		// 1M of each on Claude Sonnet 5.6: 2 + 0.10 + 2.50 + 10.
