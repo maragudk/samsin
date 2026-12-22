@@ -13,6 +13,7 @@
   "overrides": {
     "@connectrpc/connect-node@1.7.0": {
       "undici": "6.29.2"
-    }
+    },
+    "@aws-sdk/s3-request-presigner": "3.1195.0"
   }
 }
