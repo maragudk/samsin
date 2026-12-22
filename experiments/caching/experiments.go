@@ -19,12 +19,12 @@ import (
 
 // switches holds one conversation where each turn goes to the next model, and starts over with the first. Every
 // request holds everything that is stored, with the reasoning of the provider it goes to, and no other's. thoughts is how
-// a model at Hetzner is sent the thoughts of the others there.
+// a model that takes plain thoughts is sent those of the others.
 func (l *lab) switches(ctx context.Context, models []string, thoughts string) error {
 	c := newConversation(mostFiller(models))
 	c.add(piece{By: byPerson, Kind: kindMessage, Clear: greeting})
 	l.step = 0
-	// Only Hetzner gives tokens. A model's prompts are compared with its own last one, across the others' turns.
+	// Only some providers give tokens. A model's prompts are compared with its own last one, across the others' turns.
 	last := map[string][]int{}
 	turns := append(slices.Clone(userTurns), `How many lamps are there on both quays together, and what is that number in Roman numerals? Answer in one short sentence.`,
 		`Which was larger: the number of frayed ropes, or the number of pints that the south quay burns in a night? Answer in one short sentence.`,
