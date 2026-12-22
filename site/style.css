@@ -51,7 +51,7 @@ a {
   text-underline-offset: 0.25em;
 }
 
-section a {
+section a, footer a {
   font: inherit;
 }
 
@@ -61,8 +61,16 @@ a:hover {
 
 .intro {
   margin: clamp(4rem, 6vw, 5.25rem) 0;
-  font: clamp(2.4rem, 6.7vw, 5.5rem)/1.07 Georgia, serif;
+  font: clamp(2.4rem, 6.2vw, 4.75rem)/1.07 Georgia, serif;
   letter-spacing: -0.05em;
+}
+
+.summary {
+  margin-top: 1.5rem;
+  font: 1.125rem/1.4 system-ui, sans-serif;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  color: var(--secondary);
 }
 
 em {
@@ -123,7 +131,7 @@ footer p + p {
 
 @media (max-width: 48rem) {
   .intro {
-    font-size: clamp(2rem, 12vw, 3.25rem);
+    font-size: clamp(2rem, 10vw, 3.25rem);
     flex-direction: column;
     justify-content: center;
     text-align: center;

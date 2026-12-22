@@ -3,20 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>samsin — An AI assistant with no lock-in</title>
-  <meta name="description" content="We’re building an AI assistant that lets you keep your conversations private, switch models mid-conversation, and pick up where you left off in another app.">
-  <meta property="og:title" content="samsin — An AI assistant with no lock-in">
-  <meta property="og:description" content="We’re building an AI assistant that lets you keep your conversations private, switch models mid-conversation, and pick up where you left off in another app.">
+  <title>samsin — An open spec for AI assistants in the Atmosphere</title>
+  <meta name="description" content="samsin is an open design for storing AI conversations and assistants in your own account, so you can switch apps and models and carry on. It’s an early draft.">
+  <meta property="og:title" content="samsin — An open spec for AI assistants in the Atmosphere">
+  <meta property="og:description" content="samsin is an open design for storing AI conversations and assistants in your own account, so you can switch apps and models and carry on. It’s an early draft.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://www.samsin.org/">
   <meta property="og:image" content="https://www.samsin.org/og.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="samsin: An AI assistant with no lock-in. Your conversations, any model, built in the open. Beside it, two linked rings of woven lines, each with a pair of eyes, look at each other.">
+  <meta property="og:image:alt" content="samsin: Switch apps. Switch models. Keep your assistants. An open spec for AI assistants in the Atmosphere. Beside it, two linked rings of woven lines, each with a pair of eyes, look at each other.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
+  <!-- Change v whenever style.css changes, so browsers don’t use a cached copy with new markup. -->
+  <link rel="stylesheet" href="style.css?v=084f6d11">
 </head>
 <body>
   <header>
@@ -25,7 +26,10 @@
   </header>
   <main>
     <div class="intro">
-      <p>An AI assistant<br>with <em>no lock-in.</em></p>
+      <div>
+        <p>Switch apps.<br>Switch models.<br><em>Keep your assistants.</em></p>
+        <p class="summary">An open spec for AI assistants in the Atmosphere.</p>
+      </div>
       <svg aria-hidden="true" viewBox="0 0 360 260" fill="none" stroke="currentColor" stroke-width="1.25">
         <g class="moving">
           <ellipse cx="118" cy="130" rx="72" ry="122"><animateTransform attributeName="transform" type="rotate" dur="12s" begin="-0s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1" values="-2.5 118 130;2.5 118 130;-2.5 118 130"/></ellipse>
@@ -91,22 +95,23 @@
     </div>
     <div class="details">
       <section>
-        <h2>Your conversations</h2>
-        <p>They’ll stay private in your own account, along with your assistant’s memory, which you can read and edit. Switch devices or even apps and pick up where you left off.</p>
+        <h2>Your account</h2>
+        <p>Your conversations, and your assistants with their memory, are stored privately in your Atmosphere account. It belongs to you, not to an app or an AI company.</p>
+      </section>
+      <section>
+        <h2>Any app</h2>
+        <p>Assistants and their conversations are stored in a documented format. An app that supports it, and that you let in, can pick up where another left off.</p>
       </section>
       <section>
         <h2>Any model</h2>
-        <p>You’ll be able to switch models mid-conversation. You won’t be tied to one AI company.</p>
-      </section>
-      <section>
-        <h2>Built in the open</h2>
-        <p>You can read the whole design process on <a href="https://github.com/maragudk/samsin">GitHub</a>, including the conversations that shape samsin.</p>
+        <p>You can switch models mid-conversation, even to another company’s. It’s still the same conversation, and it records which model wrote what.</p>
       </section>
     </div>
   </main>
   <footer>
-    <p>We’ve drafted how conversations are stored, and set up a local server to test it on. A command-line prototype comes next. There’s nothing to try yet.</p>
-    <p>samsin uses the AT Protocol, the open protocol behind Bluesky.</p>
+    <p>This is an early draft, and it will change. You can read <a href="https://github.com/maragudk/samsin/blob/main/docs/spec.md">the spec</a> and <a href="https://github.com/maragudk/samsin/tree/main/lexicons">the data formats</a> on GitHub, along with the conversations that shape them. A command-line prototype comes next.</p>
+    <p>The Atmosphere is the network of apps, Bluesky among them, built on the open AT Protocol. One account works across them all. We’re also planning an assistant app on top of the spec, which will live at samsin.ai.</p>
+    <p>The name is from the Danish “sam”, together, and “sind”, mind: people and AIs thinking together.</p>
   </footer>
 </body>
 </html>
