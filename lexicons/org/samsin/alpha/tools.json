@@ -1,0 +1,49 @@
+{
+  "lexicon": 1,
+  "id": "org.samsin.alpha.tools",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A set of tools offered to a model. A set is written once and never changed.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["tools", "createdAt"],
+        "properties": {
+          "tools": {
+            "type": "array",
+            "description": "The tools, in the order they are sent to the model.",
+            "items": {"type": "ref", "ref": "#tool"}
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the set was written."
+          }
+        }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "description": "One tool the model was offered.",
+      "required": ["name", "schema"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name of the tool, exactly as sent to the model.",
+          "maxLength": 256
+        },
+        "description": {
+          "type": "string",
+          "description": "What the tool does, exactly as sent to the model.",
+          "maxLength": 20480
+        },
+        "schema": {
+          "type": "union",
+          "description": "The shape of the tool's arguments, as a JSON Schema in JSON text.",
+          "refs": ["org.samsin.alpha.defs#text", "org.samsin.alpha.defs#blob"]
+        }
+      }
+    }
+  }
+}

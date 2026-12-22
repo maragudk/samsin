@@ -223,12 +223,15 @@ round_trip() {
 # JSON, and bytes that mean nothing, like the content the examples stand for. The bytes do not start
 # at random, because the PDS goes by the first few to recognize a file's type.
 jq -nc '{varieties: [range(2000) | "Grandad'"'"'s runner beans, packet \(.)"]}' > "$tmp/arguments.json"
+jq -nc '{type: "object", properties: ([range(400) | {key: "bed_\(.)", value: {type: "string", description: "What grows in bed \(.)."}}] | from_entries)}' > "$tmp/schema.json"
 { printf opaque; head -c 3166 /dev/urandom; } > "$tmp/opaque"
 
 round_trip org.samsin.alpha.assistant/assistant.json self
 round_trip org.samsin.alpha.persona/persona.json self
 round_trip org.samsin.alpha.model/brain.json 3n56a424bc22b
 round_trip org.samsin.alpha.model/local-model.json 3n56a46uu422b
+round_trip org.samsin.alpha.tools/allotment.json 3n56a4dngw22b
+round_trip org.samsin.alpha.tools/blob-schema.json 3n56a4ifzq22b "$tmp/schema.json" application/json
 round_trip org.samsin.alpha.conversation.meta/titled.json 3n56a5tdd222b
 round_trip org.samsin.alpha.conversation.meta/untitled.json 3n56a5tdd222c
 round_trip $part/01-message.json 3n56a64uio22b
@@ -243,15 +246,19 @@ round_trip $part/08-message.json 3n56a6k7qk22b "$tmp/opaque" application/octet-s
 get "$alice" com.atproto.space.listRecords "space=$space" "repo=$did"
 expect_ok "list the records in the Space"
 jq -e --slurpfile cids "$tmp/cids" --arg repo "$space/$did" \
-  '[.records[] | {key: "\($repo)/\(.collection)/\(.rkey)", value: .cid}] | length == 14 and from_entries == $cids[0]' \
-  "$tmp/body" > /dev/null || fail_response "the Space does not list the 14 records written"
-ok "the Space lists all 14 records"
+  '[.records[] | {key: "\($repo)/\(.collection)/\(.rkey)", value: .cid}] | length == 16 and from_entries == $cids[0]' \
+  "$tmp/body" > /dev/null || fail_response "the Space does not list the 16 records written"
+ok "the Space lists all 16 records"
 
-# A model has no links, so its content hash is the same in every account.
+# A model has no links, and neither has a tool set whose schemas are all text, so their content
+# hashes are the same in every account.
 jq -e --slurpfile cids "$tmp/cids" --arg brain "$space/$did/org.samsin.alpha.model/3n56a424bc22b" \
   '.model.cid == $cids[0][$brain]' examples/$part/01-message.json > /dev/null ||
   fail "the PDS computes another content hash for a model than the one in the examples"
-ok "the PDS computes the content hash that the examples have"
+jq -e --slurpfile cids "$tmp/cids" --arg tools "$space/$did/org.samsin.alpha.tools/3n56a4dngw22b" \
+  '.tools.cid == $cids[0][$tools]' examples/$part/04-tool-call.json > /dev/null ||
+  fail "the PDS computes another content hash for a tool set than the one in the examples"
+ok "the PDS computes the content hashes that the examples have"
 
 # --- What the PDS checks, and what it does not ---
 
@@ -337,8 +344,8 @@ for dir in examples/*/; do
 done
 
 # Traces of the Space: names, its key, words from its records, and the hashes of its blobs.
-printf '%s\n' org.samsin "$space_key" Grandad "Found these in the shed" clockwork > "$tmp/traces"
-[ "$(wc -l < "$tmp/blob_hashes")" -eq 3 ] || fail "not all three blobs were stored"
+printf '%s\n' org.samsin "$space_key" Grandad "Found these in the shed" clockwork get_frost_dates > "$tmp/traces"
+[ "$(wc -l < "$tmp/blob_hashes")" -eq 4 ] || fail "not all four blobs were stored"
 
 # expect_no_trace FILE WHAT: a public file has both public records, and no trace of the Space
 expect_no_trace() {

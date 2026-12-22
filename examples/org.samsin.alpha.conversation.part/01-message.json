@@ -10,7 +10,7 @@
     "$type": "org.samsin.alpha.conversation.part#message"
   },
   "clearContent": {
-    "$type": "org.samsin.alpha.conversation.part#text",
+    "$type": "org.samsin.alpha.defs#text",
     "text": "Found these in the shed. Which of them can I sow in March?"
   },
   "createdAt": "2026-12-21T09:32:10.000Z"

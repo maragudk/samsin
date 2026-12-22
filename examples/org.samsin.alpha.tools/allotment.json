@@ -1,0 +1,22 @@
+{
+  "$type": "org.samsin.alpha.tools",
+  "tools": [
+    {
+      "name": "get_frost_dates",
+      "description": "Get the average date of the last frost, and the average number of frosty nights in March, for a place.",
+      "schema": {
+        "$type": "org.samsin.alpha.defs#text",
+        "text": "{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\",\"description\":\"The allotment or place to look up.\"}},\"required\":[\"location\"]}"
+      }
+    },
+    {
+      "name": "look_up_sowing_windows",
+      "description": "Look up in the seed catalogue when each variety can be sown, indoors and outside.",
+      "schema": {
+        "$type": "org.samsin.alpha.defs#text",
+        "text": "{\"type\":\"object\",\"properties\":{\"varieties\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"The names on the seed packets.\"},\"minimumSoilTemperature\":{\"type\":\"number\",\"description\":\"In degrees Celsius.\",\"default\":7.5}},\"required\":[\"varieties\"]}"
+      }
+    }
+  ],
+  "createdAt": "2026-12-21T09:31:10.000Z"
+}

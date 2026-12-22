@@ -14,8 +14,11 @@ import (
 // descriptions and cannot express in its schema. A record type without such rules passes.
 //
 // For a part, the rules are that it has clear content, opaque content, or both; that by is the address of an assistant
-// or a persona; and that conversation, model, parent, and a tool result's call each name a record of the type
+// or a persona; and that conversation, model, tools, parent, and a tool result's call each name a record of the type
 // their descriptions give.
+//
+// Two rules in the description of tools are not checked: that a part by a persona names no tool set, and that a tool
+// call and its result name one.
 //
 // CheckRules expects a record that [Validator.Validate] accepts, and does not repeat what the schema checks. The schema
 // alone accepts records that CheckRules rejects.
@@ -30,6 +33,7 @@ func CheckRules(nsid string, record []byte) error {
 		Parent       *strongRef `json:"parent"`
 		By           string     `json:"by"`
 		Model        strongRef  `json:"model"`
+		Tools        *strongRef `json:"tools"`
 		Kind         struct {
 			Type string `json:"$type"`
 			// Call is read only for a tool result, since a kind the schema does not know may hold anything.
@@ -49,6 +53,9 @@ func CheckRules(nsid string, record []byte) error {
 	errs = append(errs, names("by", p.By, "org.samsin.alpha.assistant", "org.samsin.alpha.persona"))
 	errs = append(errs, names("conversation", p.Conversation, "org.samsin.alpha.conversation.meta"))
 	errs = append(errs, names("model", p.Model.URI, "org.samsin.alpha.model"))
+	if p.Tools != nil {
+		errs = append(errs, names("tools", p.Tools.URI, "org.samsin.alpha.tools"))
+	}
 	if p.Parent != nil {
 		errs = append(errs, names("parent", p.Parent.URI, partNSID))
 	}
