@@ -4,7 +4,9 @@
     modal deploy experiments/modal/inkling2_mini.py
 """
 
+import socket
 import subprocess
+import time
 
 import modal
 
@@ -37,14 +39,16 @@ def download():
     snapshot_download(MODEL, revision=REVISION)
 
 
-# Modal's proxy asks every request for a proxy token, and answers 401 itself without one, since unauthenticated is not
-# set. With no target_concurrency there is one container at most, and with no min_containers there is none when idle.
+# Modal's proxy asks every request for a proxy token, and answers 401 itself without one. There is one container at most,
+# and none when idle.
 @app.server(
     image=image,
     gpu="L40S",
     volumes={"/volume": volume},
     port=PORT,
+    unauthenticated=False,
     min_containers=0,
+    max_containers=1,
     scaledown_window=2 * 60,
     startup_timeout=20 * 60,
     # The container needs nothing else at Modal, and only the weights it has.
@@ -68,6 +72,14 @@ class Server:
                 "--enable-prompt-tokens-details",
             ]
         )  # fmt: skip
+        # A server that dies while it starts ends the container at once, instead of holding the GPU until the timeout.
+        while self.process.poll() is None:
+            try:
+                socket.create_connection(("127.0.0.1", PORT), timeout=1).close()
+                return
+            except OSError:
+                time.sleep(1)
+        raise RuntimeError(f"vLLM ended with {self.process.returncode} before it took requests")
 
     @modal.exit()
     def stop(self):

@@ -57,7 +57,7 @@ func TestLab(t *testing.T) {
 	}
 	const good = `{"choices":[{"finish_reason":"stop","message":{"content":"Yes."}}],"usage":{"prompt_tokens":10,"completion_tokens":2}}`
 
-	t.Run("should send to our own server's address with the token, and to no address without https", func(t *testing.T) {
+	t.Run("should send to our own server's address with the token, and to no address that is more or less than https and a host", func(t *testing.T) {
 		l := newOwnServer(t, "https://example.com/", func(req *http.Request) (int, string) {
 			is.Equal(t, "https://example.com/v1/chat/completions", req.URL.String())
 			is.Equal(t, "Bearer not-a-real-token", req.Header.Get("Authorization"))
@@ -67,7 +67,7 @@ func TestLab(t *testing.T) {
 		is.NotError(t, err)
 		is.Equal(t, 10, a.Usage.Input)
 
-		for _, url := range []string{"", "http://example.com"} {
+		for _, url := range []string{"", "http://example.com", "https://", "https://example.com/path", "https://a:b@example.com", "https://example.com?key=b"} {
 			l := newOwnServer(t, url, func(*http.Request) (int, string) {
 				t.Error("a request was sent")
 				return http.StatusOK, good
@@ -105,6 +105,17 @@ func TestLab(t *testing.T) {
 			is.Equal(t, http.StatusServiceUnavailable, e.Status)
 			is.True(t, time.Since(begun) < 25*time.Minute)
 		})
+	})
+
+	t.Run("should refuse to write half of a token", func(t *testing.T) {
+		dir := t.TempDir()
+		env := filepath.Join(dir, "env")
+		is.NotError(t, os.WriteFile(env, []byte("MODAL_SAMSIN_TOKEN=made-up-id.made-up-secret\n"), 0o600))
+		l, err := newLab(env, filepath.Join(dir, "out"), 1)
+		is.NotError(t, err)
+		for _, text := range []string{"x made-up-id x", "x made-up-secret x"} {
+			is.True(t, l.write(filepath.Join(l.out, "a"), []byte(text)) != nil, text)
+		}
 	})
 
 	t.Run("should not write down the response when the token is not accepted", func(t *testing.T) {

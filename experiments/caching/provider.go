@@ -12,7 +12,7 @@ const (
 	openai    = "openai"
 	google    = "google"
 	hetzner   = "hetzner"
-	// modal is where servers of our own run, one for each model. The code for them is in experiments/modal.
+	// modal is where servers of our own run, one for each model.
 	modal = "modal"
 )
 

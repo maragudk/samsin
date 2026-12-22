@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,6 +58,10 @@ func newLab(env, out string, budget float64) (*lab, error) {
 		switch {
 		case strings.HasSuffix(name, "_API_KEY"), strings.HasSuffix(name, "_TOKEN"):
 			l.keys[name] = value
+			// A token can be an ID and a secret with a dot between, and neither may be written down on its own.
+			if id, secret, ok := strings.Cut(value, "."); ok && strings.HasSuffix(name, "_TOKEN") {
+				l.keys["the first half of "+name], l.keys["the second half of "+name] = id, secret
+			}
 		case strings.HasSuffix(name, "_URL"):
 			l.urls[name] = strings.TrimRight(value, "/")
 		}
@@ -134,8 +139,11 @@ func (l *lab) send(ctx context.Context, provider, model, label string, body raw)
 	if l.keys[providers[provider].keyName] == "" {
 		return answer{}, entry{}, fmt.Errorf("no %s among the API keys", providers[provider].keyName)
 	}
-	if name := models[model].urlName; name != "" && !strings.HasPrefix(l.urls[name], "https://") {
-		return answer{}, entry{}, fmt.Errorf("no %s among the addresses, or not one with https", name)
+	if name := models[model].urlName; name != "" {
+		// The address is left out of the error, in case a key was put there by mistake.
+		if u, err := url.Parse(l.urls[name]); err != nil || u.Host == "" || l.urls[name] != "https://"+u.Host {
+			return answer{}, entry{}, fmt.Errorf("no %s, or it is not just https:// and a host", name)
+		}
 	}
 	spent, err := l.spent()
 	if err != nil {

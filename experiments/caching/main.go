@@ -224,7 +224,8 @@ func (l *lab) conversation(ctx context.Context, model string, arms []string, pro
 		names := []string{"same again", "first ID changed", "last ID changed", "all IDs changed", "no IDs", "no reasoning",
 			"oldest reasoning left out", "newest reasoning left out", "arguments in another order", "own item IDs", "made-up item IDs"}
 		if plainThoughts(provider) {
-			// Requests to Hetzner can change servers in between, so a second look at the unchanged conversation is needed.
+			// Where a provider has several servers, requests can change between them, so a second look at the unchanged
+			// conversation is needed.
 			names = append(names, "same again, at the end")
 		}
 		if err := l.probe(ctx, probes, provider, "open turn", loop, s, names...); err != nil {

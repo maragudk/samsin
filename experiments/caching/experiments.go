@@ -18,7 +18,7 @@ import (
 )
 
 // switches holds one conversation where each turn goes to the next model, and starts over with the first. Every
-// request holds everything that is stored, with the reasoning of the provider it goes to, and no other's. thoughts is how
+// request holds everything that is stored, with only the opaque reasoning of the provider it goes to. thoughts is how
 // a model that takes plain thoughts is sent those of the others.
 func (l *lab) switches(ctx context.Context, models []string, thoughts string) error {
 	c := newConversation(mostFiller(models))
@@ -294,7 +294,7 @@ func (l *lab) rethink(ctx context.Context, models []string, times int) error {
 	c.add(piece{By: byPerson, Kind: kindMessage, Clear: userTurns[0]})
 	l.step = 0
 	s := settings{Model: first, MaxOutput: maxOutput}
-	if err := l.goOn(ctx, provider, "conversation", c, s); err != nil {
+	if err := l.goOn(ctx, providerOf(first), "conversation", c, s); err != nil {
 		return err
 	}
 	s.Model = model
@@ -628,7 +628,7 @@ func (l *lab) audio(ctx context.Context, model, file string) error {
 		return err
 	}
 	return l.media(ctx, model, medium{
-		name: "audio", mime: "audio/wav", blob: data,
+		name: "audio", mime: "audio/wav", blob: s.wav(played{}),
 		questions: []string{
 			"This is a message from the harbour master. Write down what is said, word for word, and nothing else.",
 			userTurns[0],
