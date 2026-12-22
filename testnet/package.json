@@ -18,6 +18,7 @@
     "sharp": "0.35.6",
     "@did-plc/server": {
       "kysely": "0.29.10"
-    }
+    },
+    "nodemailer": "10.6.10"
   }
 }
