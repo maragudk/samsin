@@ -16,6 +16,7 @@ This document holds only what Markus and maragubot have explicitly agreed to wri
 - **A conversation has a record of its own.** Its key identifies the conversation, and the conversation's parts refer to it. A summary that stands in for earlier history is a part by the assistant.
 - **A part can carry opaque data, which only the provider of the model that produced it can read.** It is kept exactly as received, and sent back only to that provider. Continuing with a different provider leaves it out, and the part's readable content still counts.
 - **A tool call's ID is the record key of its part.** An app sends that ID to every provider, from the first time it sends the call back, and never another.
+- **A part's text is stored exactly as the provider sent it.** A tool call's arguments are the JSON text received, with its members in that order and its spacing. An app does not decode and re-encode them, and does not trim or shorten any text, a thought's included.
 - **Changing model or provider continues the same conversation.** It is not a branch. Each provider is sent the parts it can use, in a form it accepts, and the rest are left out. The records stay whole.
 
 ## Lexicons
