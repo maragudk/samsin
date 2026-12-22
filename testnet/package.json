@@ -9,5 +9,10 @@
     "better-sqlite3@12.11.1": true,
     "protobufjs": false,
     "sharp": false
+  },
+  "overrides": {
+    "@connectrpc/connect-node@1.7.0": {
+      "undici": "6.29.2"
+    }
   }
 }
