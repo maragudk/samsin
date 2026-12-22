@@ -30,6 +30,7 @@ func TestQuotes(t *testing.T) {
 	}{
 		{"the person's words only", "> make up five names.\n> Answer with the best.", true, false},
 		{"the system prompt and the question too", "The harbour master's rules say nothing about gulls. Make up five names. Answer with the best. " + question, true, false},
+		{"the person's words after a word that is before them in the thought too", "Said: Make up five names. Answer with the best.", true, false},
 		{"a sentence of the thought too", "Make up five names. Answer with the best. Gull and Kettle are both a bit noisy.", true, true},
 		{"single words of the thought, and half of the person's", "Make up five names. A noisy kettle.", false, false},
 	} {
@@ -43,7 +44,21 @@ func TestQuotes(t *testing.T) {
 
 func TestInCapitals(t *testing.T) {
 	t.Run("should count different words in capitals, and not short ones or parts of words", func(t *testing.T) {
-		is.Equal(t, 2, inCapitals("GULL, KETTLE, or GULL again? I say OK, BARREl."))
+		is.EqualSlice(t, []string{"GULL", "KETTLE"}, inCapitals("KETTLE, GULL, or KETTLE again? I say OK, BARREl."))
+	})
+}
+
+func TestOneOfFive(t *testing.T) {
+	names := []string{"BARREL", "GULL", "KETTLE", "TAR", "TIDE"}
+
+	t.Run("should take one of the names, in any case and with marks around it", func(t *testing.T) {
+		is.True(t, oneOfFive("**Kettle**.", names))
+	})
+
+	t.Run("should not take several names, another name, or a list that is too short", func(t *testing.T) {
+		is.True(t, !oneOfFive("GULL,KETTLE", names))
+		is.True(t, !oneOfFive("Wharf", names))
+		is.True(t, !oneOfFive("Kettle", names[:4]))
 	})
 }
 

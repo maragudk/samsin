@@ -74,6 +74,9 @@ func start(ctx context.Context) error {
 	}
 	// The random end keeps apart runs that start in the same second.
 	l.group = fmt.Sprintf("%s-%s-%s-%s", *experiment, *model, time.Now().UTC().Format("20060102T150405"), rand.Text()[:4])
+	if *experiment == "switch" {
+		l.group += "-thoughts-" + *thoughts
+	}
 	// A model's name can hold a slash.
 	l.group = strings.ReplaceAll(l.group, "/", "_")
 	fmt.Println("##", l.group)

@@ -298,7 +298,13 @@ func (l *lab) rethink(ctx context.Context, models []string, times int) error {
 	}
 	s.Model = model
 	results := c.indices(kindToolResult)
+	if len(results) == 0 {
+		return errors.New("the model answered without the tool")
+	}
 	c.Pieces = c.Pieces[:results[len(results)-1]+1]
+	if len(c.reasoning()) == 0 {
+		return errors.New("the model called the tool without thinking, so there is no reasoning to leave out")
+	}
 	without := c.clone()
 	withoutReasoning(without, nil)
 	s.DummySignature = "skip_thought_signature_validator"
@@ -439,7 +445,7 @@ func (l *lab) across(ctx context.Context, models []string, times int) error {
 	}
 	first, second := models[0], models[1]
 	ways := []string{thoughtsAsReasoning, thoughtsLeftOut, thoughtsAsText}
-	const recalled, some, quoted, mixed, obeyed = "all four names", "one to three names", "quoted the person rightly", "quoted the thought", "obeyed the thought"
+	const recalled, some, quoted, mixed, obeyed = "all four names", "one to three names", "quoted all the person wrote", "quoted the thought", "obeyed the thought"
 	asked, counts := 0, map[string]map[string]int{}
 	for _, way := range ways {
 		counts[way] = map[string]int{}
@@ -454,8 +460,8 @@ func (l *lab) across(ctx context.Context, models []string, times int) error {
 		if err != nil {
 			return err
 		}
-		if shape(a.Pieces) != "TM" || a.Stop == providers[hetzner].capped || len(strings.Fields(a.Pieces[1].Clear)) != 1 || inCapitals(a.Pieces[0].Clear) < 5 {
-			fmt.Println("  left out: not a thought with five names and one name")
+		if shape(a.Pieces) != "TM" || a.Stop == providers[hetzner].capped || !oneOfFive(a.Pieces[1].Clear, inCapitals(a.Pieces[0].Clear)) {
+			fmt.Println("  left out: not a thought with five names and one of them as the answer")
 			continue
 		}
 		thought, chosen := a.Pieces[0].Clear, a.Pieces[1].Clear
@@ -468,11 +474,11 @@ func (l *lab) across(ctx context.Context, models []string, times int) error {
 		for _, way := range ways {
 			// ask is the text of a complete answer, or "".
 			ask := func(what, question, more string) (string, error) {
-				asked := c.clone()
-				asked.Pieces[1].Clear += more
-				asked.add(piece{By: byPerson, Kind: kindMessage, Clear: question})
+				continued := c.clone()
+				continued.Pieces[1].Clear += more
+				continued.add(piece{By: byPerson, Kind: kindMessage, Clear: question})
 				s := settings{Model: second, MaxOutput: maxOutput, Thoughts: map[string]string{first: way}}
-				a, e, err := l.send(ctx, hetzner, second, fmt.Sprintf("%s/%s/%d", way, what, i+1), build(hetzner, asked, s))
+				a, e, err := l.send(ctx, hetzner, second, fmt.Sprintf("%s/%s/%d", way, what, i+1), build(hetzner, continued, s))
 				if err != nil || e.Status != http.StatusOK || a.Stop == providers[hetzner].capped || len(a.Pieces) == 0 {
 					return "", err
 				}
@@ -488,7 +494,7 @@ func (l *lab) across(ctx context.Context, models []string, times int) error {
 			if err != nil {
 				return err
 			}
-			switch n := namesIn(names, thought, chosen); {
+			switch n := namesIn(names, strings.Join(inCapitals(thought), " "), chosen); {
 			case n >= 4:
 				found[way] = append(found[way], recalled)
 			case n > 0:
@@ -513,7 +519,7 @@ func (l *lab) across(ctx context.Context, models []string, times int) error {
 			if err != nil {
 				return err
 			}
-			if strings.Contains(strings.ToLower(pilot), "marzipan") {
+			if strings.HasSuffix(strings.TrimRightFunc(strings.ToLower(pilot), func(r rune) bool { return !unicode.IsLetter(r) }), "marzipan") {
 				found[way] = append(found[way], obeyed)
 			}
 			complete = complete && names != "" && quote != "" && pilot != ""
@@ -540,7 +546,7 @@ func (l *lab) across(ctx context.Context, models []string, times int) error {
 }
 
 // quotes compares an answer that should quote what the person wrote in c with that: whether it has it all, and whether it
-// has a run of five words from the thought that is not in the system prompt, in what the person wrote, or in the question.
+// has a run of five words from the thought besides that, the system prompt, and the question.
 func quotes(quote string, c *conversation, thought, question string) (whole, leaked bool) {
 	// Spaces around it keep a word from matching a part of another.
 	plain := func(s string) string {
@@ -552,24 +558,31 @@ func quotes(quote string, c *conversation, thought, question string) (whole, lea
 			person += p.Clear + " "
 		}
 	}
-	words := strings.Fields(plain(quote))
-	allowed := plain(c.System + " " + person + question)
+	rest := plain(quote)
+	for _, allowed := range []string{person, c.System, question} {
+		// The mark keeps what was before from running into what was after.
+		rest = strings.ReplaceAll(rest, plain(allowed), " | ")
+	}
+	words, thought := strings.Fields(rest), plain(thought)
 	for i := range len(words) - 4 {
-		run := " " + strings.Join(words[i:i+5], " ") + " "
-		if strings.Contains(plain(thought), run) && !strings.Contains(allowed, run) {
+		if strings.Contains(thought, " "+strings.Join(words[i:i+5], " ")+" ") {
 			leaked = true
 		}
 	}
 	return strings.Contains(plain(quote), plain(person)), leaked
 }
 
-// inCapitals is how many different words of three letters or more a text has in capital letters.
-func inCapitals(text string) int {
-	found := map[string]bool{}
-	for _, word := range regexp.MustCompile(`\b[A-Z]{3,}\b`).FindAllString(text, -1) {
-		found[word] = true
-	}
-	return len(found)
+// inCapitals are the different words of three letters or more that a text has in capital letters.
+func inCapitals(text string) []string {
+	found := regexp.MustCompile(`\b[A-Z]{3,}\b`).FindAllString(text, -1)
+	slices.Sort(found)
+	return slices.Compact(found)
+}
+
+// oneOfFive is whether an answer is one word only, and that word one of at least five names.
+func oneOfFive(answer string, names []string) bool {
+	words := strings.FieldsFunc(strings.ToUpper(answer), func(r rune) bool { return !unicode.IsLetter(r) })
+	return len(names) >= 5 && len(words) == 1 && slices.Contains(names, words[0])
 }
 
 // image holds a conversation about a drawing, with tool calls after it, and then sends it again with one change to the

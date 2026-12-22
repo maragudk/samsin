@@ -43,7 +43,7 @@ type provider struct {
 // tokens in full, so there each tool result is made longer than that. OpenAI sometimes reports no usage at all for an
 // answer that is cut off while the model thinks, so its probes get more room. Hetzner caches in blocks, of 2,176 tokens
 // for Qwen4 35B and of 4,352 for GLM 5.3 Flash, which is why it has two sets of sizes to look for the smallest prompt with.
-// As seen on 2026-12-22, it has several servers, each with a cache of its own. A request found the server of an earlier
+// As seen on 2026-12-22, it seems to have several servers, each with a cache of its own. A request found the server of an earlier
 // one every time only if they shared about 36,000 characters at the start, so the system prompt alone is longer than that.
 var providers = map[string]provider{
 	anthropic: {
