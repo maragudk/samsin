@@ -6,6 +6,28 @@ import (
 	"maragu.dev/is"
 )
 
+func TestFinish(t *testing.T) {
+	message := func(text string) []piece {
+		return []piece{{Kind: kindThought, Clear: "544"}, {Kind: kindMessage, Clear: text}}
+	}
+	for _, test := range []struct {
+		name     string
+		a        answer
+		expected string
+	}{
+		{"the right number", answer{Stop: "stop", Pieces: message("It costs 544 shells.")}, finishRight},
+		{"another number", answer{Stop: "stop", Pieces: message("It costs 1,544 shells.")}, finishWrong},
+		{"another tool call", answer{Stop: "tool_calls", Pieces: []piece{{Kind: kindMessage, Clear: "544"}, {Kind: kindToolCall}}}, finishCall},
+		{"the right number, cut off after it", answer{Stop: "length", Pieces: message("It costs 544 shells, but")}, finishCut},
+		{"a thought only", answer{Stop: "stop", Pieces: message("")[:1]}, finishWrong},
+		{"nothing", answer{Stop: "stop"}, finishWrong},
+	} {
+		t.Run("should tell how a turn was finished: "+test.name, func(t *testing.T) {
+			is.Equal(t, test.expected, finish(modal, test.a))
+		})
+	}
+}
+
 func TestNamesIn(t *testing.T) {
 	const thought = "Gull, Kettle, Barrel, Wharfling, and Tar. Kettle is best."
 

@@ -309,8 +309,6 @@ func (l *lab) rethink(ctx context.Context, models []string, times int) error {
 	without := c.clone()
 	withoutReasoning(without, nil)
 	s.DummySignature = "skip_thought_signature_validator"
-	// 17 boats with 4 frayed ropes each, at 8 shells a rope.
-	correct := regexp.MustCompile(`(^|[^0-9.,])544([^0-9]|$)`)
 	l.compare = nil
 	type version struct {
 		label string
@@ -323,28 +321,54 @@ func (l *lab) rethink(ctx context.Context, models []string, times int) error {
 	}
 	for _, version := range versions {
 		s.Thoughts = map[string]string{first: version.way}
-		var output, reasoning, right, more int
+		var output, reasoning int
+		finishes := map[string]int{}
 		for i := range times {
 			a, e, err := l.send(ctx, provider, model, fmt.Sprintf("%s reasoning/%d", version.label, i+1), build(provider, version.c, s))
 			if err != nil {
 				return err
 			}
-			if e.Status != http.StatusOK || a.Stop == providers[provider].capped || len(a.Transformations) > 0 || len(a.Pieces) == 0 {
-				return fmt.Errorf("%s: refused, cut off, empty, or without the reasoning that was sent", e.Label)
+			if e.Status != http.StatusOK || len(a.Transformations) > 0 {
+				return fmt.Errorf("%s: refused, or without the reasoning that was sent", e.Label)
 			}
 			output += a.Usage.Output
 			reasoning += a.Usage.Reasoning
-			last := a.Pieces[len(a.Pieces)-1]
-			if last.Kind == kindToolCall {
-				more++
-			} else if last.Kind == kindMessage && correct.MatchString(last.Clear) {
-				right++
-			}
+			finishes[finish(provider, a)]++
 		}
-		fmt.Printf("  %s reasoning: %d output tokens on average, %d of them thought; of %d answers %d right, and %d more tool calls\n",
-			version.label, output/times, reasoning/times, times, right, more)
+		fmt.Printf("  %s reasoning: %d output tokens on average, %d of them thought; of %d answers %d right, %d wrong, %d more tool calls, and %d cut off\n",
+			version.label, output/times, reasoning/times, times, finishes[finishRight], finishes[finishWrong], finishes[finishCall], finishes[finishCut])
 	}
 	return nil
+}
+
+// The ways a model can finish the turn that asks for the price of the ropes.
+const (
+	finishRight = "right"
+	finishWrong = "wrong"
+	finishCall  = "tool call"
+	// finishCut is an answer that reached the cap on its length, whatever it says up to there.
+	finishCut = "cut off"
+)
+
+// ropePrice is 17 boats with 4 frayed ropes each, at 8 shells a rope.
+var ropePrice = regexp.MustCompile(`(^|[^0-9.,])544([^0-9]|$)`)
+
+// finish is how an answer finishes the turn that asks for the price of the ropes. An answer without a message is wrong.
+func finish(provider string, a answer) string {
+	if a.Stop == providers[provider].capped {
+		return finishCut
+	}
+	if len(a.Pieces) == 0 {
+		return finishWrong
+	}
+	switch last := a.Pieces[len(a.Pieces)-1]; {
+	case last.Kind == kindToolCall:
+		return finishCall
+	case last.Kind == kindMessage && ropePrice.MatchString(last.Clear):
+		return finishRight
+	default:
+		return finishWrong
+	}
 }
 
 // otherNames asks for the names that are only in the thought.
