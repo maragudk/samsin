@@ -1,0 +1,125 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+)
+
+const (
+	anthropic = "anthropic"
+	openai    = "openai"
+	google    = "google"
+)
+
+// provider is all that the experiments need to know to use one model provider.
+type provider struct {
+	// keyName is the name of the API key in the file of keys.
+	keyName string
+	url     func(model string, streaming bool) string
+	// authorize adds the key, and other headers the provider wants.
+	authorize func(header http.Header, key string)
+	build     func(c *conversation, s settings) raw
+	parse     func(body []byte) (answer, error)
+	// stops are the ordinary reasons for an answer to end. Any other ends the run, so that a refusal is not taken
+	// for a short answer.
+	stops []string
+	// capped is the reason for an answer to end that has reached the cap on its length.
+	capped string
+
+	// probeOutput caps the answers to probes.
+	probeOutput int
+	// systemLines and resultLines are how much filler to add to the system prompt and to each tool result.
+	systemLines, resultLines int
+	// minimumLines are the sizes of system prompt to look for the smallest cached prompt with.
+	minimumLines []int
+}
+
+// providers by name. To add one, add it here, with its models in models, a function each to build a request and to
+// parse a response, and a function in rebuild.py.
+//
+// The filler puts every request above the provider's minimum for caching. Gemini 4 also always charges the last 2,050
+// tokens in full, so there each tool result is made longer than that. OpenAI sometimes reports no usage at all for an
+// answer that is cut off while the model thinks, so its probes get more room.
+var providers = map[string]provider{
+	anthropic: {
+		keyName: "ANTHROPIC_API_KEY",
+		url:     func(string, bool) string { return "https://api.anthropic.com/v1/messages" },
+		authorize: func(header http.Header, key string) {
+			header.Set("X-Api-Key", key)
+			header.Set("Anthropic-Version", "2026-10-21")
+			// This adds input_transformations to the response, and allows prefix_mismatch_behavior. It does not
+			// change what the model gets.
+			header.Set("Anthropic-Beta", "thinking-binding-controls-2026-08-01")
+		},
+		build: buildAnthropic, parse: parseAnthropic,
+		stops: []string{"end_turn", "tool_use", "max_tokens"}, capped: "max_tokens",
+		probeOutput: 1, systemLines: 40, minimumLines: []int{0, 1, 6},
+	},
+	openai: {
+		keyName:   "OPENAI_API_KEY",
+		url:       func(string, bool) string { return "https://api.openai.com/v1/responses" },
+		authorize: func(header http.Header, key string) { header.Set("Authorization", "Bearer "+key) },
+		build:     buildOpenAI, parse: parseOpenAI,
+		stops: []string{"completed", "max_output_tokens"}, capped: "max_output_tokens",
+		probeOutput: 200, systemLines: 50, minimumLines: []int{20, 27, 33, 40},
+	},
+	google: {
+		keyName: "GOOGLE_API_KEY",
+		url: func(model string, streaming bool) string {
+			method := ":generateContent"
+			if streaming {
+				method = ":streamGenerateContent?alt=sse"
+			}
+			return "https://generativelanguage.googleapis.com/v1beta/models/" + model + method
+		},
+		authorize: func(header http.Header, key string) { header.Set("X-Goog-Api-Key", key) },
+		build:     buildGoogle, parse: parseGoogle,
+		stops: []string{"STOP", "MAX_TOKENS"}, capped: "MAX_TOKENS",
+		probeOutput: 1, systemLines: 170, resultLines: 85, minimumLines: []int{45, 60, 80, 110, 150},
+	},
+}
+
+// build is the request body for the next turn of c.
+func build(provider string, c *conversation, s settings) raw {
+	return providers[provider].build(c, s)
+}
+
+// checkStop is an error if an answer ended in any other way than by being done, calling a tool, or reaching the cap.
+func checkStop(provider string, a answer) error {
+	if slices.Contains(providers[provider].stops, a.Stop) {
+		return nil
+	}
+	return fmt.Errorf("the answer ended with %q %s; read the response before sending more", a.Stop, a.StopDetails)
+}
+
+// model is a model's provider, and its prices in US dollars per million tokens, as published on 2026-12-22 for short
+// prompts at the standard rate.
+type model struct {
+	provider                   string
+	input, read, write, output float64
+}
+
+// models by the name the provider knows them under. Google charges nothing extra for cache writes until 2027-01-12.
+var models = map[string]model{
+	"claude-fable-5-2":  {provider: anthropic, input: 8, read: 0.20, write: 10, output: 40},
+	"claude-opus-5-6":   {provider: anthropic, input: 4, read: 0.20, write: 5, output: 20},
+	"claude-sonnet-5-6": {provider: anthropic, input: 2, read: 0.10, write: 2.50, output: 10},
+	"claude-haiku-5-5":  {provider: anthropic, input: 0.10, read: 0.01, write: 0.125, output: 0.50},
+	"gpt-6.3-astra":     {provider: openai, input: 8, read: 0.40, write: 10, output: 40},
+	"gpt-6.2-sol":       {provider: openai, input: 2, read: 0.10, write: 2.50, output: 10},
+	"gpt-6-luna":        {provider: openai, input: 0.10, read: 0.01, write: 0.125, output: 0.50},
+	"gemini-4-carbon":   {provider: google, input: 4, read: 0.20, write: 4, output: 20},
+	"gemini-4-neon":     {provider: google, input: 3, read: 0.15, write: 3, output: 15},
+}
+
+func providerOf(name string) string {
+	return models[name].provider
+}
+
+// cost of a request in US dollars.
+func cost(name string, u usage) float64 {
+	m := models[name]
+	plain := u.Input - u.Read - u.Write
+	return (float64(plain)*m.input + float64(u.Read)*m.read + float64(u.Write)*m.write + float64(u.Output)*m.output) / 1e6
+}
