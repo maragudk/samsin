@@ -15,6 +15,7 @@ type scenario struct {
 	// nonce is in the system prompt, so that the conversation shares no cache with any other, and in what the tool is
 	// asked for, so that no model can know the answer without the tool.
 	nonce  string
+	think  bool
 	system string
 	// turns are what the person says. The first needs the provider's tool. The second needs the function tool, and
 	// something that only the first tool's output holds. The third needs nothing.
@@ -27,35 +28,50 @@ var readPage = function{
 	Schema:      `{"type":"object","properties":{"book":{"type":"string"},"page":{"type":"integer"}},"required":["book","page"],"additionalProperties":false}`,
 }
 
-func newScenario(tool, nonce string, systemLines int) scenario {
-	s := scenario{tool: tool, nonce: nonce, system: "Edition " + nonce + " of the harbour master's rules.\n" +
+// newScenario for one of the tools. With think, the first turn also holds a sum to work out without tools, before or
+// after the tool is used, so that models that think only when they have to leave a thought beside the tool's call.
+func newScenario(tool, nonce string, systemLines int, think bool) scenario {
+	s := scenario{tool: tool, nonce: nonce, think: think, system: "Edition " + nonce + " of the harbour master's rules.\n" +
 		"You help the harbour master of a made-up harbour. The library's books can only be read with the read_page tool. Never guess what a page says." +
 		lines("House rule", systemLines)}
 	second := `Now read page 11 of the book "lamps" with the read_page tool, and tell me how many lamps the north quay has. `
+	// 7 to the power of 23 ends in 3.
+	sum := `First work out, without any tool and checking step by step, the remainder when 7 to the power of 23 is divided by 10. `
 	switch tool {
 	case toolSearch:
-		s.turns = []string{
-			`Search the web once for the year in which Smeaton's lighthouse on the Eddystone rocks was first lit. Answer in one short sentence, and name one web address where you found it.`,
-			second + `Then repeat the year and the web address from before, without searching again. Answer in two short sentences.`,
+		first := `Search the web once for the year in which Smeaton's lighthouse on the Eddystone rocks was first lit. Answer in one short sentence, and name one web address where you found it.`
+		if think {
+			first = `Search the web once for the year in which Smeaton's lighthouse on the Eddystone rocks was first lit. Then work out, without any tool and checking step by step, the remainder when that year is divided by 7. Answer in one short sentence with the year and the remainder, and name one web address where you found the year.`
 		}
+		s.turns = []string{first, second + `Then repeat the year and the web address from before, without searching again. Answer in two short sentences.`}
 	case toolCode:
-		s.turns = []string{
-			fmt.Sprintf(`Run code once that prints the whole SHA-256 digest, in hexadecimal, of the text "samsin harbour %s". Then tell me only characters 9 to 16 of the digest, in one short sentence.`, nonce),
-			second + `Then tell me the first four characters of the digest that the code printed, without running code again. If you can no longer see what the code printed, say the word "unseen" instead. Answer in two short sentences.`,
+		first := fmt.Sprintf(`Run code once that prints the whole SHA-256 digest, in hexadecimal, of the text "%s". Then tell me only characters 9 to 16 of the digest, in one short sentence.`, s.digested())
+		if think {
+			first = sum + fmt.Sprintf(`Then run code once that prints the whole SHA-256 digest, in hexadecimal, of the text "samsin harbour %s" followed by a space and that remainder. Then tell me only characters 9 to 16 of the digest, in one short sentence.`, nonce)
 		}
+		s.turns = []string{first, second + `Then tell me the first four characters of the digest that the code printed, without running code again. If you can no longer see what the code printed, say the word "unseen" instead. Answer in two short sentences.`}
 	case toolShell:
-		s.turns = []string{
-			`Run the command pwd once in the shell, and tell me the directory in one short sentence.`,
-			second + `Then repeat the directory from before, without running a command again. Answer in two short sentences.`,
+		first := `Run the command pwd once in the shell, and tell me the directory in one short sentence.`
+		if think {
+			first = sum + `Then run the command pwd once in the shell, and tell me the directory and the remainder in one short sentence.`
 		}
+		s.turns = []string{first, second + `Then repeat the directory from before, without running a command again. Answer in two short sentences.`}
 	}
 	s.turns = append(s.turns, "Thank you. Answer with the single word done.")
 	return s
 }
 
+// digested is the text whose digest the code scenario asks for.
+func (s scenario) digested() string {
+	if s.think {
+		return "samsin harbour " + s.nonce + " 3"
+	}
+	return "samsin harbour " + s.nonce
+}
+
 // digest is what the code of the code scenario prints.
 func (s scenario) digest() string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte("samsin harbour "+s.nonce)))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(s.digested())))
 }
 
 // directory is what the shell of the shell scenario says. No command of a model is ever run.

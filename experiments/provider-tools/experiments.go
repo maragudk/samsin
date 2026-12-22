@@ -23,7 +23,9 @@ type finding struct {
 	Model     string `json:"model"`
 	// From is the model that started the conversation, where another went on with it.
 	From string `json:"from,omitempty"`
-	Run  int    `json:"run"`
+	// Think is whether the first turn held a sum to work out without tools.
+	Think bool `json:"think,omitempty"`
+	Run   int  `json:"run"`
 	// Step is the turn of the conversation, or the name of a probe.
 	Step string `json:"step"`
 	// Request is which of the step's requests this was.
@@ -48,6 +50,8 @@ type runner struct {
 	sketches string
 	runs     int
 	probes   bool
+	// think is whether the first turn holds a sum to work out without tools.
+	think bool
 }
 
 // errRejected is the error of a step that the provider did not accept. It is a result, and not a failure of the
@@ -166,7 +170,7 @@ func (x *runner) conversation(ctx context.Context, model, tool string, names []s
 			if !ok {
 				return fmt.Errorf("no candidate %q", name)
 			}
-			sc := newScenario(tool, rand.Text()[:12], providers[providerOf(model)].systemLines)
+			sc := newScenario(tool, rand.Text()[:12], providers[providerOf(model)].systemLines, x.think)
 			s, err := app(model, tool, sc)
 			if err != nil {
 				return err
@@ -176,7 +180,7 @@ func (x *runner) conversation(ctx context.Context, model, tool string, names []s
 			if err != nil {
 				return err
 			}
-			f := finding{Exp: "conversation", Tool: tool, Candidate: name, Run: run}
+			f := finding{Exp: "conversation", Tool: tool, Candidate: name, Run: run, Think: x.think}
 			for turn, text := range sc.turns {
 				if err := conv.say(text); err != nil {
 					return err
@@ -229,7 +233,7 @@ func (x *runner) cross(ctx context.Context, names []string, tool string, candida
 			if !ok {
 				return fmt.Errorf("no candidate %q", name)
 			}
-			sc := newScenario(tool, rand.Text()[:12], providers[providerOf(first)].systemLines)
+			sc := newScenario(tool, rand.Text()[:12], providers[providerOf(first)].systemLines, x.think)
 			s, err := app(first, tool, sc)
 			if err != nil {
 				return err
@@ -256,8 +260,9 @@ func (x *runner) cross(ctx context.Context, names []string, tool string, candida
 			}
 			for _, second := range names[1:] {
 				for _, foreign := range []string{foreignFunction, foreignText, foreignLeftOut} {
-					if name == "item" && foreign == foreignFunction {
-						// Its parts do not tell a call from a result, so there is nothing to make a function call of.
+					if name == "item" && foreign != foreignText {
+						// Its parts do not tell a call from a result, so there is nothing to make a function call of. And
+						// leaving them out is the same request as with any other candidate.
 						continue
 					}
 					fork, err := conv.fork(filepath.Join(dir, "records-"+second+"-"+foreign))
@@ -265,7 +270,7 @@ func (x *runner) cross(ctx context.Context, names []string, tool string, candida
 						return err
 					}
 					// The second model gets a system prompt of its own length, and its provider's tool of the same kind.
-					there := newScenario(tool, sc.nonce, providers[providerOf(second)].systemLines)
+					there := newScenario(tool, sc.nonce, providers[providerOf(second)].systemLines, x.think)
 					s, err := app(second, tool, there)
 					if err != nil {
 						return err

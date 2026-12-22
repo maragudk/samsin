@@ -22,7 +22,7 @@ func rebuilt(t *testing.T, name, model, tool, fixture string) (ran []item, sent 
 	r, err := providers[providerOf(model)].parse(body)
 	is.NotError(t, err)
 
-	sc := newScenario(tool, "MADEUPNONCE1", 1)
+	sc := newScenario(tool, "MADEUPNONCE1", 1, false)
 	s, err := app(model, tool, sc)
 	is.NotError(t, err)
 	conv, err := newConversation(t.TempDir(), candidates[name], "candidates")

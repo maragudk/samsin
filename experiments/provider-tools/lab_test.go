@@ -79,7 +79,7 @@ func TestCitesTerms(t *testing.T) {
 
 func TestScenario_check(t *testing.T) {
 	t.Run("says whether an answer holds what the tools gave", func(t *testing.T) {
-		sc := newScenario(toolCode, "MADEUPNONCE1", 1)
+		sc := newScenario(toolCode, "MADEUPNONCE1", 1, false)
 		digest := sc.digest()
 		is.Equal(t, 64, len(digest))
 		is.Equal(t, "ok", sc.check(0, "Characters 9 to 16 are "+digest[8:16]+"."))

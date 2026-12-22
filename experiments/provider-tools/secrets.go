@@ -64,3 +64,61 @@ func secrets(dir, sketches string) error {
 	}
 	return nil
 }
+
+// examples writes the records that each candidate makes of the made-up answers in testdata, one directory for each
+// candidate and answer, and prints where they are. Nothing is sent anywhere.
+func examples(dir, sketches, testdata string) error {
+	answers := []struct{ model, tool, file string }{
+		{"gpt-6-luna", toolSearch, "openai-search"},
+		{"gpt-6-luna", toolCode, "openai-code"},
+		{"gpt-6-luna", toolShell, "openai-shell"},
+		{"claude-haiku-5-5", toolSearch, "anthropic-search"},
+		{"claude-haiku-5-5", toolCode, "anthropic-code"},
+		{"claude-haiku-5-5", toolShell, "anthropic-shell"},
+		{"gemini-helium", toolSearch, "google-search"},
+		{"gemini-helium", toolCode, "google-code"},
+	}
+	for _, name := range []string{"plain", "kinds", "kinds-id", "item"} {
+		for _, a := range answers {
+			body, err := os.ReadFile(filepath.Join(testdata, a.file+".json"))
+			if err != nil {
+				return err
+			}
+			provider := providerOf(a.model)
+			r, err := providers[provider].parse(body)
+			if err != nil {
+				return err
+			}
+			sc := newScenario(a.tool, "MADEUPNONCE1", 1, false)
+			s, err := app(a.model, a.tool, sc)
+			if err != nil {
+				return err
+			}
+			to := filepath.Join(dir, name, a.file)
+			if err := os.RemoveAll(to); err != nil {
+				return err
+			}
+			conv, err := newConversation(to, candidates[name], sketches)
+			if err != nil {
+				return err
+			}
+			if err := conv.say(sc.turns[0]); err != nil {
+				return err
+			}
+			if err := conv.offered(provider, []function{readPage}, s.BuiltIn, declared(provider, offer{Functions: []function{readPage}}, s)); err != nil {
+				return err
+			}
+			calls, err := conv.answer(a.model, r.Items)
+			if err != nil {
+				return err
+			}
+			for _, call := range calls {
+				if err := conv.result(a.model, call.call, sc.run(provider, call.item)); err != nil {
+					return err
+				}
+			}
+			fmt.Println(to)
+		}
+	}
+	return nil
+}
