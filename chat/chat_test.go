@@ -3,12 +3,17 @@
 package chat_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -230,6 +235,35 @@ func TestRun_turns(t *testing.T) {
 		}, says("Two."))}
 		run(t, options(t, a, p), "What is one and one?")
 		is.Equal(t, "person message, toolCall, message, toolResult, message", kinds(parts(t, a)))
+	})
+
+	t.Run("runs a tool again when its result could not be stored", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		target, err := url.Parse(a.Host)
+		is.NotError(t, err)
+		forward := httputil.NewSingleHostReverseProxy(target)
+		refused := 0
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			b, _ := io.ReadAll(req.Body)
+			req.Body = io.NopCloser(bytes.NewReader(b))
+			if bytes.Contains(b, []byte("#toolResult")) && refused == 0 {
+				refused++
+				http.Error(w, "out of order", http.StatusServiceUnavailable)
+				return
+			}
+			forward.ServeHTTP(w, req)
+		}))
+		t.Cleanup(proxy.Close)
+		through := a
+		through.Host = proxy.URL
+		p := &parrot{name: "polly", answer: inOrder(
+			func(llm.Request) ([]llm.Piece, error) {
+				return []llm.Piece{call("calculate", `{"expression":"1+1"}`)}, nil
+			}, says("Two."))}
+		out := run(t, options(t, through, p), "What is one and one?", "/again")
+		contains(t, out, "error: the result of calculate is not stored")
+		is.Equal(t, 1, refused)
+		is.Equal(t, "person message, toolCall, toolResult, message", kinds(parts(t, a)))
 	})
 
 	t.Run("stops a model that only calls tools", func(t *testing.T) {
