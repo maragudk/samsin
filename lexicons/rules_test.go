@@ -74,6 +74,7 @@ func ruleCases(t *testing.T) []ruleCase {
 	message := readExample(t, partNSID, "01-message.json")
 	thought := readExample(t, partNSID, "03-thought.json")
 	answer := readExample(t, partNSID, "08-message.json")
+	call := readExample(t, partNSID, "04-tool-call.json")
 	result := readExample(t, partNSID, "07-tool-result.json")
 
 	var cases []ruleCase
@@ -146,8 +147,23 @@ func ruleCases(t *testing.T) []ruleCase {
 		reject(l.field+" as the address of an account", with(answer, l.field, link("at://did:plc:k3m7q2xw5vjd4nrf6tyhb2lc")))
 	}
 
-	// A part without a tool set is one produced with no tools on offer.
-	accept("a part by an assistant without tools", without(answer, "tools"))
+	// A part by a person names no tool set.
+	for _, a := range []struct{ kind, address string }{
+		{"Space", spaceAddress(personaNSID, "self")},
+		{"repository", repoAddress(personaNSID, "self")},
+	} {
+		reject("a part by the "+a.kind+" address of a persona with tools", with(with(message, "by", a.address), "tools", answer["tools"]))
+	}
+
+	// A tool call and a tool result name a tool set. Any other part by an assistant without one was produced with no tools
+	// on offer.
+	accept("a tool call with tools", call)
+	accept("a tool result with tools", result)
+	reject("a tool call without tools", without(call, "tools"))
+	reject("a tool result without tools", without(result, "tools"))
+	accept("a message by an assistant without tools", without(answer, "tools"))
+	accept("a thought without tools", without(thought, "tools"))
+	accept("a part of a kind the schema does not know without tools", with(without(answer, "tools"), "kind", map[string]any{"$type": partNSID + "#summary"}))
 
 	kind := result["kind"].(map[string]any)
 	withCall := func(address string) map[string]any {

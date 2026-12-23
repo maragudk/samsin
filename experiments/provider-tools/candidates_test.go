@@ -204,6 +204,7 @@ func TestCandidates(t *testing.T) {
 			conv, err := newConversation(t.TempDir(), candidates[name], "candidates")
 			is.NotError(t, err)
 			is.NotError(t, conv.say("Hello."))
+			is.NotError(t, conv.offered(google, []function{readPage}, nil, ""))
 			_, err = conv.answer("gemini-helium", r.Items)
 			is.NotError(t, err)
 			pieces, err := conv.pieces()

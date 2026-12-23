@@ -14,11 +14,11 @@ import (
 // descriptions and cannot express in its schema. A record type without such rules passes.
 //
 // For a part, the rules are that it has clear content, opaque content, or both; that by is the address of an assistant
-// or a persona; and that conversation, model, tools, parent, and a tool result's call each name a record of the type
-// their descriptions give.
+// or a persona; that conversation, model, tools, parent, and a tool result's call each name a record of the type their
+// descriptions give; that a part by a persona names no tool set; and that a tool call and a tool result name one.
 //
-// Two rules in the description of tools are not checked: that a part by a persona names no tool set, and that a tool
-// call and its result name one.
+// Rules that take more than the part itself are not checked, such as that a tool result names the same model and the
+// same tool set as its call.
 //
 // CheckRules expects a record that [Validator.Validate] accepts, and does not repeat what the schema checks. The schema
 // alone accepts records that CheckRules rejects.
@@ -53,8 +53,14 @@ func CheckRules(nsid string, record []byte) error {
 	errs = append(errs, names("by", p.By, "org.samsin.alpha.assistant", "org.samsin.alpha.persona"))
 	errs = append(errs, names("conversation", p.Conversation, "org.samsin.alpha.conversation.meta"))
 	errs = append(errs, names("model", p.Model.URI, "org.samsin.alpha.model"))
+	isToolCallOrResult := p.Kind.Type == partNSID+"#toolCall" || p.Kind.Type == partNSID+"#toolResult"
 	if p.Tools != nil {
 		errs = append(errs, names("tools", p.Tools.URI, "org.samsin.alpha.tools"))
+		if names("by", p.By, "org.samsin.alpha.persona") == nil {
+			errs = append(errs, errors.New("a part by a person names no tool set, and this names one"))
+		}
+	} else if isToolCallOrResult {
+		errs = append(errs, errors.New("a tool call and a tool result name a tool set, and this names none"))
 	}
 	if p.Parent != nil {
 		errs = append(errs, names("parent", p.Parent.URI, partNSID))
