@@ -1457,3 +1457,32 @@ func without(record map[string]any, fields ...string) map[string]any {
 	}
 	return r
 }
+
+func TestValidator_ValidateKey(t *testing.T) {
+	v := newValidator(t)
+
+	tests := []struct {
+		name, nsid, key string
+		valid           bool
+	}{
+		{"accepts self for an assistant", assistantNSID, "self", true},
+		{"accepts self for a persona", personaNSID, "self", true},
+		{"rejects a TID for an assistant", assistantNSID, "3n56a424bc22b", false},
+		{"rejects self in another case for a persona", personaNSID, "Self", false},
+		{"accepts a TID for a part", partNSID, "3n56a424bc22b", true},
+		{"accepts a TID for a model", modelNSID, "3n56a424bc22b", true},
+		{"accepts a TID for a tool set", toolsNSID, "3n56a424bc22b", true},
+		{"accepts a TID for a conversation", "org.samsin.alpha.conversation.meta", "3n56a424bc22b", true},
+		{"rejects self for a part", partNSID, "self", false},
+		{"rejects a TID that is too short for a part", partNSID, "3n56a424bc22", false},
+		{"rejects an empty key", partNSID, "", false},
+		{"rejects a key for a Lexicon that is not a record", "org.samsin.alpha.space.assistant", "3n56a424bc22b", false},
+		{"rejects a key for a Lexicon that does not exist", "org.samsin.alpha.teapot", "self", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := v.ValidateKey(test.nsid, test.key)
+			is.Equal(t, test.valid, err == nil, fmt.Sprint(err))
+		})
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/bluesky-social/indigo/atproto/lexicon"
@@ -67,6 +68,34 @@ func (v *Validator) Validate(nsid string, record []byte) error {
 	}
 	if err := lexicon.ValidateRecord(v.catalog, data, nsid, 0); err != nil {
 		return fmt.Errorf("error validating record as %v: %w", nsid, err)
+	}
+	return nil
+}
+
+// ValidateKey of a record against the kind of key that the record Lexicon with the given NSID asks for.
+func (v *Validator) ValidateKey(nsid, key string) error {
+	schema, err := v.catalog.Resolve(nsid)
+	if err != nil {
+		return fmt.Errorf("error validating record key: %w", err)
+	}
+	record, ok := schema.Def.(lexicon.SchemaRecord)
+	if !ok {
+		return fmt.Errorf("error validating record key: %v is not a record", nsid)
+	}
+	if _, err := syntax.ParseRecordKey(key); err != nil {
+		return fmt.Errorf("error validating record key: %w", err)
+	}
+	switch literal, isLiteral := strings.CutPrefix(record.Key, "literal:"); {
+	case isLiteral:
+		if key != literal {
+			return fmt.Errorf("error validating record key: the key of %v is %q, not %q", nsid, literal, key)
+		}
+	case record.Key == "tid":
+		if _, err := syntax.ParseTID(key); err != nil {
+			return fmt.Errorf("error validating record key: the key of %v is a TID, and %q is not: %w", nsid, key, err)
+		}
+	default:
+		return fmt.Errorf("error validating record key: the key of %v is of an unknown kind: %q", nsid, record.Key)
 	}
 	return nil
 }
