@@ -667,10 +667,10 @@ func TestTheConversationIsPrivate(t *testing.T) {
 
 	t.Run("nothing of it is on the public event stream", func(t *testing.T) {
 		events := pdstest.EventsUntil(t, after)
-		// The stream has the other accounts of the network too, so only what is about this one counts.
+		// The stream has everything since the network started, so only what came after the first public record counts.
 		start := bytes.Index(events, []byte(before))
 		is.True(t, start >= 0, "the record from before is missing")
-		expectNoTrace(t, events)
+		expectNoTrace(t, events[max(start, 0):])
 	})
 }
 
