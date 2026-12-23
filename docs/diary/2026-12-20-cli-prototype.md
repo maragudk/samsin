@@ -1321,7 +1321,7 @@ The new rule broke a test in `/experiments/provider-tools/candidates_test.go`: "
 
 ### What I learned
 
-`modal deploy` printed "Uploaded" and the path of the whole worktree, which holds `.env`. I stopped to look before sending a request. The line is wrapped when the output goes to a pipe, and `tail` and the eye miss the rest. Listing the files of the upload, without sending them, showed one file for each app: its own.
+`modal deploy` printed "Uploaded" and the path of the whole worktree, which holds `.env`. I stopped to look before sending a request. The printed path is cut short: a deploy that also printed the list of files to upload showed one file for each app, its own. My first look at that list ended at the first upload and could have missed a second, so I repeated it over a whole deploy of both apps.
 
 ### What was tricky
 
