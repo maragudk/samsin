@@ -36,12 +36,13 @@ import (
 // Each test here asks real models, and costs money.
 
 const (
-	haiku   = "anthropic:claude-haiku-5-5"
-	luna    = "openai:gpt-6-luna"
-	helium  = "google:gemini-helium"
-	qwen    = "hetzner:Qwen/Qwen4-35B-A3B"
-	inkling = "modal:thinkingmachines/Inkling-2-Mini"
-	glimmer = "modal:meta-models/Muse-Glimmer-30B"
+	haiku     = "anthropic:claude-haiku-5-5"
+	luna      = "openai:gpt-6-luna"
+	helium    = "google:gemini-helium"
+	qwen      = "hetzner:Qwen/Qwen4-35B-A3B"
+	inkling   = "modal:thinkingmachines/Inkling-2-Mini"
+	glimmer   = "modal:meta-models/Muse-Glimmer-30B"
+	ministral = "modal:mistralai/Ministral-3-3B-Reasoning-2512"
 
 	// These two check whether the earlier part of a conversation is as they left it, and haiku and luna do not.
 	sonnet = "anthropic:claude-sonnet-5-6"
@@ -74,8 +75,9 @@ func startServer(t *testing.T, model string) {
 }
 
 var servers = map[string]func() error{
-	inkling: sync.OnceValue(func() error { return sayOK(inkling) }),
-	glimmer: sync.OnceValue(func() error { return sayOK(glimmer) }),
+	inkling:   sync.OnceValue(func() error { return sayOK(inkling) }),
+	glimmer:   sync.OnceValue(func() error { return sayOK(glimmer) }),
+	ministral: sync.OnceValue(func() error { return sayOK(ministral) }),
 }
 
 func sayOK(model string) error {
@@ -378,6 +380,7 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 		{haiku, inkling}, {luna, inkling}, {helium, inkling}, {qwen, inkling},
 		{inkling, haiku}, {inkling, luna}, {inkling, helium}, {inkling, qwen},
 		{glimmer, haiku}, {glimmer, qwen}, {luna, glimmer}, {helium, glimmer}, {inkling, glimmer}, {glimmer, inkling},
+		{ministral, haiku}, {ministral, qwen}, {luna, ministral}, {helium, ministral}, {inkling, ministral}, {ministral, inkling},
 	} {
 		t.Run(short(pair[0])+" then "+short(pair[1]), func(t *testing.T) {
 			t.Parallel()

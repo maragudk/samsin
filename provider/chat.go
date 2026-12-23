@@ -30,16 +30,38 @@ func openHetzner(ctx context.Context, m *Model) error {
 
 // openModal for the Chat Completions API of a server of our own, at the address.
 func openModal(m *Model, address string) error {
-	openChat(m, address+"/v1/", chatFormat{
+	var format chatFormat
+	switch m.info.Name {
+	case "meta-models/Muse-Glimmer-30B":
 		// Its chat template leaves out the text of a message that has calls.
-		textApart: m.info.Name == "meta-models/Muse-Glimmer-30B",
-	})
+		format.textApart = true
+	case "mistralai/Ministral-3-3B-Reasoning-2512":
+		format.system = ministral3System
+		m.settings.effort = false
+	}
+	openChat(m, address+"/v1/", format)
 	m.starts = true
 	return nil
 }
 
+// ministral3System is the content of the system message in SYSTEM_PROMPT.txt, which Mistral publishes with the weights of
+// Ministral 3 Reasoning. The model thinks only if it is told to, and there is no setting for it. The thought is not one the
+// model had, but shows it the form.
+var ministral3System = arr(
+	obj(member{"type", str("text")}, member{"text", str("# HOW YOU SHOULD THINK AND ANSWER\n\n" +
+		"First draft your thinking process (inner monologue) until you arrive at a response. " +
+		"Format your response using Markdown, and use LaTeX for any mathematical equations. " +
+		"Write both your thoughts and the response in the same language as the input.\n\n" +
+		"Your thinking process must follow the template below:")}),
+	obj(member{"type", str("thinking")}, member{"thinking", str("Your thoughts or/and draft, like working through an exercise on scratch paper. " +
+		"Be as casual and as long as you want until you are confident to generate the response to the user.")}),
+	obj(member{"type", str("text")}, member{"text", str("Here, provide a self-contained response.")}),
+)
+
 // chatFormat is what differs between servers that take Chat Completions.
 type chatFormat struct {
+	// system is the content of the system message that the model needs in order to think, if it needs one.
+	system raw
 	// textApart puts a text that comes before a call in a message of its own.
 	textApart bool
 }
@@ -56,6 +78,9 @@ func openChat(m *Model, base string, format chatFormat) {
 // one text, and then calls, so parts in another order start another message.
 func (f chatFormat) build(name string, req llm.Request, s settings) (raw, error) {
 	var messages []raw
+	if f.system != "" {
+		messages = append(messages, obj(member{"role", str("system")}, member{"content", f.system}))
+	}
 	for _, m := range withFilesByPerson(req.Messages) {
 		switch m.Role {
 		case llm.RolePerson:

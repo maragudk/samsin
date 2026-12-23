@@ -63,6 +63,24 @@ func TestChat(t *testing.T) {
 		}
 	})
 
+	t.Run("starts with the system message that Ministral 3 needs in order to think, and sends no other model one", func(t *testing.T) {
+		for name, want := range map[string]string{
+			"modal:mistralai/Ministral-3-3B-Reasoning-2512": `[{"role":"system","content":[` +
+				`{"type":"text","text":"# HOW YOU SHOULD THINK AND ANSWER\n\nFirst draft your thinking process`,
+			"modal:google/gemma-4-12B-it": `[{"role":"user",`,
+		} {
+			w := &wire{responses: []response{ok(chatHello)}}
+			m := open(t, w, name)
+			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{{Key: "1", Kind: llm.Message, ByPerson: true, Clear: text("Tea?")}}, nil))
+			is.NotError(t, err)
+			_, messages, _ := strings.Cut(w.bodies[0], `"messages":`)
+			is.True(t, strings.HasPrefix(messages, want), w.bodies[0])
+			// It refuses every effort, so it is asked without one from the start.
+			is.Equal(t, strings.Contains(name, "gemma"), strings.Contains(w.bodies[0], `"reasoning_effort":`), w.bodies[0])
+			is.True(t, strings.HasSuffix(messages, `{"role":"user","content":[{"type":"text","text":"Tea?"}]}]}`), w.bodies[0])
+		}
+	})
+
 	t.Run("gives the pieces of an answer, byte for byte", func(t *testing.T) {
 		pieces, err := answers(t, kettle, `{"choices":[{"finish_reason":"tool_calls","message":{
 			"role":"assistant","refusal":null,"annotations":[],"reasoning":" Hm.\n","content":" \u00e9\n",

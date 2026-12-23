@@ -106,7 +106,7 @@ Ministral 3 Instruct, Kimi Linear, Aion, and Jamba2. An answer is text and calls
 
 - **Why it matters.** The spec lets an app send a provider all its reasoning or none. Here "none" fails when tools are on offer.
 - A conversation that began with Claude, GPT, or Gemini has no plain reasoning to send. Whether DeepSeek takes such turns, or takes them with an empty `reasoning_content`, is **Unknown**. This is the most useful thing to test.
-- The refusal is the API's. The published encoder does not require reasoning, so other hosts are **Likely** to accept its absence.
+- The refusal is the API's. The published encoder does not require reasoning, so other hosts are **Likely** to accept its absence. Running the encoder showed the same, see [Tried](#tried).
 - Offering tools or not changes whether earlier thoughts are in the prompt, so it changes the cache too.
 
 ### New: gpt-oss, channels with their own code in vLLM
@@ -124,8 +124,8 @@ vLLM does not use this model's template. **Verified** in the source of 0.35.0; n
 ### New: Mistral, thoughts as chunks and a rule on IDs
 
 - **At Mistral's own API** `content` is a plain string without reasoning, and with it a list of `thinking` and `text` chunks. **Verified** in its documentation, which says to send the whole message back. An app needs a second way to read and build an answer. The records can hold it: a chunk becomes a thought or a message.
-- **IDs.** Mistral's published library accepts only nine letters and digits for tokenizers before version 13, and any non-empty ID after. The current models use 13 and 15. vLLM still cuts longer IDs to their last nine characters. IDs are not in the prompt for these versions, so this should do no harm (**Likely**). Whether Mistral's API takes a 13-character ID is **Unknown**.
-- **Ministral 3 Reasoning** has its instruction to think in a file, `SYSTEM_PROMPT.txt`, which the app is expected to send. With samsin's own system prompt it may not think (**Likely**).
+- **IDs.** Mistral's published library accepts only nine letters and digits for tokenizers before version 13, and any non-empty ID after. The current models use 13 and 15. vLLM still cuts longer IDs to their last nine characters. IDs are not in the prompt for these versions, and it did no harm when tried (**Verified** for Ministral 3, see [Tried](#tried)). Whether Mistral's API takes a 13-character ID is **Unknown**.
+- **Ministral 3 Reasoning** has its instruction to think in a file, `SYSTEM_PROMPT.txt`, which the app is expected to send. Without it, or with another system message, it did not think (**Verified**, see [Tried](#tried)). Its chat template puts the instruction in when there is no system message, but Mistral's own tokenizer, which vLLM is told to use, does not.
 
 ### New: text beside a call is dropped, and citations
 
@@ -213,7 +213,7 @@ These are options, not a decision. The first four each show something nothing te
 **D. Mistral 5 Nano at Mistral's API.** Thoughts as chunks in `content` (**Likely** for this model: the documentation's examples use Mistral Large 4).
 - *It would show:* whether a 13-character ID is accepted, and that chunks can be stored and rebuilt.
 - *Against:* it is a preview, a week old. Mistral Large 4 is the settled choice at seven times the price, still small for a test. It needs a new account.
-- *Alternative:* Ministral 3 Reasoning on an L40S runs on Modal's credits, but vLLM hides both the chunks and the ID rule.
+- *Alternative:* Ministral 3 Reasoning on an L40S runs on Modal's credits, but vLLM hides the chunks, and most of the ID rule.
 
 **E. Text beside a call dropped: Glimmer 1.0 or North Mini Code.** One is enough.
 - *Muse Glimmer 1.0, on an A100.* It adds the format in which every message has a recipient, which leads to Glimmer 1.5, and represents Meta.
@@ -226,7 +226,7 @@ These are options, not a decision. The first four each show something nothing te
 
 ## Tried
 
-From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSeek (B), and Mistral (D). **Verified** here means measured on 2026-12-23 against the running model, with the number of runs. The requests were made as samsin makes them: from stored parts, with record keys as call IDs, and without a system prompt.
+From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSeek (B), and Mistral (D). He then preferred models on our own servers to new accounts at DeepSeek and Mistral. **Verified** here means measured on 2026-12-23 against the running model, with the number of runs. The requests were made as samsin makes them: from stored parts, with record keys as call IDs, and without a system prompt.
 
 ### Muse Glimmer 1.0 on our own vLLM
 
@@ -270,6 +270,66 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 - **A thought with nothing after it gets an empty answer behind it in the prompt. Verified** in the rendered prompt. It would take an answer that is only a thought.
 
 **Images and cut-off answers.** An image from the person was seen in 3 of 3 answers. A cut-off answer ends with `length`, with the thought in its own field, 3 of 3.
+
+### Ministral 3 3B Reasoning on our own vLLM
+
+`mistralai/Ministral-3-3B-Reasoning-2512`, Apache 2.0, 7.7 GB unquantized, on vLLM 0.35.0 with an L40S and Mistral's own tokenizer. In the prototype it is `modal:mistralai/Ministral-3-3B-Reasoning-2512`. It is the smallest Mistral model that calls tools and thinks.
+
+**It differs in one way that matters: it thinks only if a system message tells it to.** The records hold everything as they are. One rule for building a request was added. The other expected difference, the IDs, does no harm.
+
+**The system message**
+
+- **Without one it does not think. Verified**: 0 of 12 answers had a thought, with and without tools. With "You are helpful." it was 0 of 12 too.
+- **With the one that Mistral publishes beside the weights it does. Verified**: 12 of 12, with the example thought sent as a chunk of type `thinking`. As plain text with `[THINK]` in it, 11 of 12.
+- **There is no setting for it.** Every `reasoning_effort`, `none` too, is refused with a 400. **Verified**, once for each of four values, and in each of the prototype's first requests.
+- Samsin now sends Mistral's message to this model, word for word, in every request. An app that sent another one, or none, would get no thoughts and lose the whole cache: 0 tokens read of about 1,690, 3 of 3.
+
+**Calls and IDs**
+
+- **vLLM cuts an ID to its last nine characters, and the result still belongs to its call. Verified**: two results sent in the wrong order were put in the order of their calls in the prompt.
+- **The model sees no ID. Verified** in the rendered prompt. Other IDs give the same prompt and the same cache read, 3 of 3.
+- **Two calls whose IDs end in the same nine characters are refused. Verified**, once: 400, "Duplicate tool call id". Record keys cannot do that within one answer. They are times in microseconds, and the last nine characters come round again only after about nine and a half hours. An ID made by adding an ending to a shared start is safe too. One made by adding a start to a shared ending is not.
+- **A message by the assistant between a call and its result is refused. Verified**, twice: 400, "Not the same number of function calls and responses". Samsin would send that if a model said something after a call in the same answer. No model has done so in our runs.
+- **Two calls in one answer work. Verified**: 16 of 24 when asked for two at once. In 7 it made none, and in 1 it made one.
+- **String arguments stay strings. Verified**: eleven values that look like something else, 3 runs each. In 25 of the 33 answers there was a call, and never did a string become a number, a boolean, or an object. The model often copied more or less than the value, which is the model.
+
+**Text, reasoning, and the cache**
+
+- **A thought comes back in a field of its own, `reasoning`, as from the other models on vLLM. Verified.** The chunks of Mistral's own API are not seen.
+- **All earlier thoughts are in the prompt**, those of finished turns too, and a text beside a call. **Verified** in the rendered prompt. A text and a call sent as two messages give the same prompt as one.
+- **Another model's thought is used as its own. Verified**: a code named only in a made-up thought was given in 24 of 24 answers.
+- **Reasoning left out, or empty, is not refused. Verified**, 3 of 3 in each of eight cases: left out or empty, in the middle of a turn or after it, with or without tools. In the middle of a turn the answers were right in 18 of 18, with it and without.
+- **A follow-up reads the last answer too, and not only the last prompt. Verified**, 8 of 8: the answer sent back gave exactly the tokens that the model had written. Glimmer's did not.
+- **What breaks the cache at the start**: tools in another order, and another system message. **Verified**, 3 runs each. Without the earlier reasoning it is read up to the first thought. There is no date in the prompt.
+- **A cut-off answer** ends with `length`, with the thought in its own field, 3 of 3. **An image** from the person was seen: red in 3 of 3, but a plain green image was never called green, 0 of 3. In the prototype's tests with a picture of a harbour it was right every time.
+
+**In the prototype's tests the format holds, and the model is too small. Verified**, three runs against the same five models as the others, after the last change to the client:
+
+| Check | Passed |
+|---|---|
+| Another model goes on, and the first one after it: ten pairs | 22 of 30, each pair at least once |
+| Another model sees the image: six pairs | 18 of 18 |
+| The same requests after a restart | 1 of 3 |
+| A text beside a call is seen, by asking for it | 0 of 3 |
+
+In 4 of the 8 failures of the first check the calculator was not given the right numbers, or was not called. In the other 4 the model did not give what was asked from the conversation. The restart check failed because the model made too few calls to check. The text beside the call is in the prompt, but the model found it in only 11 of 24 answers when it was asked more often, and in 16 of 24 when the text was sent as a message of its own. No failure came from the records or from the form of a request. When the model did its part, all checks passed: the IDs, the same start of the conversation byte for byte, and the cache. The larger Ministral 3 models with 8B and 14B have the same format, and fit on the same GPU.
+
+### DeepSeek V4.1 Flash 1214: open, and too large for one GPU
+
+- **Its weights are published**, as `deepseek-ai/DeepSeek-V4.1-Flash-1214`, under the MIT license and without a form. **Verified.**
+- **They are 510 GB. Verified.** No single GPU at Modal holds them. vLLM 0.35.0 can run it, and can keep 183 GiB of tables in the machine's own memory. Its recipe then asks for two B200, or four H200. That is about 15 or 20 US dollars an hour for the GPUs, against 2 for an L40S.
+- **The model was not run. Its prompt was.** vLLM's copy of DeepSeek's published encoder was run on a made-up conversation with one call. **Verified**, and it gives the same result every time:
+  - With tools, a turn without reasoning and one with an empty `reasoning_content` give the same prompt, `<think></think>`. Nothing is refused.
+  - With tools, all earlier reasoning is in the prompt. Without tools, none of it is, so sending it makes no difference.
+  - Call IDs are not in the prompt, and a text beside a call is.
+- So on vLLM a conversation begun with another model should go on without its reasoning (**Likely**: the encoder takes it, and how the model behaves was not seen). A server of ours cannot show whether DeepSeek's own API refuses it.
+
+### Not tried: the providers' own APIs
+
+Nothing was sent to DeepSeek's or Mistral's API, since there is no account at either. What this note says about them is from their documentation, and stays unverified:
+
+- **DeepSeek**: that a request with tools gets a 400 without the earlier `reasoning_content`, and whether an empty one, or a conversation begun at another provider, is taken.
+- **Mistral**: that thoughts come as chunks in `content`. Its API description also has an optional `signature` on a thought, "to replay some reasoning blocks across turns", which would be opaque data in the spec's sense. Whether a 13-character ID is taken is unknown.
 
 ## Unknown
 
