@@ -1313,7 +1313,7 @@ Both rules can be checked from the part alone. A message or a thought without a 
 
 Writing the tests first: the four cases that must be rejected failed, and the cases that must be accepted passed. With the rule on persons switched off, its two cases failed. With tool calls taken out of the other rule, the case of the call failed, and with results taken out, the case of the result. With that rule stretched to every part, the examples and 13 other cases failed.
 
-Both servers answered "Carrots", after 80 seconds for Gemma and 150 for Inkling, starts included. No container was running two and a half minutes later. It cost 0.26 US dollars.
+Both servers answered "Carrots", after 80 seconds for Gemma and 150 for Inkling, starts included. No container was running two and a half minutes later. It cost 0.27 US dollars.
 
 ### What didn't work
 
