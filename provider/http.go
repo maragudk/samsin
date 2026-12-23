@@ -1,0 +1,115 @@
+package provider
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// apiError is a provider's answer that a request failed.
+type apiError struct {
+	status  int
+	message string
+}
+
+func (e *apiError) Error() string {
+	return fmt.Sprintf("the provider answered with status %v: %v", e.status, e.message)
+}
+
+// post the body, and return the response if its status is 200. A request that failed for a passing reason is sent again.
+func (m *Model) post(ctx context.Context, body []byte) ([]byte, error) {
+	start := time.Now()
+	const attempts = 4
+	for attempt := 1; ; attempt++ {
+		res, err := m.do(ctx, http.MethodPost, m.url, body)
+		if err == nil {
+			return res, nil
+		}
+		failed, ok := err.(*apiError)
+		if !ok {
+			return nil, err
+		}
+		wait := time.Duration(attempt*attempt) * 2 * time.Second
+		switch {
+		case m.starts && failed.status == http.StatusServiceUnavailable:
+			if time.Since(start) > 10*time.Minute {
+				return nil, err
+			}
+			if attempt == 1 {
+				m.log.Info("The server is starting, which takes a few minutes")
+			}
+			// It is no failure, so it is asked until it has started.
+			wait = 3 * time.Second
+		case failed.status != http.StatusTooManyRequests && failed.status < 500 || attempt >= attempts:
+			return nil, err
+		default:
+			m.log.Info("The provider is busy, trying again", "status", failed.status)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+// do one request, and return the response if its status is 200. The error is an [apiError] if there was a response.
+func (m *Model) do(ctx context.Context, method, url string, body []byte) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("error making the request: %w", err)
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	m.authorize(req.Header, m.key)
+	res, err := m.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("error reaching %v: %w", m.info.Provider, err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		return nil, fmt.Errorf("error reading the answer of %v: %w", m.info.Provider, err)
+	}
+
+	switch res.StatusCode {
+	case http.StatusOK:
+		return b, nil
+	case http.StatusUnauthorized, http.StatusForbidden:
+		// The response is left out, since it can quote a part of the key.
+		return nil, &apiError{status: res.StatusCode, message: "the key is not accepted"}
+	}
+
+	var failure struct {
+		Error struct{ Message string }
+	}
+	message := string(b)
+	if json.Unmarshal(b, &failure) == nil && failure.Error.Message != "" {
+		message = failure.Error.Message
+	}
+	message = strings.Join(strings.Fields(strings.ReplaceAll(message, m.key, "[key]")), " ")
+	if runes := []rune(message); len(runes) > 500 {
+		message = string(runes[:500]) + "…"
+	}
+	return nil, &apiError{status: res.StatusCode, message: message}
+}
+
+// lookUp what the provider says about something, as JSON.
+func (m *Model) lookUp(ctx context.Context, url string, into any) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	b, err := m.do(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return fmt.Errorf("error looking up %v: %w", m.info.Name, err)
+	}
+	if err := json.Unmarshal(b, into); err != nil {
+		return fmt.Errorf("error looking up %v: %w", m.info.Name, err)
+	}
+	return nil
+}

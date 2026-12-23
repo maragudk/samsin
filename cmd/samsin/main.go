@@ -8,7 +8,14 @@
 //	SAMSIN_HANDLE    the account's handle
 //	SAMSIN_PASSWORD  the account's password, not an app password, since those cannot reach a Space
 //
-// The models are scripted stand-ins.
+// A model is named as provider:name, such as anthropic:claude-haiku-5-5, with any name that the provider knows. The keys
+// are given in the environment:
+//
+//	ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_API_KEY, HETZNER_API_KEY
+//	MODAL_SAMSIN_TOKEN  the token for our own servers at Modal
+//	MODAL_<MODEL>_URL   the address of each of them
+//
+// Two scripted stand-ins, local:clockwork-7b and standin:pendulum-2b, need no key.
 package main
 
 import (
@@ -22,6 +29,7 @@ import (
 
 	"maragu.dev/samsin/chat"
 	"maragu.dev/samsin/llm"
+	"maragu.dev/samsin/provider"
 	"maragu.dev/samsin/space"
 	"maragu.dev/samsin/standin"
 	"maragu.dev/samsin/tool"
@@ -40,10 +48,10 @@ func run(ctx context.Context) error {
 	password := flag.String("password", "", "password of the account. Default: $SAMSIN_PASSWORD, which other users of the machine cannot see")
 	assistant := flag.String("assistant", "", "name of the assistant to talk to, which is made if there is none. Default: the only one, or asked for")
 	person := flag.String("person", "", "what a new assistant calls you. Default: asked for")
-	model := flag.String("model", "", "name of the model to start with. Default: the one that answered last, or the first")
+	model := flag.String("model", "", "model to start with, as provider:name, from anthropic, openai, google, hetzner, or modal. Default: the one that answered last, or a scripted stand-in")
 	script := flag.String("script", "", "file with a script for the stand-in models. Default: one for trying things out")
-	modelLog := flag.String("model-log", "", "file to add each request to a model to, exactly as sent, one on each line. It is never read")
-	debug := flag.Bool("debug", false, "log each request to the PDS and to the model, without credentials")
+	modelLog := flag.String("model-log", "", "file to add each request for an answer to, exactly as sent to the model, one on each line. It is never read")
+	debug := flag.Bool("debug", false, "log each request to the PDS, what the stand-ins are sent, and how many tokens each request to another model took. Never credentials")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		return fmt.Errorf("unknown argument %q", flag.Arg(0))
@@ -62,25 +70,24 @@ func run(ctx context.Context) error {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
-	sent := func(body []byte) {
-		log.Debug("Request to the model", "body", string(body))
-	}
+	sent := func([]byte) {}
 	if *modelLog != "" {
 		f, err := os.OpenFile(*modelLog, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 		if err != nil {
 			return fmt.Errorf("error opening the model log: %w", err)
 		}
 		defer func() { _ = f.Close() }()
-		logOnly := sent
 		sent = func(body []byte) {
-			logOnly(body)
 			if _, err := f.Write(append(body[:len(body):len(body)], '\n')); err != nil {
 				log.Error("Error writing to the model log", "error", err)
 			}
 		}
 	}
 
-	models, err := standIns(*script, sent)
+	models, err := standIns(*script, func(body []byte) {
+		log.Debug("Request to the model", "body", string(body))
+		sent(body)
+	})
 	if err != nil {
 		return err
 	}
@@ -91,8 +98,15 @@ func run(ctx context.Context) error {
 	}
 
 	return chat.Run(ctx, chat.Options{
-		Account:   account,
-		Models:    models,
+		Account: account,
+		Models:  models,
+		FindModel: func(ctx context.Context, providerName, name string) (llm.Model, error) {
+			m, err := provider.Open(ctx, provider.Options{Provider: providerName, Name: name, Environ: os.Environ(), Sent: sent, Log: log})
+			if err != nil {
+				return nil, err
+			}
+			return m, nil
+		},
 		Tools:     tool.All(),
 		Assistant: *assistant,
 		Person:    *person,

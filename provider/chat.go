@@ -1,0 +1,208 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+
+	"maragu.dev/samsin/llm"
+)
+
+// openHetzner for the Chat Completions API of Hetzner.
+func openHetzner(ctx context.Context, m *Model) error {
+	const base = "https://inference.hetzner.com/v1/"
+	openChat(m, base)
+
+	var res struct{ Data []struct{ ID string } }
+	if err := m.lookUp(ctx, base+"models", &res); err != nil {
+		return err
+	}
+	var names []string
+	for _, model := range res.Data {
+		if model.ID == m.info.Name {
+			return nil
+		}
+		names = append(names, model.ID)
+	}
+	return fmt.Errorf("hetzner has no model %v. It has %v", m.info.Name, names)
+}
+
+// openModal for the Chat Completions API of a server of our own, at the address.
+func openModal(m *Model, address string) error {
+	openChat(m, address+"/v1/")
+	m.starts = true
+	return nil
+}
+
+func openChat(m *Model, base string) {
+	m.url = base + "chat/completions"
+	m.authorize = bearer
+	m.build, m.parse = buildChat, parseChat
+	m.images = []string{"image/jpeg", "image/png", "image/gif", "image/webp"}
+	m.askImages = true
+}
+
+// buildChat puts the assistant's parts in as few messages as they fit in. A message holds at most one thought, then at most
+// one text, and then calls, so parts in another order start another message.
+func buildChat(name string, req llm.Request, s settings) (raw, error) {
+	var messages []raw
+	for _, m := range withFilesByPerson(req.Messages) {
+		switch m.Role {
+		case llm.RolePerson:
+			var contents []raw
+			for _, p := range m.Parts {
+				switch {
+				case p.Clear == nil:
+				case p.Clear.File != nil:
+					contents = append(contents, obj(member{"type", str("image_url")}, member{"image_url", obj(member{"url", dataURL(p.Clear.File)})}))
+				default:
+					contents = append(contents, obj(member{"type", str("text")}, member{"text", str(p.Clear.Text)}))
+				}
+			}
+			if len(contents) > 0 {
+				messages = append(messages, obj(member{"role", str("user")}, member{"content", arr(contents...)}))
+			}
+
+		case llm.RoleTools:
+			for _, p := range m.Parts {
+				if err := checkResult(p); err != nil {
+					return "", err
+				}
+				messages = append(messages, obj(member{"role", str("tool")}, member{"tool_call_id", str(p.Call)}, member{"content", str(clearText(p))}))
+			}
+
+		case llm.RoleAssistant:
+			var thought, text raw
+			var calls []raw
+			flush := func() {
+				if thought == "" && text == "" && len(calls) == 0 {
+					return
+				}
+				var list raw
+				if len(calls) > 0 {
+					list = arr(calls...)
+				}
+				messages = append(messages, obj(member{"role", str("assistant")}, member{"reasoning", thought}, member{"content", text}, member{"tool_calls", list}))
+				thought, text, calls = "", "", nil
+			}
+			for _, p := range m.Parts {
+				switch p.Kind {
+				case llm.Thought:
+					if p.Clear == nil {
+						continue
+					}
+					flush()
+					thought = str(p.Clear.Text)
+				case llm.Message:
+					if p.Clear == nil {
+						continue
+					}
+					if text != "" || len(calls) > 0 {
+						flush()
+					}
+					text = str(p.Clear.Text)
+				case llm.ToolCall:
+					calls = append(calls, obj(member{"id", str(p.Key)}, member{"type", str("function")}, member{"function", obj(member{"name", str(p.Tool)}, member{"arguments", str(string(argsObject(clearText(p))))})}))
+				}
+			}
+			flush()
+		}
+	}
+
+	var tools, limit, effort raw
+	if len(req.Tools) > 0 {
+		var list []raw
+		for _, t := range req.Tools {
+			list = append(list, obj(member{"type", str("function")}, member{"function", obj(member{"name", str(t.Name)}, member{"description", optional(t.Description)}, member{"parameters", raw(t.Schema)})}))
+		}
+		tools = arr(list...)
+	}
+	if s.limit {
+		limit = num(maxOutput)
+	}
+	if s.effort {
+		// Not every one of these models knows a medium effort.
+		effort = str("low")
+	}
+	return obj(
+		member{"model", str(name)},
+		member{"max_tokens", limit},
+		member{"reasoning_effort", effort},
+		member{"tools", tools},
+		member{"messages", arr(messages...)},
+	), nil
+}
+
+func parseChat(body []byte) (answer, error) {
+	var res struct {
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+			Message      json.RawMessage
+		}
+		Usage struct {
+			Input       int `json:"prompt_tokens"`
+			InputDetail struct {
+				Read  int `json:"cached_tokens"`
+				Write int `json:"created_cache_tokens"`
+			} `json:"prompt_tokens_details"`
+			Output int `json:"completion_tokens"`
+		}
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return answer{}, fmt.Errorf("error reading the answer: %w", err)
+	}
+	a := answer{usage: usage{
+		input: res.Usage.Input, cached: res.Usage.InputDetail.Read, written: res.Usage.InputDetail.Write, output: res.Usage.Output,
+	}}
+	if len(res.Choices) != 1 {
+		return a, fmt.Errorf("the provider gave %v answers, and I asked for one", len(res.Choices))
+	}
+
+	choice := res.Choices[0]
+	switch choice.FinishReason {
+	case "stop", "tool_calls":
+	case "length":
+		// What there is of the answer may be a thought that has come back as text.
+		return a, llm.ErrCutOff
+	case "content_filter":
+		return a, &llm.RefusedError{Reason: "a content filter stopped the answer"}
+	default:
+		return a, fmt.Errorf("the answer ended in a way I do not know, %q", choice.FinishReason)
+	}
+
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(choice.Message, &members); err != nil {
+		return a, fmt.Errorf("error reading the answer: %w", err)
+	}
+	for name, value := range members {
+		if !slices.Contains([]string{"role", "content", "reasoning", "tool_calls", "refusal"}, name) && string(value) != "null" && string(value) != "[]" {
+			return a, errUnknownContent(name)
+		}
+	}
+	var message struct {
+		Content, Reasoning, Refusal string
+		Calls                       []struct {
+			Type     string
+			Function struct{ Name, Arguments string }
+		} `json:"tool_calls"`
+	}
+	if err := json.Unmarshal(choice.Message, &message); err != nil {
+		return a, fmt.Errorf("error reading the answer: %w", err)
+	}
+	if message.Reasoning != "" {
+		a.pieces = append(a.pieces, llm.Piece{Kind: llm.Thought, Clear: &llm.Content{Text: message.Reasoning}})
+	}
+	for _, text := range []string{message.Content, message.Refusal} {
+		if text != "" {
+			a.pieces = append(a.pieces, llm.Piece{Kind: llm.Message, Clear: &llm.Content{Text: text}})
+		}
+	}
+	for _, call := range message.Calls {
+		if call.Type != "function" {
+			return a, errUnknownContent(call.Type)
+		}
+		a.pieces = append(a.pieces, llm.Piece{Kind: llm.ToolCall, Tool: call.Function.Name, Clear: &llm.Content{Text: call.Function.Arguments}})
+	}
+	return a, nil
+}
