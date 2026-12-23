@@ -199,12 +199,14 @@ func TestCandidates(t *testing.T) {
 		body = []byte(strings.Replace(string(body), "made-up-thoughtsignature-2", long, 1))
 		r, err := parseGoogle(body)
 		is.NotError(t, err)
+		offered, err := app("gemini-helium", toolSearch, newScenario(toolSearch, "MADEUPNONCE1", 1, false))
+		is.NotError(t, err)
 
 		for _, name := range []string{"plain", "kinds", "item"} {
 			conv, err := newConversation(t.TempDir(), candidates[name], "candidates")
 			is.NotError(t, err)
 			is.NotError(t, conv.say("Hello."))
-			is.NotError(t, conv.offered(google, []function{readPage}, nil, ""))
+			is.NotError(t, conv.offered(google, []function{readPage}, offered.BuiltIn, declared(google, offer{Functions: []function{readPage}}, offered)))
 			_, err = conv.answer("gemini-helium", r.Items)
 			is.NotError(t, err)
 			pieces, err := conv.pieces()
