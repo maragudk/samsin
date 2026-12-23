@@ -64,7 +64,7 @@ A request carries the ID, a dot, and the secret:
 Authorization: Bearer <token ID>.<secret>
 ```
 
-The caching experiments and the prototype read the token and the addresses from `.env` in the repository root, which git ignores:
+The caching experiments and `make test-live` read the token and the addresses from `.env` in the repository root, which git ignores. The program itself takes them from the environment:
 
 ```
 MODAL_SAMSIN_TOKEN=<token ID>.<secret>
@@ -84,7 +84,7 @@ To a request with no token, or a wrong one, the proxy itself answers 401, `{"err
 
 A server scales to zero. Some time after the last request came in, its container stops, and the next request starts a new one. There is one container at most. Add no setting that keeps one warm for good.
 
-That time is `scaledown_window`: two minutes for the two Gemma servers, and ten for Inkling 2 Mini, Muse Glimmer 1.0, and Ministral 3, which are for the tests with real models and have to stay warm through a run. The ten idle minutes cost about 0.35 US dollars each time.
+That time is `scaledown_window`: two minutes for the two Gemma servers, and ten for Inkling 2 Mini, Muse Glimmer 1.0, and Ministral 3, which are for the tests with real models and have to stay warm through a run. The ten idle minutes cost about 0.35 US dollars each time on an L40S, and about 0.45 on the A100 that Muse Glimmer 1.0 has.
 
 A start took 76 to 138 seconds for Gemma 4 12B and Inkling 2 Mini, and 96 to 219 seconds for Gemma 4 26B A4B.
 

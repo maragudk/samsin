@@ -63,6 +63,25 @@ func TestChat(t *testing.T) {
 		}
 	})
 
+	t.Run("puts what was said after a call before it, for a model that refuses it between the call and its result", func(t *testing.T) {
+		said, called := `{"role":"assistant","content":"2"`, `"tool_calls":[{"id":"1","type":"function","function":{"name":"boil","arguments":"{}"}}]}`
+		for name, want := range map[string]string{
+			"modal:deepseek-ai/DeepSeek-V4.1-Flash-1214":     said + "," + called,
+			"modal:mistralai/Ministral-3-14B-Reasoning-2512": said + "," + called,
+			"modal:google/gemma-4-12B-it":                    `{"role":"assistant",` + called + "," + said + "}",
+		} {
+			w := &wire{responses: []response{ok(chatHello)}}
+			m := open(t, w, name)
+			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
+				{Key: "1", Kind: llm.ToolCall, Model: m.Info(), Tool: "boil", Clear: text("{}")},
+				{Key: "2", Kind: llm.Message, Model: m.Info(), Clear: text("2")},
+				{Key: "3", Kind: llm.ToolResult, Model: m.Info(), Tool: "boil", Call: "1", Clear: text("Hot.")},
+			}, nil))
+			is.NotError(t, err)
+			is.True(t, strings.HasSuffix(w.bodies[0], want+`,{"role":"tool","tool_call_id":"1","content":"Hot."}]}`), w.bodies[0])
+		}
+	})
+
 	t.Run("has thoughts under another name for DeepSeek at Modal, which ignores them under the usual one", func(t *testing.T) {
 		w := &wire{responses: []response{ok(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Yes.","reasoning_content":"Hm."}}]}`)}}
 		m := open(t, w, "modal:deepseek-ai/DeepSeek-V4.1-Flash-1214")
@@ -77,7 +96,12 @@ func TestChat(t *testing.T) {
 	t.Run("starts with the system message that Ministral 3 needs in order to think, and sends no other model one", func(t *testing.T) {
 		for name, want := range map[string]string{
 			"modal:mistralai/Ministral-3-14B-Reasoning-2512": `[{"role":"system","content":[` +
-				`{"type":"text","text":"# HOW YOU SHOULD THINK AND ANSWER\n\nFirst draft your thinking process`,
+				`{"type":"text","text":"# HOW YOU SHOULD THINK AND ANSWER\n\nFirst draft your thinking process (inner monologue) until you arrive at a response. ` +
+				`Format your response using Markdown, and use LaTeX for any mathematical equations. Write both your thoughts and the response in the same language as the input.` +
+				`\n\nYour thinking process must follow the template below:"},` +
+				`{"type":"thinking","thinking":"Your thoughts or/and draft, like working through an exercise on scratch paper. ` +
+				`Be as casual and as long as you want until you are confident to generate the response to the user."},` +
+				`{"type":"text","text":"Here, provide a self-contained response."}]},{"role":"user",`,
 			"modal:google/gemma-4-12B-it": `[{"role":"user",`,
 		} {
 			w := &wire{responses: []response{ok(chatHello)}}
@@ -86,9 +110,21 @@ func TestChat(t *testing.T) {
 			is.NotError(t, err)
 			_, messages, _ := strings.Cut(w.bodies[0], `"messages":`)
 			is.True(t, strings.HasPrefix(messages, want), w.bodies[0])
-			// It refuses every effort, so it is asked without one from the start.
-			is.Equal(t, strings.Contains(name, "gemma"), strings.Contains(w.bodies[0], `"reasoning_effort":`), w.bodies[0])
 			is.True(t, strings.HasSuffix(messages, `{"role":"user","content":[{"type":"text","text":"Tea?"}]}]}`), w.bodies[0])
+		}
+	})
+
+	t.Run("sends no effort to a model that refuses it or does nothing with it", func(t *testing.T) {
+		for name, want := range map[string]bool{
+			"modal:mistralai/Ministral-3-14B-Reasoning-2512": false,
+			"modal:meta-models/Muse-Glimmer-30B":             false,
+			"modal:google/gemma-4-12B-it":                    true,
+		} {
+			w := &wire{responses: []response{ok(chatHello)}}
+			m := open(t, w, name)
+			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), history(), nil))
+			is.NotError(t, err)
+			is.Equal(t, want, strings.Contains(w.bodies[0], `"reasoning_effort":`), w.bodies[0])
 		}
 	})
 

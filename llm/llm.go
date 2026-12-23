@@ -49,6 +49,8 @@
 //  17. There is no system message, but for a model that thinks only if one tells it to. It is then sent the one that its
 //     maker publishes, word for word, in every request. Like how much to think, this is taken as a setting of the
 //     request, and is not in the records. Ministral 3 needs that. UNDECIDED: this rule is not agreed yet, only tried.
+//  18. A text or a thought that came after a tool call in the same answer goes before the call, for a provider that refuses
+//     anything between the call and its result. Mistral's and DeepSeek's models at Modal need that.
 package llm
 
 import (

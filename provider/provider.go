@@ -45,7 +45,7 @@ type Options struct {
 	// Name is how the provider knows the model.
 	Name string
 	// Environ is the environment, as from [os.Environ]. It has the keys, named ANTHROPIC_API_KEY, OPENAI_API_KEY,
-	// GOOGLE_API_KEY, HETZNER_API_KEY, and MODAL_SAMSIN_TOKEN. It also has the address of each server at Modal, named
+	// GOOGLE_API_KEY, HETZNER_API_KEY, and MODAL_SAMSIN_TOKEN. It also has the address of each model at Modal, named
 	// MODAL_<MODEL>_URL, with words of the model's name.
 	Environ []string
 	// Sent is optional. It is called with the body of each request for an answer, exactly as sent, and once if the request
@@ -57,7 +57,7 @@ type Options struct {
 	Transport http.RoundTripper
 }
 
-// Open a model. The provider is asked whether it has the model, except at Modal, where asking would start the server.
+// Open a model. The provider is asked whether it has the model, except at Modal, where asking could start a server.
 func Open(ctx context.Context, opts Options) (*Model, error) {
 	if opts.Name == "" || strings.ContainsFunc(opts.Name, unicode.IsSpace) {
 		return nil, fmt.Errorf("%q is not the name of a model", opts.Name)
@@ -122,9 +122,7 @@ func getenv(environ []string, name string) string {
 
 // modalAddress of the server for the model. Each address at Modal has one model, and a variable named
 // MODAL_<MODEL>_URL. The variable is the model's if each word of <MODEL> is in the model's name, both without their
-// punctuation. A 1 at the end of a word need not be, since the first version of a model seldom has it in its name: the
-// variable of Muse-Glimmer-30B is MODAL_GLIMMER1_URL. The one with the most letters is taken, so MODAL_GEMMA4_26B_URL goes
-// before MODAL_GEMMA4_URL.
+// punctuation. The one with the most letters is taken, so MODAL_GEMMA4_26B_URL goes before MODAL_GEMMA4_URL.
 func modalAddress(environ []string, model string) (string, error) {
 	letters := func(s string) string {
 		return strings.Map(func(r rune) rune {
@@ -133,6 +131,12 @@ func modalAddress(environ []string, model string) (string, error) {
 			}
 			return -1
 		}, s)
+	}
+
+	fullName := letters(model)
+	if model == "meta-models/Muse-Glimmer-30B" {
+		// This is Muse Glimmer 1.0, whose name leaves out the version. The variable has it: MODAL_GLIMMER1_URL.
+		fullName = letters("meta-models/Muse-Glimmer-1.0-30B")
 	}
 
 	var names []string
@@ -148,7 +152,7 @@ func modalAddress(environ []string, model string) (string, error) {
 		}
 		names = append(names, name)
 		fits := !slices.ContainsFunc(strings.Split(words, "_"), func(word string) bool {
-			return !strings.Contains(letters(model), strings.TrimSuffix(letters(word), "1"))
+			return !strings.Contains(fullName, letters(word))
 		})
 		if fits && len(letters(words)) > len(letters(best)) {
 			best, address = words, value

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"maragu.dev/samsin/llm"
 )
@@ -31,35 +32,37 @@ func openHetzner(ctx context.Context, m *Model) error {
 // openModal for the Chat Completions API of a server of our own, or of a model that Modal hosts, at the address.
 func openModal(m *Model, address string) error {
 	format := chatFormat{reasoning: "reasoning"}
+	m.starts = true
 	switch m.info.Name {
 	case "deepseek-ai/DeepSeek-V4.1-Flash-1214":
-		// Modal hosts this one, not with vLLM. It ignores the usual member without an error.
+		// Modal hosts this one, so there is no server to start. It ignores the usual member without an error.
 		format.reasoning = "reasoning_content"
+		format.callsLast = true
+		m.starts = false
 	case "meta-models/Muse-Glimmer-30B":
-		// Its chat template leaves out the text of a message that has calls.
+		// It is not shown the text of a message that has calls. An effort does nothing.
 		format.textApart = true
+		m.settings.effort = false
 	case "mistralai/Ministral-3-14B-Reasoning-2512":
-		format.system = ministral3System
+		// This is SYSTEM_PROMPT.txt, which Mistral publishes with the weights. The model thinks only if it is told to, and
+		// refuses every effort. The thought is not one the model had, but shows it the form.
+		// UNDECIDED: whether an app sends such a message is not agreed yet, see rule 17 in [llm].
+		format.system = arr(
+			obj(member{"type", str("text")}, member{"text", str("# HOW YOU SHOULD THINK AND ANSWER\n\n" +
+				"First draft your thinking process (inner monologue) until you arrive at a response. " +
+				"Format your response using Markdown, and use LaTeX for any mathematical equations. " +
+				"Write both your thoughts and the response in the same language as the input.\n\n" +
+				"Your thinking process must follow the template below:")}),
+			obj(member{"type", str("thinking")}, member{"thinking", str("Your thoughts or/and draft, like working through an exercise on scratch paper. " +
+				"Be as casual and as long as you want until you are confident to generate the response to the user.")}),
+			obj(member{"type", str("text")}, member{"text", str("Here, provide a self-contained response.")}),
+		)
+		format.callsLast = true
 		m.settings.effort = false
 	}
 	openChat(m, address+"/v1/", format)
-	m.starts = true
 	return nil
 }
-
-// ministral3System is the content of the system message in SYSTEM_PROMPT.txt, which Mistral publishes with the weights of
-// Ministral 3 Reasoning. The model thinks only if it is told to, and there is no setting for it. The thought is not one the
-// model had, but shows it the form. UNDECIDED: whether an app sends such a message is not agreed yet, see rule 17 in [llm].
-var ministral3System = arr(
-	obj(member{"type", str("text")}, member{"text", str("# HOW YOU SHOULD THINK AND ANSWER\n\n" +
-		"First draft your thinking process (inner monologue) until you arrive at a response. " +
-		"Format your response using Markdown, and use LaTeX for any mathematical equations. " +
-		"Write both your thoughts and the response in the same language as the input.\n\n" +
-		"Your thinking process must follow the template below:")}),
-	obj(member{"type", str("thinking")}, member{"thinking", str("Your thoughts or/and draft, like working through an exercise on scratch paper. " +
-		"Be as casual and as long as you want until you are confident to generate the response to the user.")}),
-	obj(member{"type", str("text")}, member{"text", str("Here, provide a self-contained response.")}),
-)
 
 // chatFormat is what differs between servers that take Chat Completions.
 type chatFormat struct {
@@ -69,6 +72,8 @@ type chatFormat struct {
 	system raw
 	// textApart puts a text that comes before a call in a message of its own.
 	textApart bool
+	// callsLast puts what comes after a call before it, since the provider refuses it between the call and its result.
+	callsLast bool
 }
 
 func openChat(m *Model, base string, format chatFormat) {
@@ -80,7 +85,7 @@ func openChat(m *Model, base string, format chatFormat) {
 }
 
 // build puts the assistant's parts in as few messages as they fit in. A message holds at most one thought, then at most
-// one text, and then calls, so parts in another order start another message.
+// one text, and then calls, so parts in another order start another message. With textApart, so does a call after a text.
 func (f chatFormat) build(name string, req llm.Request, s settings) (raw, error) {
 	var messages []raw
 	if f.system != "" {
@@ -125,7 +130,13 @@ func (f chatFormat) build(name string, req llm.Request, s settings) (raw, error)
 				messages = append(messages, obj(member{"role", str("assistant")}, member{f.reasoning, thought}, member{"content", text}, member{"tool_calls", list}))
 				thought, text, calls = "", "", nil
 			}
-			for _, p := range m.Parts {
+			parts := m.Parts
+			if f.callsLast {
+				rank := map[llm.Kind]int{llm.ToolCall: 1}
+				parts = slices.Clone(parts)
+				slices.SortStableFunc(parts, func(a, b llm.Part) int { return rank[a.Kind] - rank[b.Kind] })
+			}
+			for _, p := range parts {
 				switch p.Kind {
 				case llm.Thought:
 					if p.Clear == nil {

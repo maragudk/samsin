@@ -48,7 +48,7 @@ Hetzner has one chat model shape samsin has not run, Bienenelfe 1, and it looks 
 
 ## The six points
 
-The first four rows are the tested models, and the fifth is Muse Glimmer 1.0 from its own note. The other rows are **Verified** from templates, encoders, or cards unless marked. "Kept" and "dropped" are about the thoughts of finished turns. The thoughts of an open turn are kept by every reasoning model in the table.
+The first four rows are models that were tested before this note, and the fifth is Muse Glimmer 1.0 as it was when tried. The other rows are **Verified** from templates, encoders, or cards unless marked. "Kept" and "dropped" are about the thoughts of finished turns. The thoughts of an open turn are kept by every reasoning model in the table, by DeepSeek only when tools are offered.
 
 | Model | Reasoning | Earlier reasoning | Tool calls | The template adds | Inputs | Other |
 |---|---|---|---|---|---|---|
@@ -226,7 +226,7 @@ These are options, not a decision. The first four each show something nothing te
 
 ## Tried
 
-From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSeek (B), and Mistral (D). He then preferred models at Modal to new accounts at DeepSeek and Mistral. **Verified** here means measured on 2026-12-23 against the running model, with the number of runs. The requests were made as samsin makes them: from stored parts, with record keys as call IDs, and without a system prompt.
+From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSeek (B), and Mistral (D). He then preferred models at Modal to new accounts at DeepSeek and Mistral. **Verified** here means measured on 2026-12-23 against the running model, with the number of runs. The requests were made as samsin makes them: from stored parts, with record keys as call IDs. There was no system message, but where one is named.
 
 ### Muse Glimmer 1.0 on our own vLLM
 
@@ -263,7 +263,7 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 **Reasoning**
 
 - **Earlier thoughts are in the prompt, those of finished turns too. Verified** in the rendered prompt.
-- **`reasoning_effort` does nothing. Verified** in the prompt, which said "Reasoning strength: high" all the same. The template reads `reasoning_strength` from `chat_template_kwargs`. The server gives no error.
+- **`reasoning_effort` does nothing. Verified** in the prompt, which said "Reasoning strength: high" all the same. The template reads `reasoning_strength` from `chat_template_kwargs`. The server gives no error. Samsin sends Glimmer no effort.
 - **It can skip its reasoning. Verified**: after a short history without any thought it answered an easy question without thinking in 14 of 17 tries. With a thought in the history it always thought, 16 of 16, and for a puzzle too, 24 of 24. So a conversation begun with Claude or GPT, whose thoughts are left out, can get fewer thoughts from Glimmer.
 - **Another model's thought is used as its own. Verified**: a harbour named only in a made-up thought was given in 5 of 6 answers, and never without the thought, 6 of 6.
 - **Left out in the middle of a turn, nothing is refused. Verified**, and the answer was right in 8 of 8, as it was with its own reasoning and with another model's. Inkling did the same.
@@ -271,11 +271,13 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 
 **Images and cut-off answers.** An image from the person was seen in 3 of 3 answers. A cut-off answer ends with `length`, with the thought in its own field, 3 of 3.
 
+**In the prototype's tests it passed everything. Verified**, three runs: ten pairs, six pairs with an image, and the restart. It is a full member of them.
+
 ### Ministral 3 Reasoning on our own vLLM
 
 Two sizes were tried, both Apache 2.0 and unquantized, on vLLM 0.35.0 with an L40S and Mistral's own tokenizer: `mistralai/Ministral-3-3B-Reasoning-2512`, 7.7 GB, and then `mistralai/Ministral-3-14B-Reasoning-2512`, 28 GB. They share the system message and the format, and the server treats them alike. The server now has the 14B, in the prototype as `modal:mistralai/Ministral-3-14B-Reasoning-2512`. Where two counts are given, the first is the 3B's and the second the 14B's.
 
-**It differs in one way that matters: it thinks only if a system message tells it to.** The records hold everything as they are. One rule for building a request was added. The other expected difference, the IDs, does no harm. **Neither size is reliable enough to be in every live test.**
+**It differs in one way that matters: it thinks only if a system message tells it to.** The records hold everything as they are. Two rules for building a request were added, 17 and 18. The other expected difference, the IDs, does no harm. **Neither size is reliable enough to be in every live test.**
 
 **The system message**
 
@@ -290,7 +292,7 @@ Two sizes were tried, both Apache 2.0 and unquantized, on vLLM 0.35.0 with an L4
 - **vLLM cuts an ID to its last nine characters, and the result still belongs to its call. Verified**: two results sent in the wrong order were put in the order of their calls in the prompt.
 - **The model sees no ID. Verified** in the rendered prompt. Other IDs give the same prompt and the same cache read, 3 of 3.
 - **Two calls whose IDs end in the same nine characters are refused. Verified**, once with each size: 400, "Duplicate tool call id". Record keys cannot do that within one answer. They are times in microseconds, and the last nine characters come round again only after about nine and a half hours.
-- **A message by the assistant between a call and its result is refused. Verified**, twice with each size: 400, "Not the same number of function calls and responses". Samsin would send that if a model said something after a call in the same answer. No model has done so in our runs.
+- **A message by the assistant between a call and its result is refused. Verified**, twice with each size: 400, "Not the same number of function calls and responses". A model can say something after a call in the same answer. Samsin now puts that before the call for this model (rule 18), and the model saw it, 3 of 3.
 - **Two calls in one answer work. Verified**: 21 of 30 and 14 of 30 when asked for two at once. In 8 and 14 it made none, and in 1 and 2 it made one.
 - **String arguments stay strings. Verified**: eleven values that look like something else, 3 runs each. There was a call in 25 and 32 of the 33 answers, and never did a string become a number, a boolean, or an object. The model often copied more or less than the value, which is the model.
 
@@ -324,11 +326,11 @@ So the 14B is only in the live tests that it always passes: an image, a text bes
 
 `deepseek-ai/DeepSeek-V4.1-Flash-1214`. Its weights are published under the MIT license, but they are 510 GB, and no single GPU at Modal holds them. vLLM's recipe asks for two B200 or four H200, about 15 or 20 US dollars an hour. So it was tried at Modal's own hosted endpoint, which is paid per token: 0.25 US dollars per million in, 0.005 cached, and 1.00 out. In the prototype it is `modal:deepseek-ai/DeepSeek-V4.1-Flash-1214`.
 
-**It differs in one way that matters: thoughts have another name, and under the usual one they are ignored without an error.** The records hold everything as they are, and no rule changed. Nothing here refuses a request for missing reasoning.
+**It differs in one way that matters: thoughts have another name, and under the usual one they are ignored without an error.** The records hold everything as they are. Rule 18 was added for it and Ministral 3. Nothing here refuses a request for missing reasoning.
 
 **Reasoning**
 
-- **A thought comes back as `reasoning_content`, and only goes back as `reasoning_content`. Verified**, 3 runs in each of four cases. A long thought sent as `reasoning`, the name that vLLM uses, gave a prompt of 437 tokens, the same as without it. As `reasoning_content` it gave 609. An app that has the name wrong loses every thought and is told nothing. A new live test compares the two sizes for every model that takes thoughts in plain text.
+- **A thought comes back as `reasoning_content`, and only goes back as `reasoning_content`. Verified**, 3 runs in each of four cases. A long thought sent as `reasoning`, the name that vLLM uses, gave a prompt of 437 tokens, the same as without it. As `reasoning_content` it gave 609. An app that has the name wrong loses every thought and is told nothing. A new live test compares the two sizes for Qwen4, Inkling 2 Mini, Glimmer, Ministral 3, and this one.
 - **Earlier reasoning is not required. Verified**: left out, empty, or `null`, with and without tools, in the middle of a turn and after it, 3 of 3 in each of twelve cases. All 36 answers were right.
 - **A conversation begun with another model goes on. Verified**, 15 of 15, after Haiku 5.5, Luna, Helium, Qwen4, and Inkling 2 Mini. The first three have no reasoning that could be sent.
 - **With tools, all earlier reasoning is in the prompt. Without tools, none of it is**, not even in the middle of a turn. **Verified** by the size of the prompt. Samsin always offers tools. An app that stops offering them changes the prompt from the first thought on.
@@ -339,7 +341,7 @@ So the 14B is only in the live tests that it always passes: an image, a text bes
 **Calls**
 
 - **Made-up IDs of 13 characters are taken. Verified** in every request. Results in the wrong order still belonged to their calls, 3 of 3.
-- **A call without its result is refused with a 400, and so is a message by the assistant between the two. Verified**, 3 of 3 each.
+- **A call without its result is refused with a 400, and so is a message by the assistant between the two. Verified**, 3 of 3 each. Samsin now puts a text that came after a call before it (rule 18), and the model saw it, 3 of 3.
 - Two calls at once: 6 of 6. A text and a call in one answer: 6 of 6, and the text was seen again, 6 of 6. String arguments that look like numbers: 33 of 33 unchanged. **Verified.**
 
 **The cache**

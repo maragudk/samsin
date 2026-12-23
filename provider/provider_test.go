@@ -224,6 +224,8 @@ func TestOpen(t *testing.T) {
 			is.Equal(t, "https://"+host+"/v1/chat/completions", w.requests[0].URL.String())
 		}
 		is.True(t, openWith(provider.Options{Provider: "modal", Name: "Qwen/Qwen4", Environ: environ}) != nil)
+		is.True(t, openWith(provider.Options{Provider: "modal", Name: "thinkingmachines/Inkling-2-Mini",
+			Environ: []string{"MODAL_SAMSIN_TOKEN=x", "MODAL_INKLING21_MINI_URL=https://inkling21-mini.example"}}) != nil, "that is another version")
 	})
 
 	t.Run("does not repeat an address at Modal that is not one", func(t *testing.T) {
@@ -377,6 +379,11 @@ func TestModel_Answer(t *testing.T) {
 			start := time.Now()
 			is.True(t, ask(t, open(t, &wire{responses: starting}, "modal:google/gemma-4-12B-it")) != nil)
 			is.True(t, time.Since(start) >= 10*time.Minute)
+
+			// What Modal hosts has no server to start.
+			start = time.Now()
+			is.True(t, ask(t, open(t, &wire{responses: starting}, "modal:deepseek-ai/DeepSeek-V4.1-Flash-1214")) != nil)
+			is.True(t, time.Since(start) < 10*time.Minute)
 		})
 	})
 }

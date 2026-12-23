@@ -78,6 +78,7 @@ func startServer(t *testing.T, model string) {
 	}
 }
 
+// servers of ours, by model. They are kept from test to test, so that each is asked to start only once.
 var servers = map[string]func() error{
 	inkling:   sync.OnceValue(func() error { return sayOK(inkling) }),
 	glimmer:   sync.OnceValue(func() error { return sayOK(glimmer) }),
@@ -264,6 +265,8 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 		first, second := pair[0], pair[1]
 		t.Run(short(first)+" then "+short(second), func(t *testing.T) {
 			t.Parallel()
+			startServer(t, first)
+			startServer(t, second)
 			a := pdstest.NewAccount(t)
 			x, y := 100_000_000+rand.Int64N(100_000_000), 10_000_000+rand.Int64N(10_000_000)
 			product := fmt.Sprint(x * y)
@@ -424,7 +427,7 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 // prompt. The history is made up, since a model does not always say something before it calls a tool.
 func TestLiveATextBesideACallIsSeen(t *testing.T) {
 	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, ministral, deepseek} {
-		t.Run(short(model), func(t *testing.T) {
+		ask := func(t *testing.T, isAfter bool) {
 			t.Parallel()
 			startServer(t, model)
 			providerName, name, _ := strings.Cut(model, ":")
@@ -440,7 +443,7 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 			// A made-up thought can come from any model whose thoughts are plain text. Only models that take those are sent it.
 			// Without one, Glimmer often does not think, and then does not look back.
 			thinker := llm.Info{Name: "Qwen/Qwen4-35B-A3B", Provider: "hetzner"}
-			pieces, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
+			parts := []llm.Part{
 				{Key: "3n56a6b22252b", Kind: llm.Message, ByPerson: true, Model: brain, Clear: text("What is 12 * 12? Say first what you do.")},
 				{Key: "3n56a6b22254b", Kind: llm.Thought, Model: thinker, Clear: text("I say what I do, and call the calculator.")},
 				{Key: "3n56a6b22262b", Kind: llm.Message, Model: m.Info(), Clear: text("I will use the calculator. By the way, the lamp on the pier is purple.")},
@@ -448,12 +451,25 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 				{Key: "3n56a6b22322b", Kind: llm.ToolResult, Model: m.Info(), Tool: "calculate", Call: "3n56a6b22272b", Clear: text("144")},
 				{Key: "3n56a6b22332b", Kind: llm.Message, Model: m.Info(), Clear: text("It is 144.")},
 				{Key: "3n56a6b22342b", Kind: llm.Message, ByPerson: true, Model: brain, Clear: text(`What colour did you say the lamp on the pier is? Answer with one word, or with "unknown" if you did not say.`)},
-			}, tools))
+			}
+			if isAfter {
+				parts[2], parts[3] = parts[3], parts[2]
+			}
+			pieces, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), parts, tools))
 			is.NotError(t, err)
-			last := pieces[len(pieces)-1]
-			is.Equal(t, llm.Message, last.Kind)
-			is.True(t, strings.Contains(strings.ToLower(last.Clear.Text), "purple"), last.Clear.Text)
-		})
+			answer := ""
+			for _, p := range pieces {
+				if p.Kind == llm.Message && p.Clear != nil {
+					answer += p.Clear.Text
+				}
+			}
+			is.True(t, strings.Contains(strings.ToLower(answer), "purple"), fmt.Sprintf("%q of %v pieces", answer, len(pieces)))
+		}
+		t.Run(short(model), func(t *testing.T) { ask(t, false) })
+		if model == ministral || model == deepseek {
+			// These refuse a text between the call and its result, so it goes before the call.
+			t.Run(short(model)+" after the call", func(t *testing.T) { ask(t, true) })
+		}
 	}
 }
 
