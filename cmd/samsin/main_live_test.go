@@ -505,6 +505,7 @@ func TestLiveRecordsAreTheOnlyState(t *testing.T) {
 					args := stored(t, a, space, r.ClearContent)
 					received := string(bytes.Join(live.responses, nil))
 					is.True(t, strings.Contains(received, args) || strings.Contains(received, jsonString(t, args)), "the arguments are not as received: "+args)
+					is.True(t, strings.Contains(log, args) || strings.Contains(log, jsonString(t, args)), "the arguments were not sent as they are: "+args)
 				}
 				is.True(t, calls >= 3, "there are too few calls")
 				return strings.Split(log, between)
