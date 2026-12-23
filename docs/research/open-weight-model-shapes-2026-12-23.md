@@ -1,6 +1,6 @@
 # Open-weight models by shape
 
-Markus asked on 2026-12-23 for "a broad open weight representation to see if they differ from our perspective". This note compares the current open-weight chat models by how their answers map onto stored records and back into a request. How well they perform is left out. No model was run and no request was sent to one.
+Markus asked on 2026-12-23 for "a broad open weight representation to see if they differ from our perspective". This note compares the current open-weight chat models by how their answers map onto stored records and back into a request. How well they perform is left out. For the survey itself no model was run. Three of its candidates were run afterwards, and the section [Tried](#tried) says what was measured.
 
 **How it was done.** About 70 models' metadata, cards, and chat templates were downloaded from Hugging Face. The Jinja templates were run on one made-up conversation: a turn with a single call and then two calls at once, an answer, a second question, and an open turn, with a thought in every answer. Kimi K3, Qwen4, and ERNIE have Python encoders instead, which were read and not run. The source of vLLM 0.35.0 was read where a server does more than fill in the template.
 
@@ -56,7 +56,7 @@ The first four rows are the tested models, and the fifth is Muse Glimmer 1.0 fro
 | **GLM 5.3 Flash** (tested) | Own field; cannot be off at Hetzner | Kept | XML-like; parallel; often text beside; ID not in prompt | Effort | Text, image | |
 | **Gemma 4 12B, 26B** (tested) | Own field; can be off | Dropped; a server flag keeps those of answers with calls | Own format; parallel; text beside moves behind the result | Nothing seen | Text, image, video; sound on the 12B | |
 | **Inkling 2 Mini** (tested) | Own field | Kept | Parallel; ID not in prompt | Effort | Text, image | |
-| **Muse Glimmer 1.0** (on paper) | Own field; cannot be off | Kept | XML-like, one message per call; text beside **dropped** | Date, if no system message | Text, image | Messages addressed to a recipient |
+| **Muse Glimmer 1.0** (tried, see below) | Own field; no setting turns it off, but the model often skips it | Kept | XML-like, one message per call; text beside **dropped** | Date, if no system message | Text, image | Messages addressed to a recipient |
 | **gpt-oss** | `analysis` channel, own field in vLLM; low, medium, high; cannot be off | **Dropped** up to the last final answer | JSON in a `commentary` message; **one call per answer**; text beside is `commentary` | **Identity, date, knowledge cutoff, always** | Text | System prompt becomes a `developer` message; built-in `browser` and `python` |
 | **Mistral** Large 4, Small 4, Ministral 3 Reasoning | `[THINK]` tokens; own field in vLLM, **list in `content`** at Mistral | Kept | Name and JSON; parallel; ID not in prompt from tokenizer version 13 | Large 4 and Small 4: a settings block with the effort. Small 4 and Ministral 3 Instruct: a long default prompt with the date if there is no system message | Text, image | Ministral 3 Reasoning is told to think by a system prompt |
 | **DeepSeek V4.1** | `<think>`; own field; can be off | **Kept with tools, dropped without** | XML-like; typed as string or not; results sorted by call | Effort line | Text, image | `latest_reminder` role; tool namespaces |
@@ -165,7 +165,7 @@ All the models here are in vLLM 0.35.0's list of architectures. That they fit is
 | `CohereLabs/North-Mini-Code-1.0-w4a16` | 19.3 GB | L40S | `cohere_command4` for both, and the package `cohere_melody` |
 | `ibm-granite/granite-4.2-3b` | 7.3 GB | L40S | `granite_toolcall_parser`, `granite_thinking_parser` |
 | `nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-BF16` | 10.2 GB | L40S | `gemma4` for both |
-| `meta-models/Muse-Glimmer-30B` | 59.6 GB | A100 80 GB | `muse_glimmer` for both |
+| `meta-models/Muse-Glimmer-30B` | 59.6 GB | A100 80 GB | `muse` for both; `muse_glimmer` spoils string arguments, see below |
 
 All need `--enable-auto-tool-choice`. At Modal an L40S costs 1.99 US dollars an hour and an A100 with 80 GB 2.69, by the earlier notes.
 
@@ -223,6 +223,53 @@ These are options, not a decision. The first four each show something nothing te
 **F. Bienenelfe 1 at Hetzner.** No new shape is expected, but the key exists and it costs cents. It would show a host's treatment of a model whose template drops thoughts, and adds a European maker.
 
 **If few are wanted:** A and B cover the most new ground. F costs almost nothing beside them. Granite, Nemotron, LFM3, and the other large models can wait, since each matches a shape already tested.
+
+## Tried
+
+From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSeek (B), and Mistral (D). **Verified** here means measured on 2026-12-23 against the running model, with the number of runs. The requests were made as samsin makes them: from stored parts, with record keys as call IDs, and without a system prompt.
+
+### Muse Glimmer 1.0 on our own vLLM
+
+`meta-models/Muse-Glimmer-30B`, unquantized, on vLLM 0.35.0 with an A100 of 80 GB. The server is in [experiments/modal](../../experiments/modal). In the prototype it is `modal:meta-models/Muse-Glimmer-30B`.
+
+**It differs in one way that matters: it is not shown a text it said beside a tool call.** The records hold everything as they are. One rule for building a request was added.
+
+**Text beside a call**
+
+- **There is no `commentary` message. Verified**, 22 answers that were asked to say something and then call a tool. The model addressed the text to `user`, as it does an answer, and ended it with "end of message" instead of "end of turn".
+- **It comes back as ordinary `content` next to `tool_calls`. Verified**, 8 of the 22. Samsin stores a thought, a message, and a call, in that order, and nothing is lost.
+- **In 11 of the 22 the model stopped after the text** and made no call. The answer is then a promise, and the person has to ask again. That is the model, not the format.
+- **In 3 of the 22 the model wrote the call inside the text.** The server then finds no call, and the text the app gets has the call's markup in it. The record holds what was received, but no tool runs. An app can only show it.
+- **Sent back in the same message, the text is dropped. Verified** in the rendered prompt and by asking: a colour named only in such a text was "unknown" in 22 of 22 answers. Inkling 2 Mini named it in 6 of 6.
+- **Sent back in a message of its own before the call, it is seen. Verified**: the colour was right in 14 of 14 answers with a thought in the history. Without any thought in the history the model often did not think, and was right in 4 of 8. The model went on from the tool's result as before, 6 of 6. Samsin now does this for Glimmer.
+
+**Arguments that look like numbers**
+
+- **With vLLM's parser `muse_glimmer` a string argument changes. Verified**, 3 runs for each value. Asked to save the text `79110`, the arguments came back as `{"text": 79110}`. `1.50` became `1.5`, `1e5` became `100000.0`, ` 42 ` became `42`, `null` and `true` lost their quotes, and `{"a": 1}` became an object. `NaN` became `{"text": NaN}`, which is not JSON at all. `007` survived.
+- **With the parser `muse`, also in 0.35.0, all eleven values came back as strings. Verified**, 3 runs each. Inkling's parser had them right too, 3 runs each. Our server uses `muse`.
+- **Why it matters.** The change is made by the server before samsin sees the answer. The record then holds, byte for byte, something the model did not write. Nothing in the records can tell.
+
+**Calls and IDs**
+
+- **Two calls in one answer work. Verified**: 6 of 6 when the system prompt said that it is possible, 4 of 6 without. Told only to read two pages "at once if you can", it made one call at a time, 3 of 3.
+- **The call's ID is not in the prompt. Verified**: other IDs give the same prompt and the same cache read, 3 of 3. So do arguments with other spacing, 3 of 3.
+
+**The cache**
+
+- **A follow-up reads up to the end of the last prompt**, in blocks of 64 tokens, and not the last answer. **Verified**, 3 conversations and 5 returns to Glimmer in each of two runs of the prototype's live test.
+- **What breaks it from the start of the prompt**: tools in another order, another reasoning strength, and another date. **Verified**, 3 runs each. Without the earlier reasoning it is read up to the first thought.
+- **The date is in the prompt if there is no system message. Verified.** Samsin sends none, so the first request after midnight reads nothing. With a system message the date had no effect on the cache.
+
+**Reasoning**
+
+- **Earlier thoughts are in the prompt, those of finished turns too. Verified** in the rendered prompt.
+- **`reasoning_effort` does nothing. Verified** in the prompt, which said "Reasoning strength: high" all the same. The template reads `reasoning_strength` from `chat_template_kwargs`. The server gives no error.
+- **It can skip its reasoning. Verified**: after a short history without any thought it answered an easy question without thinking in 14 of 17 tries. With a thought in the history it always thought, 16 of 16, and for a puzzle too, 24 of 24. So a conversation begun with Claude or GPT, whose thoughts are left out, can get fewer thoughts from Glimmer.
+- **Another model's thought is used as its own. Verified**: a harbour named only in a made-up thought was given in 5 of 6 answers, and never without the thought, 6 of 6.
+- **Left out in the middle of a turn, nothing is refused. Verified**, and the answer was right in 8 of 8, as it was with its own reasoning and with another model's. Inkling did the same.
+- **A thought with nothing after it gets an empty answer behind it in the prompt. Verified** in the rendered prompt. It would take an answer that is only a thought.
+
+**Images and cut-off answers.** An image from the person was seen in 3 of 3 answers. A cut-off answer ends with `length`, with the thought in its own field, 3 of 3.
 
 ## Unknown
 
