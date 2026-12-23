@@ -1,0 +1,201 @@
+// Package llm holds what samsin needs from a language model, whoever provides it, and the rules for turning the parts
+// of a conversation into a request.
+//
+// # From parts to a request
+//
+// A provider keeps nothing between requests, so each request holds the whole conversation. Two apps that continue the
+// same conversation must build the same request from the same records. Otherwise the provider's prompt cache misses, and
+// some providers refuse a request whose earlier content has changed. These are the rules. [NewRequest] follows 1 to 6,
+// and a [Model] follows 7 to 11 when it writes the request in its provider's own format.
+//
+//  1. The parts go in the order of the chain. None is moved.
+//  2. A part's opaque data goes only to the provider of the model that produced the part. For all others it is left out.
+//  3. A thought that has opaque data goes only to the provider that can read that data. For all others the whole thought
+//     is left out, since its readable text is then at most a summary. A thought without opaque data is reasoning in plain
+//     text, and stays, whichever model thought it.
+//  4. A part whose kind is not known is left out. Nothing else is.
+//  5. After that, consecutive parts with the same [Role] make one message. A message by the person ends where the
+//     assistant's begins, and the results of tools are a message of their own.
+//  6. The tool set is the one on offer now, with its tools in the order of the record.
+//  7. A tool call's ID is the record key of its part, and its result carries the same ID. The provider's own ID is not
+//     stored, and never sent.
+//  8. Text, a tool call's arguments, and a tool's schema are sent as they are stored. They are not decoded and encoded
+//     again, trimmed, or shortened.
+//  9. A blob of type text/plain is text too long for the record, and goes as text. So does any blob that holds a thought
+//     or a tool call's arguments. Every other blob is a file, and goes with its bytes and its type as stored, in the
+//     place of its part. If the model cannot take the type, the conversation cannot go on with that model.
+//  10. A failed result is sent as failed where the provider has a way to say so. Its text says what went wrong either
+//     way.
+//  11. A model that does not take reasoning as plain text is not sent such thoughts.
+//
+// There is no system prompt.
+package llm
+
+import (
+	"context"
+	"errors"
+)
+
+// Info about a model, as its record holds it.
+type Info struct {
+	// Name is how the provider knows the model, exactly as sent to it.
+	Name string
+	// DisplayName is optional.
+	DisplayName string
+	// Provider is how the model is reached.
+	Provider string
+}
+
+// Model that can continue a conversation.
+type Model interface {
+	Info() Info
+
+	// Takes reports whether the model can be sent a file of the MIME type.
+	Takes(mimeType string) bool
+
+	// Answer the request. The pieces are in the order the model produced them, each with its text and opaque data exactly
+	// as the provider sent them. An answer that holds tool calls is followed by another request, with their results.
+	//
+	// The error is [ErrCutOff] if the provider stopped the answer before its end, for example at a limit on its length.
+	// The pieces are then of no use.
+	Answer(ctx context.Context, req Request) ([]Piece, error)
+}
+
+// ErrCutOff means that an answer ended before the model was done.
+var ErrCutOff = errors.New("the answer was cut off")
+
+// Kind of a part.
+type Kind string
+
+const (
+	Message    Kind = "message"
+	Thought    Kind = "thought"
+	ToolCall   Kind = "toolCall"
+	ToolResult Kind = "toolResult"
+)
+
+// Content is text, or a file if File is set.
+type Content struct {
+	Text string
+	File *File
+}
+
+// File with its bytes as stored.
+type File struct {
+	MIMEType string
+	Data     []byte
+}
+
+// Piece of an answer. It becomes one part of the conversation.
+type Piece struct {
+	// Kind is one of [Message], [Thought], and [ToolCall].
+	Kind Kind
+	// Tool is the name of the tool in a [ToolCall].
+	Tool string
+	// Clear content is what the message says, the text of the thought, or the arguments of the tool call as JSON. It is nil
+	// if the provider sent none, as for a thought that only the provider can read.
+	Clear *Content
+	// Opaque data exactly as received, or empty if the provider sent none.
+	Opaque string
+}
+
+// Part of a conversation, as read from its record.
+type Part struct {
+	// Key of the record. For a [ToolCall] it is the ID of the call, for every provider.
+	Key  string
+	Kind Kind
+	// ByPerson is true for the person's parts, and false for the assistant's.
+	ByPerson bool
+	// Model that produced the part.
+	Model Info
+	// Tool is the name of the tool in a [ToolCall], and in a [ToolResult].
+	Tool string
+	// Call is the ID of the call that a [ToolResult] belongs to.
+	Call string
+	// Failed is true for a [ToolResult] that says what went wrong.
+	Failed bool
+	// Clear content, or nil if there is none.
+	Clear *Content
+	// Opaque data, or empty if there is none.
+	Opaque string
+}
+
+// Tool that a model can call.
+type Tool struct {
+	Name string
+	// Description is optional.
+	Description string
+	// Schema of the arguments, a JSON Schema as JSON text.
+	Schema string
+}
+
+// Role that a message in a request has.
+type Role string
+
+const (
+	RolePerson    Role = "person"
+	RoleAssistant Role = "assistant"
+	RoleTools     Role = "tools"
+)
+
+// ConversationMessage is a run of parts that a request holds as one message.
+type ConversationMessage struct {
+	Role  Role
+	Parts []Part
+}
+
+// Request to a model. [NewRequest] makes one.
+type Request struct {
+	Messages []ConversationMessage
+	Tools    []Tool
+}
+
+// NewRequest to the model for what comes after the parts, which are in the order of the chain. The rules are in the
+// package documentation.
+func NewRequest(model Info, parts []Part, tools []Tool) Request {
+	req := Request{Tools: tools}
+	for _, p := range parts {
+		if p.Opaque != "" && !canReadOpaque(model, p) {
+			if p.Kind == Thought {
+				continue
+			}
+			p.Opaque = ""
+		}
+
+		role := RoleAssistant
+		switch {
+		case p.ByPerson:
+			role = RolePerson
+		case p.Kind == ToolResult:
+			role = RoleTools
+		}
+		switch p.Kind {
+		case Message, Thought, ToolCall, ToolResult:
+		default:
+			continue
+		}
+
+		if n := len(req.Messages); n == 0 || req.Messages[n-1].Role != role {
+			req.Messages = append(req.Messages, ConversationMessage{Role: role})
+		}
+		last := &req.Messages[len(req.Messages)-1]
+		last.Parts = append(last.Parts, p)
+	}
+	return req
+}
+
+// canReadOpaque reports whether the part's opaque data may be sent to the model.
+func canReadOpaque(model Info, p Part) bool {
+	return model.Provider == p.Model.Provider
+}
+
+// Untakable returns the MIME type of the first file in the parts that the model cannot take, or an empty string if it
+// can take them all.
+func Untakable(model Model, parts []Part) string {
+	for _, p := range parts {
+		if p.Clear != nil && p.Clear.File != nil && !model.Takes(p.Clear.File.MIMEType) {
+			return p.Clear.File.MIMEType
+		}
+	}
+	return ""
+}
