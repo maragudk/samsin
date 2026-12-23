@@ -1,0 +1,562 @@
+//go:build testnet && live
+
+package main_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"maragu.dev/is"
+
+	"maragu.dev/samsin/chat"
+	"maragu.dev/samsin/lexicons"
+	"maragu.dev/samsin/llm"
+	"maragu.dev/samsin/pdstest"
+	"maragu.dev/samsin/provider"
+	"maragu.dev/samsin/space"
+	"maragu.dev/samsin/standin"
+	"maragu.dev/samsin/tool"
+)
+
+// Each test here asks real models, and costs money.
+
+const (
+	haiku   = "anthropic:claude-haiku-5-5"
+	luna    = "openai:gpt-6-luna"
+	helium  = "google:gemini-helium"
+	qwen    = "hetzner:Qwen/Qwen4-35B-A3B"
+	inkling = "modal:thinkingmachines/Inkling-2-Mini"
+
+	// These two check whether the earlier part of a conversation is as they left it, and haiku and luna do not.
+	sonnet = "anthropic:claude-sonnet-5-6"
+	sol    = "openai:gpt-6.2-sol"
+
+	painter  = "google:gemini-3.1-flash-lite-image"
+	textOnly = "hetzner:zai-org/GLM-5.3"
+)
+
+// liveEnviron has only what is needed to reach the model, and fails if that is missing.
+func liveEnviron(t *testing.T, model string) []string {
+	t.Helper()
+	providerName, _, _ := strings.Cut(model, ":")
+	var environ []string
+	for _, line := range os.Environ() {
+		if strings.HasPrefix(line, strings.ToUpper(providerName)+"_") {
+			environ = append(environ, line)
+		}
+	}
+	if len(environ) == 0 {
+		t.Fatalf("the environment has no %v_ variable. Run this with: make test-live", strings.ToUpper(providerName))
+	}
+	return environ
+}
+
+// startInkling once, so that no test has the caches of other providers expire while the server starts.
+var startInkling = sync.OnceFunc(func() {
+	m, err := provider.Open(context.Background(), provider.Options{Provider: "modal", Name: "thinkingmachines/Inkling-2-Mini", Environ: os.Environ()})
+	if err == nil {
+		_, err = m.Answer(context.Background(), llm.Request{Messages: []llm.ConversationMessage{
+			{Role: llm.RolePerson, Parts: []llm.Part{{Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Say ok."}}}},
+		}})
+	}
+	if err != nil {
+		panic(fmt.Sprintf("error starting Inkling: %v", err))
+	}
+})
+
+// sitting is what came of one run of the program with a real model.
+type sitting struct {
+	output   string
+	requests []string // The bodies, exactly as sent.
+	usages   []usage
+}
+
+type usage struct {
+	input, cached, written, output int
+}
+
+var usageLine = regexp.MustCompile(`msg="Answer from the model" provider=\S+ model=\S+ input=(\d+) cached=(\d+) written=(\d+) output=(\d+) removed=("[^\n]*"|\S*) duration`)
+
+// sit down with the model, type the lines, and quit. No line may lead to an error.
+func sit(t *testing.T, a pdstest.Account, model string, lines ...string) sitting {
+	t.Helper()
+	s := tryToSit(t, a, model, lines...)
+	is.True(t, !strings.Contains(s.output, "error: "), s.output)
+	return s
+}
+
+// tryToSit is as [sit], but for errors that the program shows. It starts from an empty home directory.
+func tryToSit(t *testing.T, a pdstest.Account, model string, lines ...string) sitting {
+	t.Helper()
+	if model == inkling {
+		startInkling()
+	}
+	home := t.TempDir()
+	modelLog := filepath.Join(t.TempDir(), "model.log")
+	cmd := exec.CommandContext(t.Context(), program, "-debug", "-model-log", modelLog, "-assistant", "Pip", "-person", "Robin", "-model", model)
+	cmd.Dir = home
+	cmd.Env = append(liveEnviron(t, model), "HOME="+home, "TMPDIR="+home,
+		"SAMSIN_PDS="+a.Host, "SAMSIN_HANDLE="+a.Handle, "SAMSIN_PASSWORD="+a.Password)
+	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+	out, err := cmd.CombinedOutput()
+	is.NotError(t, err, string(out))
+	s := sitting{output: string(out)}
+	// A request can hold line breaks, between the members of arguments that Google sent so.
+	for d := json.NewDecoder(bytes.NewReader(readFile(t, modelLog))); d.More(); {
+		var request json.RawMessage
+		is.NotError(t, d.Decode(&request))
+		s.requests = append(s.requests, string(request))
+	}
+	s.usages = readUsages(t, model, s.output)
+	for _, line := range cmd.Env {
+		_, secret, _ := strings.Cut(line, "=")
+		if len(secret) > 20 && !strings.HasPrefix(secret, "/") && !strings.HasPrefix(secret, "http") {
+			is.True(t, !strings.Contains(s.output, secret) && !strings.Contains(strings.Join(s.requests, ""), secret), "a key is in the output")
+		}
+	}
+	return s
+}
+
+// readUsages from the log, and check that the provider used all that it was sent.
+func readUsages(t *testing.T, model, log string) []usage {
+	t.Helper()
+	var usages []usage
+	for _, m := range usageLine.FindAllStringSubmatch(log, -1) {
+		var u usage
+		_, err := fmt.Sscan(strings.Join(m[1:5], " "), &u.input, &u.cached, &u.written, &u.output)
+		is.NotError(t, err)
+		usages = append(usages, u)
+		t.Logf("usage %v input=%v cached=%v written=%v output=%v", model, u.input, u.cached, u.written, u.output)
+		is.Equal(t, "", strings.Trim(m[5], `"`), "the provider left something out")
+	}
+	return usages
+}
+
+// lastWords of the assistant, from the records, without the separators that a model may put in a number.
+func lastWords(t *testing.T, chain []record) string {
+	t.Helper()
+	last := chain[len(chain)-1]
+	is.Equal(t, partNSID+"#message", last.Kind.Type)
+	is.True(t, last.Tools != nil && last.ClearContent != nil, "the last part is not an answer")
+	return strings.NewReplacer(",", "", " ", "", "\u202f", "", "\u00a0", "", "_", "", "*", "").Replace(last.ClearContent.Text)
+}
+
+// stored content as the program should read it back.
+func stored(t *testing.T, a pdstest.Account, space string, c *content) string {
+	t.Helper()
+	switch {
+	case c == nil:
+		return ""
+	case c.Type == "org.samsin.alpha.defs#text":
+		return c.Text
+	default:
+		return string(a.Blob(t, space, c.Blob.Ref.Link))
+	}
+}
+
+func jsonString(t *testing.T, s string) string {
+	t.Helper()
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	is.NotError(t, e.Encode(s))
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+var callID = regexp.MustCompile(`[{,]"(?:id|call_id|tool_use_id|tool_call_id)":"([^"]*)"`)
+
+// checkRequest that was sent to the model when the chain was as given: it has all the calls under their record keys, and
+// nothing else as an ID, and all the opaque data of the model's own provider, and none of another's.
+func checkRequest(t *testing.T, a pdstest.Account, space string, records map[string]record, chain []record, model, request string) {
+	t.Helper()
+	providerName, _, _ := strings.Cut(model, ":")
+	var keys []string
+	for _, r := range chain {
+		if r.Kind.Type == partNSID+"#toolCall" {
+			keys = append(keys, r.RKey)
+		}
+		opaque := stored(t, a, space, r.OpaqueContent)
+		if opaque == "" || strings.HasPrefix(opaque, "{") {
+			continue
+		}
+		if records[r.Model.URI].Provider == providerName {
+			is.True(t, strings.Contains(request, opaque), "opaque data did not go back to its provider")
+		} else {
+			is.True(t, !strings.Contains(request, opaque), "opaque data went to another provider")
+		}
+	}
+	var sent []string
+	for _, m := range callID.FindAllStringSubmatch(request, -1) {
+		if !slices.Contains(sent, m[1]) {
+			sent = append(sent, m[1])
+		}
+	}
+	is.EqualSlice(t, keys, sent, "the IDs of the calls are not the keys of their records")
+}
+
+const (
+	// 80, which takes some thought: 66 are divisible by 6, 40 by 10, and 13 by both, and those 13 are out.
+	puzzle = "Now a puzzle. How many whole numbers from 1 to 400 are divisible by 6 or by 10, but not by 15? Work it out without a tool, and answer with the number only."
+	// It is the Auk, since the Dunlin can only be at the right end.
+	otherPuzzle = "Then solve this puzzle: four boats, the Auk, the Coot, the Dunlin, and the Eider, are moored in a row. The Auk is next to the Eider. " +
+		"The Coot is at the left end, and the Dunlin is not next to the Coot or the Auk. Which boat is second from the left?"
+)
+
+// Check 6 of the prototype's verification: a different model continues a conversation from its records, and the first one
+// goes on after it.
+//
+// The product of two numbers of nine digits is more than a model can know without the calculator, and the first model is
+// asked not to say it. So the second model has it from the tool's result, unless it calculates again, which is checked.
+func TestLiveAnotherModelContinues(t *testing.T) {
+	for _, pair := range [][2]string{
+		{haiku, luna}, {haiku, helium}, {haiku, qwen}, {haiku, inkling},
+		{luna, haiku}, {luna, helium}, {luna, qwen}, {luna, inkling},
+		{helium, haiku}, {helium, luna}, {helium, qwen}, {helium, inkling},
+		{qwen, haiku}, {qwen, luna}, {qwen, helium}, {qwen, inkling},
+		{inkling, haiku}, {inkling, luna}, {inkling, helium}, {inkling, qwen},
+		{sonnet, sol}, {sol, sonnet}, {sonnet, inkling}, {sol, inkling}, {sonnet, helium}, {sol, helium},
+	} {
+		first, second := pair[0], pair[1]
+		t.Run(short(first)+" then "+short(second), func(t *testing.T) {
+			t.Parallel()
+			a := pdstest.NewAccount(t)
+			x, y := 100_000_000+rand.Int64N(100_000_000), 10_000_000+rand.Int64N(10_000_000)
+			product := fmt.Sprint(x * y)
+
+			before := sit(t, a, first,
+				fmt.Sprintf("My boat is called Tern. Use the calculator for %v * %v, and also list the primes up to 9000. Do not tell me the results. When you have both, say only: ready.", x, y),
+				puzzle)
+			space, records, half := readRecords(t, a)
+			result := slices.IndexFunc(half, func(r record) bool { return stored(t, a, space, r.ClearContent) == product })
+			is.True(t, result > 0 && half[result].Kind.Call != nil, "the calculator did not return the product")
+			for _, r := range half {
+				is.True(t, r.Kind.Type != partNSID+"#message" || !strings.Contains(r.ClearContent.Text, product), "the first model told the result")
+			}
+			checkRequest(t, a, space, records, half[:len(half)-answerParts(half)], first, before.requests[len(before.requests)-1])
+
+			between := sit(t, a, second, "Take what I ask from what is above, and use no tool. "+otherPuzzle+
+				" Give me three lines: the name of my boat, exactly what the calculator returned, and the boat that is second from the left.")
+			_, records, whole := readRecords(t, a)
+			is.Equal(t, 0, count(whole[len(half):], "#toolCall"), "the second model used a tool")
+			is.True(t, strings.Contains(lastWords(t, whole), product), "want "+product+" in: "+lastWords(t, whole))
+			is.True(t, strings.Contains(lastWords(t, whole), "Tern"), lastWords(t, whole))
+			checkRequest(t, a, space, records, whole[:len(half)+1], second, between.requests[0])
+
+			after := sit(t, a, first, "What did the calculator return, and which boat did the last answer say is second from the left? Take both from what is above, and use no tool.")
+			_, records, all := readRecords(t, a)
+			is.Equal(t, 0, count(all[len(whole):], "#toolCall"), "the first model used a tool")
+			is.True(t, strings.Contains(lastWords(t, all), product), "want "+product+" in: "+lastWords(t, all))
+			is.True(t, strings.Contains(lastWords(t, all), "Auk"), lastWords(t, all))
+			checkRequest(t, a, space, records, all[:len(whole)+1], first, after.requests[0])
+
+			thoughts := func(chain []record) (thoughts, opaque int) {
+				for _, r := range chain {
+					if r.Kind.Type == partNSID+"#thought" {
+						thoughts++
+					}
+					if r.OpaqueContent != nil {
+						opaque++
+					}
+				}
+				return thoughts, opaque
+			}
+			firstThoughts, firstOpaque := thoughts(half)
+			secondThoughts, _ := thoughts(whole[len(half):])
+			is.True(t, firstThoughts > 0, "the first model had no thought to be sent again")
+			is.True(t, secondThoughts > 0, "the second model had no thought in between")
+			providerName, _, _ := strings.Cut(first, ":")
+			is.True(t, firstOpaque > 0 || providerName == "hetzner" || providerName == "modal", "the first model had no opaque data")
+
+			// All of what the first model was sent before is sent again, byte for byte, with more after it.
+			last := strings.TrimSuffix(before.requests[len(before.requests)-1], "]}")
+			is.True(t, strings.HasPrefix(after.requests[0], last), "the conversation did not start as before")
+			t.Logf("back at %v: read %v of %v tokens from the cache, after a prompt of %v", first, after.usages[0].cached, after.usages[0].input, before.usages[len(before.usages)-1].input)
+			read := after.usages[0].cached
+			if read == 0 && providerName == "google" {
+				// Google promises no more than to do its best.
+				again := sit(t, a, first, "Thank you. Say only: bye.")
+				read = again.usages[0].cached
+				t.Logf("once more at %v: read %v", first, read)
+			}
+			// Several servers answer at Hetzner, each with its own cache.
+			if providerName != "hetzner" {
+				is.True(t, read > before.usages[len(before.usages)-1].input/3, "the cache was not read")
+			}
+			checkLexicons(t, records)
+		})
+	}
+}
+
+// short name of a model, for the name of a test.
+func short(model string) string {
+	return model[strings.LastIndexAny(model, ":/")+1:]
+}
+
+func count(chain []record, kind string) int {
+	n := 0
+	for _, r := range chain {
+		if r.Kind.Type == partNSID+kind {
+			n++
+		}
+	}
+	return n
+}
+
+// answerParts is how many parts the last answer has.
+func answerParts(chain []record) int {
+	n := 0
+	for _, r := range slices.Backward(chain) {
+		if r.Tools == nil || r.Kind.Type == partNSID+"#toolResult" {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+func checkLexicons(t *testing.T, records map[string]record) {
+	t.Helper()
+	v, err := lexicons.NewValidator()
+	is.NotError(t, err)
+	for uri, r := range records {
+		is.NotError(t, v.Validate(r.Collection, r.Value), uri)
+		is.NotError(t, lexicons.CheckRules(r.Collection, r.Value), uri)
+	}
+}
+
+// Check 6 with an image from the person in the first half. What the second model is asked about, the first one is not.
+func TestLiveAnotherModelSeesTheImage(t *testing.T) {
+	harbour, err := filepath.Abs(harbourPath)
+	is.NotError(t, err)
+	sent := base64.StdEncoding.EncodeToString(readFile(t, harbourPath))
+	const lighthouse = "In the picture that I sent, what colour is the lighthouse? Answer with one word."
+
+	for _, pair := range [][2]string{
+		{haiku, luna}, {luna, helium}, {helium, qwen}, {qwen, haiku}, {sonnet, sol}, {sol, sonnet},
+		{haiku, inkling}, {luna, inkling}, {helium, inkling}, {qwen, inkling},
+		{inkling, haiku}, {inkling, luna}, {inkling, helium}, {inkling, qwen},
+	} {
+		t.Run(short(pair[0])+" then "+short(pair[1]), func(t *testing.T) {
+			t.Parallel()
+			a := pdstest.NewAccount(t)
+			before := sit(t, a, pair[0], fmt.Sprintf("/file %q How many boats are there? Answer with a number only.", harbour))
+			_, _, half := readRecords(t, a)
+			is.True(t, strings.Contains(strings.ToLower(lastWords(t, half)), "3") || strings.Contains(strings.ToLower(lastWords(t, half)), "three"), lastWords(t, half))
+
+			after := sit(t, a, pair[1], lighthouse)
+			_, records, whole := readRecords(t, a)
+			is.True(t, strings.Contains(strings.ToLower(lastWords(t, whole)), "yellow"), lastWords(t, whole))
+			for _, request := range []string{before.requests[0], after.requests[0]} {
+				is.True(t, strings.Contains(request, sent), "the image was not sent as it is")
+			}
+			checkLexicons(t, records)
+		})
+	}
+
+	t.Run("and a model that takes no images does not go on", func(t *testing.T) {
+		t.Parallel()
+		a := pdstest.NewAccount(t)
+		sit(t, a, qwen, fmt.Sprintf("/file %q How many boats are there? Answer with a number only.", harbour))
+		_, _, half := readRecords(t, a)
+		refused := tryToSit(t, a, qwen, "/model "+textOnly)
+		is.True(t, strings.Contains(refused.output, "error: ") && strings.Contains(refused.output, "image/png"), refused.output)
+		is.Equal(t, 0, len(refused.requests))
+		_, _, whole := readRecords(t, a)
+		is.Equal(t, len(half), len(whole))
+	})
+}
+
+// recorder keeps the responses to requests for an answer, or gives those of another recorder again, in their order.
+type recorder struct {
+	replay    *recorder
+	requests  []string
+	responses [][]byte
+}
+
+func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodPost {
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	if strings.Contains(string(body), "Say ok.") {
+		// This only asks whether the model takes images, which each start of the program does anew.
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		return http.DefaultTransport.RoundTrip(req)
+	}
+	n := len(r.requests)
+	r.requests = append(r.requests, string(body))
+	if r.replay != nil {
+		if n >= len(r.replay.responses) {
+			return nil, fmt.Errorf("there is no response %v to give again", n)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(r.replay.responses[n])), Request: req}, nil
+	}
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	res, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	response, err := io.ReadAll(res.Body)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode == http.StatusOK {
+		r.responses = append(r.responses, response)
+	} else {
+		r.requests = r.requests[:n]
+	}
+	res.Body = io.NopCloser(bytes.NewReader(response))
+	return res, nil
+}
+
+// sitHere is as [sit], but within the test, with the recorder between the program and the provider. It shares nothing
+// else with another call: it logs in, and finds the model, the assistant, and the conversation anew.
+func sitHere(t *testing.T, a pdstest.Account, model string, r *recorder, lines ...string) string {
+	t.Helper()
+	if model == inkling && r.replay == nil {
+		startInkling()
+	}
+	account, err := space.LogIn(t.Context(), space.LogInOptions{Host: a.Host, Handle: a.Handle, Password: a.Password})
+	is.NotError(t, err)
+	var out, log bytes.Buffer
+	err = chat.Run(t.Context(), chat.Options{
+		Account: account,
+		Models:  []llm.Model{standin.NewModel(llm.Info{Name: "clockwork-7b", Provider: "local"}, standin.Script{}, func([]byte) {})},
+		FindModel: func(ctx context.Context, providerName, name string) (llm.Model, error) {
+			return provider.Open(ctx, provider.Options{Provider: providerName, Name: name, Environ: liveEnviron(t, model), Transport: r,
+				Log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+		},
+		// The time is another in each run, so there is no tool that tells it.
+		Tools:     slices.DeleteFunc(tool.All(), func(tl tool.Tool) bool { return strings.Contains(tl.Name, "time") }),
+		Assistant: "Pip",
+		Person:    "Robin",
+		Model:     model,
+		In:        strings.NewReader(strings.Join(lines, "\n") + "\n"),
+		Out:       &out,
+	})
+	is.NotError(t, err)
+	is.True(t, !strings.Contains(out.String(), "error: "), out.String())
+	if r.replay == nil {
+		readUsages(t, model, log.String())
+	}
+	return out.String()
+}
+
+// Check 2 of the prototype's verification, with real models.
+//
+// A real model does not say the same twice. So the conversation is held with the model in one sitting, and then again,
+// in another account, with a restart before each turn, and with the very responses that the provider gave the first time.
+// The requests must then be the same, but for the one thing that the program chooses: the IDs of tool calls, which are
+// the record keys of their parts. They are replaced by the call's place in the conversation.
+func TestLiveRecordsAreTheOnlyState(t *testing.T) {
+	harbour, err := filepath.Abs(harbourPath)
+	is.NotError(t, err)
+	turns := []string{
+		"My boat is called Tern. Use the calculator for 81727 * 90917, and also list the primes up to 9000. When you have both, tell me the product.",
+		fmt.Sprintf("/file %q How many boats are there?", harbour),
+		puzzle,
+		"Use the calculator to add 1 to that product.",
+	}
+	for _, model := range []string{haiku, luna, helium, qwen, inkling, sonnet, sol} {
+		t.Run(short(model), func(t *testing.T) {
+			t.Parallel()
+			var live recorder
+			oneSitting := pdstest.NewAccount(t)
+			sitHere(t, oneSitting, model, &live, turns...)
+
+			replayed := recorder{replay: &live}
+			restarted := pdstest.NewAccount(t)
+			for _, turn := range turns {
+				sitHere(t, restarted, model, &replayed, turn)
+			}
+
+			sent := func(a pdstest.Account, requests []string) []string {
+				space, _, chain := readRecords(t, a)
+				const between = "\n---\n"
+				log := strings.Join(requests, between)
+				calls := 0
+				for _, r := range chain {
+					if r.Kind.Type != partNSID+"#toolCall" {
+						continue
+					}
+					calls++
+					is.True(t, strings.Contains(log, `id":"`+r.RKey+`"`), "a call was not sent under its record key")
+					log = strings.ReplaceAll(log, `id":"`+r.RKey+`"`, fmt.Sprintf(`id":"call %v"`, calls))
+					// The arguments are in the record as the provider sent them: as they are, or within a string.
+					args := stored(t, a, space, r.ClearContent)
+					received := string(bytes.Join(live.responses, nil))
+					is.True(t, strings.Contains(received, args) || strings.Contains(received, jsonString(t, args)), "the arguments are not as received: "+args)
+				}
+				is.True(t, calls >= 3, "there are too few calls")
+				return strings.Split(log, between)
+			}
+			want, got := sent(oneSitting, live.requests), sent(restarted, replayed.requests)
+			is.Equal(t, len(want), len(got))
+			for i := range want {
+				is.True(t, want[i] == got[i], fmt.Sprintf("request %v differs", i))
+			}
+			t.Logf("%v requests are the same, of %v bytes the last", len(want), len(want[len(want)-1]))
+		})
+	}
+}
+
+// An image that a real model makes is in the records byte for byte, and other models see it.
+func TestLiveAModelMakesAnImage(t *testing.T) {
+	var live recorder
+	a := pdstest.NewAccount(t)
+	path := filepath.Join(t.TempDir(), "picture")
+	out := sitHere(t, a, painter, &live, "Draw one red apple on a white table, as a simple flat picture.", "/save "+path)
+	space, records, chain := readRecords(t, a)
+
+	var received []byte
+	if len(live.responses) != 1 {
+		t.Fatalf("there are %v responses: %v", len(live.responses), out)
+	}
+	for _, m := range regexp.MustCompile(`"data":\s*"([^"]+)"`).FindAllSubmatch(live.responses[0], -1) {
+		var err error
+		received, err = base64.StdEncoding.DecodeString(string(m[1]))
+		is.NotError(t, err)
+	}
+	is.True(t, len(received) > 0, "the model made no image")
+	i := slices.IndexFunc(chain, func(r record) bool {
+		return r.Kind.Type == partNSID+"#message" && r.Tools != nil && r.ClearContent != nil && strings.HasPrefix(r.ClearContent.Blob.MIMEType, "image/")
+	})
+	is.True(t, i > 0, "the image is not in the records")
+	is.True(t, stored(t, a, space, chain[i].ClearContent) == string(received), "the image is not as received")
+	t.Logf("an image of %v bytes, and %v of opaque data", len(received), len(stored(t, a, space, chain[i].OpaqueContent)))
+	checkLexicons(t, records)
+
+	is.True(t, string(readFile(t, path)) == string(received), "the image was not read back as received")
+
+	for _, model := range []string{haiku, inkling} {
+		s := sit(t, a, model, "What fruit is in the picture you made? Answer with one word.")
+		_, _, chain = readRecords(t, a)
+		is.True(t, strings.Contains(strings.ToLower(lastWords(t, chain)), "apple"), lastWords(t, chain))
+		is.True(t, strings.Contains(s.requests[0], base64.StdEncoding.EncodeToString(received)), "the image was not sent as it is")
+	}
+
+	t.Run("and the model that made it goes on from it", func(t *testing.T) {
+		s := sit(t, a, painter, "What is in your picture? Answer in words, and make no new picture.")
+		_, records, chain = readRecords(t, a)
+		checkRequest(t, a, space, records, chain[:len(chain)-answerParts(chain)], painter, s.requests[0])
+	})
+}

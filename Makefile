@@ -34,3 +34,9 @@ test-testnet: lint-lexicons
 .PHONY: testnet-example
 testnet-example:
 	./testnet/example.sh
+
+# Check the prototype with real models, against the running test network. It needs the keys in .env, takes some ten minutes,
+# and costs about a dollar at the providers, and half an hour of a GPU at Modal.
+.PHONY: test-live
+test-live:
+	set -a && . ./.env && set +a && go test -count 1 -shuffle on -timeout 60m -tags testnet,live -run Live $(TEST_LIVE_FLAGS) ./cmd/samsin

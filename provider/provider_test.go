@@ -260,6 +260,22 @@ func TestModel_Answer(t *testing.T) {
 		}
 	})
 
+	t.Run("logs what the provider says it left out", func(t *testing.T) {
+		for name, test := range map[string]struct{ body, want string }{
+			"anthropic": {`{"stop_reason":"end_turn","content":[],"input_transformations":[{"type":"thinking_dropped","path":"messages.1.content.0","reason":"cold"}]}`, `removed="thinking_dropped messages.1.content.0 cold"`},
+			"openai":    {`{"status":"completed","output":[],"input_transformations":[{"type":"reasoning_dropped","id":"rs_0","reason":"cold"}]}`, `removed="reasoning_dropped rs_0 cold"`},
+		} {
+			var log bytes.Buffer
+			m, err := provider.Open(t.Context(), provider.Options{
+				Provider: name, Name: "kettle", Environ: environ, Transport: &wire{lookUp: lookUps[name], responses: []response{ok(test.body)}},
+				Log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			})
+			is.NotError(t, err)
+			is.NotError(t, ask(t, m))
+			is.True(t, strings.Contains(log.String(), test.want), log.String())
+		}
+	})
+
 	t.Run("never repeats a key that the provider quotes", func(t *testing.T) {
 		for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden} {
 			err := ask(t, open(t, &wire{responses: []response{{status, `{"error":{"message":"What is key-of-openai?"}}`}}}, "openai:kettle"))

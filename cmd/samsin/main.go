@@ -50,7 +50,7 @@ func run(ctx context.Context) error {
 	person := flag.String("person", "", "what a new assistant calls you. Default: asked for")
 	model := flag.String("model", "", "model to start with, as provider:name, from anthropic, openai, google, hetzner, or modal. Default: the one that answered last, or a scripted stand-in")
 	script := flag.String("script", "", "file with a script for the stand-in models. Default: one for trying things out")
-	modelLog := flag.String("model-log", "", "file to add each request for an answer to, exactly as sent to the model, one on each line. It is never read")
+	modelLog := flag.String("model-log", "", "file to add each request for an answer to, exactly as sent to the model, one after another. It is never read")
 	debug := flag.Bool("debug", false, "log each request to the PDS, what the stand-ins are sent, and how many tokens each request to another model took. Never credentials")
 	flag.Parse()
 	if flag.NArg() > 0 {
