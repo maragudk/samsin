@@ -1,0 +1,87 @@
+{
+  "turns": [
+    {
+      "person": "time",
+      "answers": [
+        {"pieces": [
+          {"kind": "thought", "text": "They want the time. I have a tool for that.", "opaque": "c2VhbGVkOiBjaGVjayB0aGUgY2xvY2s="},
+          {"kind": "toolCall", "tool": "current_time", "text": "{}"}
+        ]},
+        {"pieces": [
+          {"kind": "message", "text": "The time is in the result above. I would read it out, but I am only a script."}
+        ]}
+      ]
+    },
+    {
+      "person": "sums",
+      "answers": [
+        {"pieces": [
+          {"kind": "thought", "opaque": "c2VhbGVkOiB0d28gc3VtcyBhdCBvbmNl"},
+          {"kind": "message", "text": "Two sums at once, then."},
+          {"kind": "toolCall", "tool": "calculate", "text": "{\"expression\": \"6 * 7\"}"},
+          {"kind": "toolCall", "tool": "calculate", "text": "{\"expression\": \"(1 + 2) / 4\"}"}
+        ]},
+        {"pieces": [
+          {"kind": "message", "text": "42, and three quarters."}
+        ]}
+      ]
+    },
+    {
+      "person": "fail",
+      "answers": [
+        {"pieces": [
+          {"kind": "toolCall", "tool": "calculate", "text": "{\"expression\": \"1 / 0\"}"}
+        ]},
+        {"pieces": [
+          {"kind": "message", "text": "The calculator refuses to divide by zero, and I am with the calculator."}
+        ]}
+      ]
+    },
+    {
+      "person": "long",
+      "answers": [
+        {"pieces": [
+          {"kind": "toolCall", "tool": "list_primes", "text": "{\"up_to\": 50000}"}
+        ]},
+        {"pieces": [
+          {"kind": "message", "text": "Those are the primes up to 50,000. Too many for a record, so they are in a blob."}
+        ]}
+      ]
+    },
+    {
+      "person": "draw",
+      "answers": [
+        {"pieces": [
+          {"kind": "message", "text": "A clock, from memory."},
+          {"kind": "message", "file": "clock.png", "mimeType": "image/png"}
+        ]}
+      ]
+    },
+    {
+      "person": "cut",
+      "answers": [
+        {"cutOff": true},
+        {"pieces": [
+          {"kind": "message", "text": "My first answer was cut off. This is the second, and the only one that was stored."}
+        ]}
+      ]
+    },
+    {
+      "person": "<image/png>",
+      "answers": [
+        {"pieces": [
+          {"kind": "message", "text": "A picture. I cannot see it, but it was sent to me byte for byte."}
+        ]}
+      ]
+    },
+    {
+      "person": "",
+      "answers": [
+        {"pieces": [
+          {"kind": "thought", "text": "This is not in my script.", "opaque": "c2VhbGVkOiBvZmYgc2NyaXB0"},
+          {"kind": "message", "text": "I am a script that stands in for a model. Say one of these words, and nothing else: time, sums, fail, long, draw, or cut."}
+        ]}
+      ]
+    }
+  ]
+}
