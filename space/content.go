@@ -1,0 +1,112 @@
+package space
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"unicode/utf8"
+
+	comatproto "github.com/bluesky-social/indigo/api/atproto"
+	lexutil "github.com/bluesky-social/indigo/lex/util"
+	"github.com/ipfs/go-cid"
+	"github.com/multiformats/go-multihash"
+
+	"maragu.dev/samsin/llm"
+)
+
+// textContent holds the text in the record, or in a blob of the MIME type if it is too long for that.
+func (s *Space) textContent(ctx context.Context, text, mimeType string) (content, error) {
+	if len(text) <= maxTextBytes && utf8.ValidString(text) {
+		return content{Type: textType, Text: &text}, nil
+	}
+	b, err := s.upload(ctx, []byte(text), mimeType)
+	if err != nil {
+		return content{}, err
+	}
+	// The PDS goes by the first bytes, and takes a text that starts with "BM" for an image. This is known to be text.
+	b.MIMEType = mimeType
+	return content{Type: blobType, Blob: &b}, nil
+}
+
+// fileContent holds the file in a blob. The type is what the PDS makes of the file, unless the file is plain text.
+func (s *Space) fileContent(ctx context.Context, file llm.File) (content, error) {
+	b, err := s.upload(ctx, file.Data, file.MIMEType)
+	if err != nil {
+		return content{}, err
+	}
+	if file.MIMEType == "text/plain" {
+		b.MIMEType = file.MIMEType
+	}
+	return content{Type: blobType, Blob: &b}, nil
+}
+
+func (s *Space) upload(ctx context.Context, data []byte, mimeType string) (blob, error) {
+	var res struct {
+		Blob blob `json:"blob"`
+	}
+	err := s.account.client.LexDo(ctx, lexutil.Procedure, mimeType, "com.atproto.repo.uploadBlob", nil, bytes.NewReader(data), &res)
+	if err != nil {
+		return blob{}, fmt.Errorf("error storing %v bytes of %v: %w", len(data), mimeType, err)
+	}
+	if hash, err := blobCID(data); err != nil {
+		return blob{}, err
+	} else if res.Blob.Ref.Link != hash {
+		return blob{}, fmt.Errorf("error storing %v bytes of %v: the PDS did not store them as they were sent", len(data), mimeType)
+	}
+	s.blobs[res.Blob.Ref.Link] = data
+	return res.Blob, nil
+}
+
+// blobData returns the bytes of a blob. They are fetched once, since a blob's name is the hash of its bytes.
+func (s *Space) blobData(ctx context.Context, link string) ([]byte, error) {
+	if data, ok := s.blobs[link]; ok {
+		return data, nil
+	}
+	data, err := comatproto.SpaceGetBlob(ctx, s.account.client, link, s.account.DID, s.Address)
+	if err != nil {
+		return nil, fmt.Errorf("error fetching the blob %v: %w", link, err)
+	}
+	if hash, err := blobCID(data); err != nil {
+		return nil, err
+	} else if hash != link {
+		return nil, fmt.Errorf("error fetching the blob %v: the bytes that came back have another hash", link)
+	}
+	s.blobs[link] = data
+	return data, nil
+}
+
+func blobCID(data []byte) (string, error) {
+	hash, err := cid.NewPrefixV1(cid.Raw, multihash.SHA2_256).Sum(data)
+	if err != nil {
+		return "", fmt.Errorf("error hashing a blob: %w", err)
+	}
+	return hash.String(), nil
+}
+
+// readContent from a record, or nil if there is none. A blob is read as text if asText is set or its type is text/plain,
+// and as a file otherwise.
+func (s *Space) readContent(ctx context.Context, value jsontext.Value, asText bool) (*llm.Content, error) {
+	if len(value) == 0 || value.Kind() == 'n' {
+		return nil, nil
+	}
+	var c content
+	if err := json.Unmarshal(value, &c); err != nil {
+		return nil, fmt.Errorf("error reading content: %w", err)
+	}
+	switch {
+	case c.Type == textType && c.Text != nil:
+		return &llm.Content{Text: *c.Text}, nil
+	case c.Type == blobType && c.Blob != nil:
+		data, err := s.blobData(ctx, c.Blob.Ref.Link)
+		if err != nil {
+			return nil, err
+		}
+		if asText || c.Blob.MIMEType == "text/plain" {
+			return &llm.Content{Text: string(data)}, nil
+		}
+		return &llm.Content{File: &llm.File{MIMEType: c.Blob.MIMEType, Data: data}}, nil
+	}
+	return nil, fmt.Errorf("error reading content: %q is not a form this program knows", c.Type)
+}
