@@ -22,11 +22,14 @@ import (
 // ErrUnstorable means that the PDS cannot hold a content, however often it is tried.
 var ErrUnstorable = errors.New("it cannot be stored")
 
-// textContent holds the text in the record, or in a blob if it is too long for that. Whoever reads the blob must know
-// that it is text. If mustBePlain is set, they know it only from the type text/plain, and it is an error if the PDS gives
-// the blob another type. The PDS goes by the first bytes, takes a text that starts with "BM" for an image, and refuses a
-// record that says otherwise.
+// textContent holds the text in the record, or in a blob if it is too long for that. The type of a blob is up to the PDS,
+// which can give a text the type of an image. If mustBePlain is set, nothing but the type text/plain says that the blob is
+// text, and it is an error if it gets another, or if the text is not UTF-8.
 func (s *Space) textContent(ctx context.Context, text, mimeType string, mustBePlain bool) (content, error) {
+	if mustBePlain && !utf8.ValidString(text) {
+		return content{}, fmt.Errorf("error storing a text of %v bytes: %w, since it is not UTF-8", len(text), ErrUnstorable)
+	}
+	const maxTextBytes = 20480 // By the Lexicon.
 	if len(text) <= maxTextBytes && utf8.ValidString(text) {
 		return content{Type: textType, Text: &text}, nil
 	}
@@ -35,7 +38,7 @@ func (s *Space) textContent(ctx context.Context, text, mimeType string, mustBePl
 		return content{}, err
 	}
 	if mustBePlain && b.MIMEType != "text/plain" {
-		return content{}, fmt.Errorf("error storing a text of %v bytes: %w, since the PDS takes it for %v by how it starts", len(text), ErrUnstorable, b.MIMEType)
+		return content{}, fmt.Errorf("error storing a text of %v bytes: %w, since the PDS takes it for %v", len(text), ErrUnstorable, b.MIMEType)
 	}
 	return content{Type: blobType, Blob: &b}, nil
 }
@@ -96,8 +99,8 @@ func blobCID(data []byte) (string, error) {
 	return hash.String(), nil
 }
 
-// readContent from a record, or nil if there is none. A blob is read as text if asText is set or its type is text/plain,
-// and as a file otherwise.
+// readContent from a record, or nil if there is none. A blob is read as text if asText is set, or if its type is text/plain
+// and it is UTF-8. Otherwise it is read as a file.
 func (s *Space) readContent(ctx context.Context, value jsontext.Value, asText bool) (*llm.Content, error) {
 	if len(value) == 0 || value.Kind() == 'n' {
 		return nil, nil
@@ -114,7 +117,7 @@ func (s *Space) readContent(ctx context.Context, value jsontext.Value, asText bo
 		if err != nil {
 			return nil, err
 		}
-		if asText || c.Blob.MIMEType == "text/plain" {
+		if asText || c.Blob.MIMEType == "text/plain" && utf8.Valid(data) {
 			return &llm.Content{Text: string(data)}, nil
 		}
 		return &llm.Content{File: &llm.File{MIMEType: c.Blob.MIMEType, Data: data}}, nil

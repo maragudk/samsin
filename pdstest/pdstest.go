@@ -1,5 +1,4 @@
-// Package pdstest has accounts on the local test network for tests, and calls to its PDS that go around the code under
-// test.
+// Package pdstest has accounts on the local test network for tests, and plain calls to its PDS.
 package pdstest
 
 import (

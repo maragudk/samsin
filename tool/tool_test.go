@@ -62,7 +62,7 @@ func TestTool_Run(t *testing.T) {
 	for _, args := range []string{
 		`{"expression":"1 / 0"}`, `{"expression":"1 / (2 - 2)"}`, `{"expression":"1e999999999"}`, `{"expression":"0x10"}`,
 		`{"expression":"2 % 2"}`, `{"expression":"os.Exit(1)"}`, `{"expression":"\"a\" + \"b\""}`, `{"expression":""}`,
-		`{"expression":"!1"}`, `{"expression":"` + strings.Repeat("9", 1001) + `"}`, `{}`, `{"sum":"1"}`, `not json`,
+		`{"expression":"8//2"}`, `{"expression":"8 /* half */"}`, `{"expression":"!1"}`, `{"expression":"` + strings.Repeat("9", 1001) + `"}`, `{}`, `{"sum":"1"}`, `not json`,
 	} {
 		t.Run("calculate fails with "+args[:min(len(args), 40)], func(t *testing.T) {
 			_, err := run(t, "calculate", args)

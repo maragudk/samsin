@@ -2,6 +2,7 @@ package llm_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,6 +80,19 @@ func TestNewRequest(t *testing.T) {
 			{Key: "3", Kind: llm.Message, ByPerson: true},
 		}, nil)
 		is.Equal(t, "person:13 ", show(req))
+	})
+
+	t.Run("leaves out a message that has only opaque data, for another provider", func(t *testing.T) {
+		sealed := []llm.Part{{Key: "1", Kind: llm.Message, ByPerson: true}, {Key: "2", Kind: llm.Message, Model: anvil, Opaque: "sealed"}}
+		is.Equal(t, "person:1 assistant:2(sealed) ", show(llm.NewRequest(anvil, sealed, nil)))
+		is.Equal(t, "person:1 ", show(llm.NewRequest(teapot, sealed, nil)))
+	})
+
+	t.Run("sends a provider none of its opaque data when some of it is in a part of an unknown kind", func(t *testing.T) {
+		withDance := append(slices.Clone(parts), llm.Part{Key: "9", Kind: "interpretiveDance", Model: hammer, Opaque: "secret steps"})
+		is.Equal(t, "person:12 assistant:45 tools:6 assistant:78 ", show(llm.NewRequest(anvil, withDance, nil)))
+		withDance[8].Model = teapot
+		is.Equal(t, "person:12 assistant:3(sealed)4(signed)5 tools:6 assistant:78 ", show(llm.NewRequest(anvil, withDance, nil)))
 	})
 
 	t.Run("passes the tools on in their order", func(t *testing.T) {

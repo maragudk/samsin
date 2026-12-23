@@ -4,7 +4,7 @@
 // A script says what to answer to each thing the person says. The model finds its place in the script from the request
 // alone, as a real model would: from the last thing the person said, and from how many times it has been sent the results
 // of tools since. Only cut-off answers take more than that, since the request that follows one is the same as before. The
-// model counts how often it has been sent the same request in a row.
+// model counts how often it has been sent the same request in a row without giving a whole answer.
 package standin
 
 import (
@@ -91,7 +91,7 @@ type Model struct {
 
 	mu    sync.Mutex
 	last  string // The last request.
-	times int    // How many times in a row it was sent.
+	times int    // How many times in a row it was sent, since a whole answer.
 }
 
 // NewModel that follows the script. sent is called with each request, exactly as the model gets it.
@@ -103,7 +103,7 @@ func (m *Model) Info() llm.Info {
 	return m.info
 }
 
-// Takes text and images.
+// Takes images of any type.
 func (m *Model) Takes(mimeType string) bool {
 	return strings.HasPrefix(mimeType, "image/")
 }
@@ -200,6 +200,7 @@ func (m *Model) Answer(ctx context.Context, req llm.Request) ([]llm.Piece, error
 	if answer.CutOff {
 		return nil, llm.ErrCutOff
 	}
+	m.last, m.times = "", 0
 
 	var pieces []llm.Piece
 	for _, p := range answer.Pieces {

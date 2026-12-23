@@ -1,8 +1,8 @@
 // Command samsin holds a conversation with an AI assistant in the terminal, and writes each part of it into the private
 // Space of that assistant in the person's own atproto account.
 //
-// The records are the only state. Nothing is kept on disk, and nothing is read from it but the files that the person
-// names. The account is given in the environment, or with flags:
+// The records are the only state. The only files written are those that the person asks for, with /save or -model-log, and
+// the only ones read are those that the person names. The account is given in the environment, or with flags:
 //
 //	SAMSIN_PDS       the URL of the account's PDS
 //	SAMSIN_HANDLE    the account's handle

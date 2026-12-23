@@ -23,6 +23,9 @@ type exchange struct {
 
 // say something as the person, and get an answer.
 func (e *exchange) say(ctx context.Context, contents ...llm.Content) error {
+	if err := e.checkFiles(e.conversation.Parts()); err != nil {
+		return err
+	}
 	// The program may have been stopped after a tool call was stored and before its result was.
 	if err := e.runOpenCalls(ctx); err != nil {
 		return err

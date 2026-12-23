@@ -22,6 +22,8 @@ type Conversation struct {
 	space *Space
 	uri   string
 	parts []part
+	// unsettled is true if there may be parts in the Space that are not in parts.
+	unsettled bool
 }
 
 // part of a conversation, as its record and as read from it.
@@ -99,13 +101,18 @@ func (c *Conversation) read(ctx context.Context) ([]part, error) {
 	}
 	var parts []part
 	for _, r := range records {
+		// A record that cannot be read is trouble for its own conversation only.
+		var in struct {
+			Conversation string `json:"conversation"`
+		}
+		if err := json.Unmarshal(r.Value, &in); err != nil || in.Conversation != c.uri {
+			continue
+		}
 		p := part{Record: r}
 		if err := json.Unmarshal(r.Value, &p.value); err != nil {
 			return nil, fmt.Errorf("error reading %v: %w", r.URI, err)
 		}
-		if p.value.Conversation == c.uri {
-			parts = append(parts, p)
-		}
+		parts = append(parts, p)
 	}
 	parts, ends, err := chain(parts, part.linked)
 	if err != nil {
@@ -115,32 +122,32 @@ func (c *Conversation) read(ctx context.Context) ([]part, error) {
 	return parts, nil
 }
 
-// models in the Space by their address.
-func (s *Space) models(ctx context.Context) (map[string]llm.Info, error) {
+// models in the Space by their links. One that cannot be read is left out.
+func (s *Space) models(ctx context.Context) (map[strongRef]llm.Info, error) {
 	records, err := s.list(ctx, modelCollection)
 	if err != nil {
 		return nil, err
 	}
-	models := map[string]llm.Info{}
+	models := map[strongRef]llm.Info{}
 	for _, r := range records {
 		var m modelRecord
 		if err := json.Unmarshal(r.Value, &m); err != nil {
-			return nil, fmt.Errorf("error reading %v: %w", r.URI, err)
+			continue
 		}
-		models[r.URI] = llm.Info{Name: m.Name, DisplayName: m.DisplayName, Provider: m.Provider}
+		models[r.link()] = llm.Info{Name: m.Name, DisplayName: m.DisplayName, Provider: m.Provider}
 	}
 	return models, nil
 }
 
 // add a part whose record is in the Space, after reading from the record what a model needs of it.
-func (c *Conversation) add(ctx context.Context, p part, models map[string]llm.Info) error {
+func (c *Conversation) add(ctx context.Context, p part, models map[strongRef]llm.Info) error {
 	fail := func(err error) error {
 		return fmt.Errorf("error reading %v: %w", p.URI, err)
 	}
 
-	model, ok := models[p.value.Model.URI]
+	model, ok := models[p.value.Model]
 	if !ok {
-		return fail(fmt.Errorf("it names a model that is not in the Space: %v", p.value.Model.URI))
+		return fail(fmt.Errorf("it names a model that is not in the Space, cannot be read, or has changed since: %v", p.value.Model.URI))
 	}
 	p.Part = llm.Part{
 		Key:      p.key,
@@ -167,8 +174,16 @@ func (c *Conversation) add(ctx context.Context, p part, models map[string]llm.In
 	case toolResultType:
 		p.Kind = llm.ToolResult
 	default:
-		// A kind from another app, or from a later version. It keeps its place in the chain, and nothing more is known.
+		// A kind from another app, or from a later version. It keeps its place in the chain, and all that is known is
+		// whether it has opaque data.
 		p.Kind = llm.Kind(k.Type)
+		opaque, err := c.space.readContent(ctx, p.value.OpaqueContent, true)
+		if err != nil {
+			return fail(err)
+		}
+		if opaque != nil {
+			p.Opaque = opaque.Text
+		}
 		c.parts = append(c.parts, p)
 		return nil
 	}
@@ -182,9 +197,9 @@ func (c *Conversation) add(ctx context.Context, p part, models map[string]llm.In
 		if known.Call == nil {
 			return fail(errors.New("it names no tool call"))
 		}
-		call, ok := c.find(func(other part) bool { return other.URI == known.Call.URI })
+		call, ok := c.find(func(other part) bool { return other.Kind == llm.ToolCall && other.link() == *known.Call })
 		if !ok {
-			return fail(fmt.Errorf("it is the result of a call that does not come before it: %v", known.Call.URI))
+			return fail(fmt.Errorf("it is the result of a call that does not come before it, or has changed since: %v", known.Call.URI))
 		}
 		p.Tool, p.Call = call.Tool, call.Key
 	}
@@ -222,11 +237,11 @@ func (c *Conversation) Parts() []llm.Part {
 	return parts
 }
 
-// OpenCalls at the end of the conversation, which are the tool calls that have no result yet.
+// OpenCalls are the tool calls since the person last said something that have no result yet.
 func (c *Conversation) OpenCalls() []llm.Part {
 	hasResult := map[string]bool{}
 	start := len(c.parts)
-	for start > 0 && (c.parts[start-1].Kind == llm.ToolCall || c.parts[start-1].Kind == llm.ToolResult) {
+	for start > 0 && !c.parts[start-1].ByPerson {
 		start--
 		hasResult[c.parts[start].Call] = true
 	}
@@ -353,6 +368,9 @@ func (c *Conversation) append(ctx context.Context, accept func([]llm.Part) error
 	if len(drafts) == 0 {
 		return nil, nil
 	}
+	if c.unsettled {
+		return nil, fmt.Errorf("error writing to the conversation %v: %w. Open the conversation again to see", c.Key, errUnknownOutcome)
+	}
 
 	var parent *strongRef
 	if n := len(c.parts); n > 0 {
@@ -417,6 +435,7 @@ func (c *Conversation) append(ctx context.Context, accept func([]llm.Part) error
 	}
 
 	if err := c.space.write(ctx, records...); err != nil {
+		c.unsettled = errors.Is(err, errUnknownOutcome)
 		return nil, err
 	}
 	c.parts = extended.parts

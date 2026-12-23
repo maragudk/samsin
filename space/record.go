@@ -7,6 +7,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/bluesky-social/indigo/api/agnostic"
 	"github.com/bluesky-social/indigo/atproto/atclient"
@@ -103,9 +104,6 @@ type kind struct {
 const (
 	textType = "org.samsin.alpha.defs#text"
 	blobType = "org.samsin.alpha.defs#blob"
-
-	// maxTextBytes is the most text that a record holds, by the Lexicon. Anything longer is a blob.
-	maxTextBytes = 20480
 )
 
 type content struct {
@@ -157,7 +155,11 @@ func (s *Space) prepare(collection, key string, value any) (Record, error) {
 	return Record{URI: s.uri(collection, key), CID: hash.String(), Value: b, collection: collection, key: key}, nil
 }
 
-// write prepared records, all of them or none.
+// errUnknownOutcome means that a write may or may not have been stored.
+var errUnknownOutcome = errors.New("it is not known whether it was stored")
+
+// write prepared records, all of them or none. If no answer comes back, the PDS is asked whether they are there. The error
+// is [errUnknownOutcome] if it does not answer that either.
 func (s *Space) write(ctx context.Context, records ...Record) error {
 	input := &agnostic.SpaceApplyWrites_Input{Repo: s.account.DID, Space: s.Address}
 	for _, r := range records {
@@ -174,6 +176,15 @@ func (s *Space) write(ctx context.Context, records ...Record) error {
 	if errors.As(err, &apiErr) && apiErr.Name == "InvalidMimeType" {
 		return fmt.Errorf("error writing to the Space: %w, since the PDS disagrees about the type of a blob: %v", ErrUnstorable, apiErr.Message)
 	}
+	if err != nil && (apiErr == nil || apiErr.StatusCode >= http.StatusInternalServerError) {
+		stored, checkErr := s.isStored(ctx, records[0])
+		if checkErr != nil {
+			return fmt.Errorf("error writing to the Space: %w: %w", errUnknownOutcome, err)
+		}
+		if stored {
+			return nil
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("error writing to the Space: %w", err)
 	}
@@ -188,6 +199,17 @@ func (s *Space) write(ctx context.Context, records ...Record) error {
 		}
 	}
 	return nil
+}
+
+func (s *Space) isStored(ctx context.Context, r Record) (bool, error) {
+	res, err := agnostic.SpaceGetRecord(ctx, s.account.client, r.collection, s.account.DID, r.key, s.Address)
+	if isNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("error looking for %v: %w", r.URI, err)
+	}
+	return res.Cid == r.CID, nil
 }
 
 // list the records in a collection, the newest key first.
@@ -211,7 +233,7 @@ func (s *Space) list(ctx context.Context, collection string) ([]Record, error) {
 				key:        r.Rkey,
 			})
 		}
-		if res.Cursor == nil {
+		if res.Cursor == nil || *res.Cursor == "" {
 			return records, nil
 		}
 		cursor = *res.Cursor

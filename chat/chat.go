@@ -98,19 +98,6 @@ func Run(ctx context.Context, opts Options) error {
 	}
 }
 
-const help = `Type a message to send it. A line that starts with / is a command:
-
-/file <path> [message]   send a file, such as an image, and a message with it
-/again                   ask for an answer when there is none, for example after an error
-/save <path>             save the last file from the assistant
-/model [name]            list the models, or go on with another one
-/new [title]             start another conversation
-/list                    list the conversations
-/open <number or key>    go on with another conversation
-/raw                     show the records of this conversation
-/quit                    leave
-`
-
 // do what the line says, and report whether the person wants to leave.
 func (t *terminal) do(ctx context.Context, line string) (bool, error) {
 	if !strings.HasPrefix(line, "/") {
@@ -137,7 +124,7 @@ func (t *terminal) do(ctx context.Context, line string) (bool, error) {
 
 	case "/again":
 		parts := t.conversation.Parts()
-		if n := len(parts); n == 0 || !parts[n-1].ByPerson && parts[n-1].Kind != llm.ToolCall && parts[n-1].Kind != llm.ToolResult {
+		if n := len(parts); n == 0 || !parts[n-1].ByPerson && parts[n-1].Kind != llm.ToolResult && len(t.conversation.OpenCalls()) == 0 {
 			return false, errors.New("there is nothing to answer")
 		}
 		return false, t.exchange().answer(ctx)
@@ -181,7 +168,7 @@ func (t *terminal) do(ctx context.Context, line string) (bool, error) {
 			if s.Key == t.conversation.Key {
 				mark = "*"
 			}
-			t.printf("%v %3v  %v  %4v parts  %v\n", mark, i+1, s.Key, s.Parts, clean(shorten(oneLine(titleOf(s)), 60)))
+			t.printf("%v %3v  %v  %4v parts  %v\n", mark, i+1, s.Key, s.Parts, shorten(oneLine(titleOf(s)), 60))
 		}
 		return false, nil
 
@@ -209,11 +196,31 @@ func (t *terminal) do(ctx context.Context, line string) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("error encoding records: %w", err)
 		}
-		t.printf("%s\n", b)
+		// JSON has escapes for the control characters that it does not escape by itself.
+		var escaped strings.Builder
+		for _, r := range string(b) {
+			if r != '\n' && unicode.IsControl(r) {
+				fmt.Fprintf(&escaped, `\u%04x`, r)
+				continue
+			}
+			escaped.WriteRune(r)
+		}
+		t.printf("%v\n", escaped.String())
 		return false, nil
 
 	case "/help":
-		t.printf("%v", help)
+		t.printf("%v", `Type a message to send it. A line that starts with / is a command:
+
+/file <path> [message]   send a file, such as an image, and a message with it
+/again                   ask for an answer when there is none, for example after an error
+/save <path>             save the last file from the assistant
+/model [name]            list the models, or go on with another one
+/new [title]             start another conversation
+/list                    list the conversations
+/open <number or key>    go on with another conversation
+/raw                     show the records of this conversation
+/quit                    leave
+`)
 		return false, nil
 
 	case "/quit":
@@ -244,7 +251,9 @@ func (t *terminal) openSpace(ctx context.Context) error {
 	var assistants []*space.Space
 	for _, s := range spaces {
 		if s.AssistantName == "" {
-			unfinished = s
+			if s.Personal {
+				unfinished = s
+			}
 			continue
 		}
 		assistants = append(assistants, s)
@@ -261,7 +270,7 @@ func (t *terminal) openSpace(ctx context.Context) error {
 	case name == "":
 		t.printf("Your assistants:\n")
 		for _, s := range assistants {
-			t.printf("  %v\n", clean(s.AssistantName))
+			t.printf("  %v\n", s.AssistantName)
 		}
 		if name, err = t.ask("Who do you want to talk to? A new name makes a new assistant. "); err != nil {
 			return err
@@ -292,10 +301,14 @@ func (t *terminal) openSpace(ctx context.Context) error {
 		}
 	}
 
+	if !t.space.Personal {
+		return fmt.Errorf("the Space %v is not a personal one, so others may read it. I only write into a private Space", t.space.Address)
+	}
+
 	if t.space.PersonName == "" {
 		name := t.Person
 		if name == "" {
-			if name, err = t.ask(fmt.Sprintf("What should %v call you? ", clean(t.space.AssistantName))); err != nil {
+			if name, err = t.ask(fmt.Sprintf("What should %v call you? ", t.space.AssistantName)); err != nil {
 				return err
 			}
 		}
@@ -342,10 +355,8 @@ func (t *terminal) open(ctx context.Context, key string) error {
 		t.printf("(This conversation has %v branches. Going on from the end of the one written to last.)\n", c.Ends)
 	}
 	for _, p := range parts {
-		switch p.Kind {
-		case llm.Message, llm.Thought, llm.ToolCall, llm.ToolResult:
-		default:
-			t.printf("(The part %v is of a kind I do not know, %v. No model is sent it.)\n", p.Key, clean(string(p.Kind)))
+		if !p.Kind.Known() {
+			t.printf("(The part %v is of a kind I do not know, %v. No model is sent it.)\n", p.Key, string(p.Kind))
 		}
 	}
 
@@ -384,12 +395,19 @@ func (t *terminal) save(path string) error {
 	if path == "" {
 		return errors.New("where to? For example: /save drawing.png")
 	}
-	path, _ = splitPath(path)
+	path, rest := splitPath(path)
+	if rest != "" {
+		return errors.New("a path with spaces goes in quotes")
+	}
+	path, err := expandHome(path)
+	if err != nil {
+		return err
+	}
 	for _, p := range slices.Backward(t.conversation.Parts()) {
 		if p.ByPerson || p.Clear == nil || p.Clear.File == nil {
 			continue
 		}
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return fmt.Errorf("error saving: %w", err)
 		}
@@ -397,7 +415,7 @@ func (t *terminal) save(path string) error {
 		if err := errors.Join(err, f.Close()); err != nil {
 			return fmt.Errorf("error saving: %w", err)
 		}
-		t.printf("Saved %v bytes of %v to %v\n", len(p.Clear.File.Data), clean(p.Clear.File.MIMEType), path)
+		t.printf("Saved %v bytes of %v to %v\n", len(p.Clear.File.Data), p.Clear.File.MIMEType, path)
 		return nil
 	}
 	return errors.New("the assistant has not sent a file")
@@ -427,12 +445,9 @@ func (t *terminal) readLine() (string, error) {
 
 // readFile at the path, with its MIME type by its name, or else by its first bytes.
 func readFile(path string) (llm.File, error) {
-	if rest, ok := strings.CutPrefix(path, "~/"); ok {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return llm.File{}, fmt.Errorf("error reading the file: %w", err)
-		}
-		path = filepath.Join(home, rest)
+	path, err := expandHome(path)
+	if err != nil {
+		return llm.File{}, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -447,6 +462,19 @@ func readFile(path string) (llm.File, error) {
 		return llm.File{}, fmt.Errorf("error reading the type of the file: %w", err)
 	}
 	return llm.File{MIMEType: mimeType, Data: data}, nil
+}
+
+// expandHome directory at the start of the path.
+func expandHome(path string) (string, error) {
+	rest, ok := strings.CutPrefix(path, "~/")
+	if !ok {
+		return path, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("error finding the home directory: %w", err)
+	}
+	return filepath.Join(home, rest), nil
 }
 
 // splitPath from what follows it. A path with spaces is in quotes, or has a backslash before each space.
@@ -471,8 +499,11 @@ func splitPath(s string) (string, string) {
 	return path.String(), ""
 }
 
-// show a part of the conversation.
+// show a part of the conversation, if it is of a known kind.
 func (t *terminal) show(p llm.Part) {
+	if !p.Kind.Known() {
+		return
+	}
 	var text string
 	switch {
 	case p.Clear == nil:
@@ -485,24 +516,24 @@ func (t *terminal) show(p llm.Part) {
 
 	switch {
 	case p.ByPerson:
-		t.printf("%v: %v\n", clean(t.space.PersonName), clean(text))
+		t.printf("%v: %v\n", t.space.PersonName, text)
 	case p.Kind == llm.Message:
-		t.printf("%v: %v\n", clean(t.space.AssistantName), clean(text))
+		t.printf("%v: %v\n", t.space.AssistantName, text)
 	case p.Kind == llm.Thought:
-		t.printf("  thought: %v\n", clean(text))
+		t.printf("  thought: %v\n", text)
 	case p.Kind == llm.ToolCall:
-		t.printf("  tool call: %v %v\n", clean(p.Tool), clean(shorten(oneLine(text), 300)))
+		t.printf("  tool call: %v %v\n", p.Tool, shorten(oneLine(text), 300))
 	case p.Kind == llm.ToolResult && p.Failed:
-		t.printf("  tool failed: %v: %v\n", clean(p.Tool), clean(shorten(oneLine(text), 300)))
+		t.printf("  tool failed: %v: %v\n", p.Tool, shorten(oneLine(text), 300))
 	case p.Kind == llm.ToolResult:
-		t.printf("  tool result: %v: %v\n", clean(p.Tool), clean(shorten(oneLine(text), 300)))
+		t.printf("  tool result: %v: %v\n", p.Tool, shorten(oneLine(text), 300))
 	}
 }
 
 func (t *terminal) printConversation() {
 	t.printf("conversation  %v, %v parts", t.conversation.Key, len(t.conversation.Parts()))
 	if t.conversation.Title != "" {
-		t.printf(", %v", clean(t.conversation.Title))
+		t.printf(", %v", t.conversation.Title)
 	}
 	t.printf("\n")
 }
@@ -511,13 +542,14 @@ func (t *terminal) printModel() {
 	t.printf("model         %v\n", describe(t.model.Info()))
 }
 
+// printf to the terminal, without anything that could control it.
 func (t *terminal) printf(format string, args ...any) {
 	// There is nowhere to report that the terminal cannot be written to.
-	_, _ = fmt.Fprintf(t.Out, format, args...)
+	_, _ = io.WriteString(t.Out, clean(fmt.Sprintf(format, args...)))
 }
 
 func describe(info llm.Info) string {
-	return clean(fmt.Sprintf("%v, from %v", info.Name, info.Provider))
+	return fmt.Sprintf("%v, from %v", info.Name, info.Provider)
 }
 
 func titleOf(s space.Summary) string {

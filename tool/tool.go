@@ -1,4 +1,4 @@
-// Package tool holds the tools that the program offers to a model. None of them touches anything outside the process.
+// Package tool has a few small tools that a model can call. None of them touches anything outside the process.
 package tool
 
 import (
@@ -27,7 +27,7 @@ func (t Tool) Run(args string) (string, error) {
 	return t.run(args)
 }
 
-// All the tools, in the order they are sent to a model.
+// All the tools, always in the same order.
 func All() []Tool {
 	return []Tool{
 		{
@@ -99,7 +99,8 @@ func calculate(expression string) (string, error) {
 		return "", errors.New("the expression is over 1000 characters")
 	}
 	expr, err := parser.ParseExpr(expression)
-	if err != nil {
+	// The parser skips comments, so 8//2 would be 8.
+	if err != nil || strings.Contains(expression, "//") || strings.Contains(expression, "/*") {
 		return "", fmt.Errorf("cannot read %q as an expression", expression)
 	}
 	result, err := evaluate(expr)
@@ -177,7 +178,7 @@ func listPrimes(upTo int) string {
 			continue
 		}
 		fmt.Fprintln(&b, n)
-		for m := n * n; m <= upTo; m += n {
+		for m := 2 * n; m <= upTo; m += n {
 			composite[m] = true
 		}
 	}

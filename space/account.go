@@ -1,7 +1,8 @@
 // Package space reads and writes the private Space of an assistant, in a person's own atproto account.
 //
 // The records in the Space are the only state. A record is checked against its Lexicon, samsin's rules, and the form of
-// its key before it is written, and what the program goes on with is read from the record as written.
+// its key before it is written. The parts of a [Conversation] are always what their records say, also right after they are
+// written.
 package space
 
 import (
@@ -45,7 +46,7 @@ type LogInOptions struct {
 	Host     string
 	Handle   string
 	Password string
-	// Log gets a line for each request, without credentials.
+	// Log is optional. It gets a line for each request, without credentials.
 	Log *slog.Logger
 }
 
@@ -56,6 +57,9 @@ func LogIn(ctx context.Context, opts LogInOptions) (*Account, error) {
 		return nil, err
 	}
 
+	if opts.Log == nil {
+		opts.Log = slog.New(slog.DiscardHandler)
+	}
 	opts.Log.Debug("Opening a session at the PDS", "host", opts.Host, "handle", opts.Handle)
 	loginCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -91,7 +95,7 @@ func (a *Account) Spaces(ctx context.Context) ([]*Space, error) {
 			}
 			spaces = append(spaces, s)
 		}
-		if res.Cursor == nil {
+		if res.Cursor == nil || *res.Cursor == "" {
 			return spaces, nil
 		}
 		cursor = *res.Cursor
@@ -114,9 +118,17 @@ func (a *Account) open(ctx context.Context, address string) (*Space, error) {
 	if _, err := syntax.ParseSpaceRef(address); err != nil {
 		return nil, fmt.Errorf("error reading the address of a Space: %w", err)
 	}
-	s := &Space{Address: address, account: a, blobs: map[string][]byte{}}
+	res, err := comatproto.SpaceGetSpace(ctx, a.client, address)
+	if err != nil {
+		return nil, fmt.Errorf("error reading who has access to the Space %v: %w", address, err)
+	}
+	s := &Space{
+		Address:  address,
+		Personal: res.Policy != nil && res.Policy.PersonalspacePolicy != nil,
+		account:  a,
+		blobs:    map[string][]byte{},
+	}
 
-	var err error
 	if s.AssistantName, err = s.readName(ctx, assistantCollection); err != nil {
 		return nil, err
 	}

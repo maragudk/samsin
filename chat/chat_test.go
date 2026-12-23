@@ -4,11 +4,14 @@ package chat_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,12 +24,7 @@ import (
 	"maragu.dev/samsin/tool"
 )
 
-const (
-	harbourPath = "../testdata/media/harbour.png"
-	soundPath   = "../testdata/media/boats.wav"
-)
-
-// parrot is a model that answers with what answer gives for a request. It takes only images.
+// parrot is a model that answers with what answer gives for a request. It takes only images of type image/png.
 type parrot struct {
 	name   string
 	answer func(req llm.Request) ([]llm.Piece, error)
@@ -136,6 +134,23 @@ func TestRun_setup(t *testing.T) {
 		is.Equal(t, s.Address, a.Space(t))
 	})
 
+	t.Run("does not write into a Space that others may read", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		opts := options(t, a, &parrot{name: "polly", answer: says("Squawk.")})
+		run(t, opts, "Hello.")
+		status, body := pdstest.Post(t, a.Token, "com.atproto.space.updateSpace", map[string]any{
+			"space": a.Space(t), "policy": map[string]any{"$type": "com.atproto.memberspace.policy"},
+		})
+		is.Equal(t, http.StatusOK, status, string(body))
+		before := len(a.Records(t, a.Space(t)))
+
+		var out strings.Builder
+		opts.In, opts.Out = strings.NewReader("Psst."), &out
+		err := chat.Run(t.Context(), opts)
+		is.True(t, err != nil && strings.Contains(err.Error(), "others may read"), fmt.Sprint(err))
+		is.Equal(t, before, len(a.Records(t, a.Space(t))))
+	})
+
 	t.Run("gives each assistant a Space of its own", func(t *testing.T) {
 		a := pdstest.NewAccount(t)
 		opts := options(t, a, &parrot{name: "polly", answer: says("Squawk.")})
@@ -208,6 +223,15 @@ func TestRun_turns(t *testing.T) {
 		is.Equal(t, "4", parts(t, a)[5].Clear.Text)
 	})
 
+	t.Run("runs a tool that is called before the end of an answer", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		p := &parrot{name: "polly", answer: inOrder(func(llm.Request) ([]llm.Piece, error) {
+			return []llm.Piece{call("calculate", `{"expression":"1+1"}`), message("Let me see.")}, nil
+		}, says("Two."))}
+		run(t, options(t, a, p), "What is one and one?")
+		is.Equal(t, "person message, toolCall, message, toolResult, message", kinds(parts(t, a)))
+	})
+
 	t.Run("stops a model that only calls tools", func(t *testing.T) {
 		a := pdstest.NewAccount(t)
 		p := &parrot{name: "polly", answer: func(llm.Request) ([]llm.Piece, error) { return []llm.Piece{call("current_time", `{}`)}, nil }}
@@ -217,10 +241,21 @@ func TestRun_turns(t *testing.T) {
 }
 
 func TestRun_commands(t *testing.T) {
+	const harbourPath = "../testdata/media/harbour.png"
+
 	t.Run("a file is refused, and not stored, when the model cannot take it", func(t *testing.T) {
 		a := pdstest.NewAccount(t)
-		out := run(t, options(t, a, &parrot{name: "polly", answer: says("Squawk.")}), "/file "+soundPath+" Listen!")
+		out := run(t, options(t, a, &parrot{name: "polly", answer: says("Squawk.")}), "/file ../testdata/media/boats.wav Listen!")
 		contains(t, out, "error: polly cannot take a file of type audio/")
+		is.Equal(t, 0, len(parts(t, a)))
+	})
+
+	t.Run("a text file that is not UTF-8 is refused, and not stored", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		path := filepath.Join(t.TempDir(), "notes.txt")
+		is.NotError(t, os.WriteFile(path, []byte("bl\xe5b\xe6rgr\xf8d"), 0o600))
+		out := run(t, options(t, a, &parrot{name: "polly", answer: says("Squawk.")}), "/file "+path)
+		contains(t, out, "error: polly cannot take a file of type text/plain")
 		is.Equal(t, 0, len(parts(t, a)))
 	})
 
@@ -254,6 +289,14 @@ func TestRun_commands(t *testing.T) {
 		contains(t, out, "error: there is no model dodo")
 	})
 
+	t.Run("nothing is stored for a model that cannot take what is in the conversation", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		run(t, options(t, a, &parrot{name: "polly", answer: says("Squawk.")}), "/file "+harbourPath)
+		out := run(t, options(t, a, &textOnly{parrot{name: "deaf"}}), "Are you there?")
+		contains(t, out, "error: deaf cannot take a file of type image/png")
+		is.Equal(t, "person message, message", kinds(parts(t, a)))
+	})
+
 	t.Run("a conversation goes on with the model that answered last", func(t *testing.T) {
 		a := pdstest.NewAccount(t)
 		polly, molly := &parrot{name: "polly", answer: says("Squawk.")}, &parrot{name: "molly", answer: says("Tweet.")}
@@ -284,7 +327,8 @@ func TestRun_commands(t *testing.T) {
 		p := &parrot{name: "polly", answer: func(llm.Request) ([]llm.Piece, error) {
 			return []llm.Piece{{Kind: llm.Message, Clear: &llm.Content{File: &llm.File{MIMEType: "image/png", Data: harbour}}}}, nil
 		}}
-		out := run(t, options(t, pdstest.NewAccount(t), p), "/save "+path, "Draw.", "/save "+path, "/save "+path)
+		out := run(t, options(t, pdstest.NewAccount(t), p), "/save "+path, "Draw.", "/save "+path+" please", "/save "+path, "/save "+path)
+		contains(t, out, "error: a path with spaces goes in quotes")
 		contains(t, out, "error: the assistant has not sent a file")
 		contains(t, out, "Saved 65966 bytes of image/png")
 		contains(t, out, "file exists")
@@ -296,6 +340,34 @@ func TestRun_commands(t *testing.T) {
 	t.Run("what could control the terminal is not printed", func(t *testing.T) {
 		out := run(t, options(t, pdstest.NewAccount(t), &parrot{name: "polly", answer: says("\x1b[2JBoo!\a")}), "Hello.")
 		contains(t, out, "\ufffd[2JBoo!\ufffd")
+
+		p := &parrot{name: "polly", answer: inOrder(
+			func(llm.Request) ([]llm.Piece, error) { return nil, errors.New("\x1b[2J") },
+			says("\u009b2J"))}
+		opts := options(t, pdstest.NewAccount(t), p)
+		opts.Assistant, opts.Person = "Pip\x1b[2J", "Robin\x1b[2J"
+		out = run(t, opts, "Hello.", "/again", "/raw")
+		is.True(t, !strings.ContainsAny(out, "\x1b\u009b"), out)
+		contains(t, out, `"text": "\u009b2J"`)
+	})
+
+	t.Run("a part of an unknown kind is only mentioned", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		opts := options(t, a, &parrot{name: "polly", answer: says("Squawk.")})
+		run(t, opts, "Hello.")
+		records := a.Records(t, a.Space(t))
+		i := slices.IndexFunc(records, func(r pdstest.Record) bool { return strings.Contains(string(r.Value), "Hello.") })
+		var value map[string]any
+		is.NotError(t, json.Unmarshal(records[i].Value, &value))
+		value["kind"] = map[string]any{"$type": "com.example.dance"}
+		status, body := pdstest.Post(t, a.Token, "com.atproto.space.createRecord", map[string]any{
+			"space": a.Space(t), "repo": a.DID, "collection": records[i].Collection, "record": value,
+		})
+		is.Equal(t, http.StatusOK, status, string(body))
+
+		out := run(t, opts)
+		contains(t, out, "is of a kind I do not know, com.example.dance")
+		is.True(t, !strings.Contains(out, "0 bytes"), out)
 	})
 
 	t.Run("an unknown command is not sent to the model", func(t *testing.T) {

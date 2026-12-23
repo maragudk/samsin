@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -92,6 +95,12 @@ func TestLogIn(t *testing.T) {
 		a := pdstest.NewAccount(t)
 		_, err := space.LogIn(t.Context(), space.LogInOptions{Host: a.Host, Handle: a.Handle, Password: "password1", Log: slog.New(slog.DiscardHandler)})
 		is.True(t, err != nil)
+	})
+
+	t.Run("needs no log", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		_, err := space.LogIn(t.Context(), space.LogInOptions{Host: a.Host, Handle: a.Handle, Password: a.Password})
+		is.NotError(t, err)
 	})
 
 	t.Run("logs requests without credentials", func(t *testing.T) {
@@ -228,7 +237,7 @@ func TestConversation_AppendAnswer(t *testing.T) {
 	})
 }
 
-// A long text that starts like a file of some other type. The PDS goes by the first bytes.
+// The PDS can give a long text the type of a file.
 func TestTextThatStartsLikeAFile(t *testing.T) {
 	long := "BM" + strings.Repeat("W", 20480)
 
@@ -253,7 +262,7 @@ func TestTextThatStartsLikeAFile(t *testing.T) {
 		is.Equal(t, 0, len(c.Parts()))
 	})
 
-	// The PDS keeps one type for the bytes of a blob, and refuses a record that gives them two.
+	// The PDS refuses a record that gives the same blob two types.
 	t.Run("is refused when the same long text is both clear and opaque", func(t *testing.T) {
 		_, _, c := newConversation(t)
 		same := strings.Repeat("s", 20481)
@@ -292,6 +301,119 @@ func TestConversation_AppendByPerson(t *testing.T) {
 	})
 }
 
+func TestConversation_AppendResult(t *testing.T) {
+	t.Run("refuses text that is not UTF-8", func(t *testing.T) {
+		_, _, c := newConversation(t)
+		parts, err := c.AppendAnswer(t.Context(), anvil, tools, []llm.Piece{{Kind: llm.ToolCall, Tool: "drop", Clear: text(`{}`)}})
+		is.NotError(t, err)
+		_, err = c.AppendResult(t.Context(), parts[0].Key, "\xe6", false)
+		is.True(t, errors.Is(err, space.ErrUnstorable))
+	})
+}
+
+// The connection to the PDS can break after a write was sent, and then the program is not told what became of it.
+func TestBrokenConnection(t *testing.T) {
+	clang := []llm.Piece{{Kind: llm.Message, Clear: text("Clang.")}, {Kind: llm.Message, Clear: text("Clong.")}}
+
+	// setup returns a conversation through a proxy to the PDS, which hands each request to the hook that is set.
+	setup := func(t *testing.T) (pdstest.Account, *space.Space, *space.Conversation, *func(w http.ResponseWriter, req *http.Request, forward http.Handler)) {
+		t.Helper()
+		a := pdstest.NewAccount(t)
+		target, err := url.Parse(a.Host)
+		is.NotError(t, err)
+		var hook func(w http.ResponseWriter, req *http.Request, forward http.Handler)
+		forward := httputil.NewSingleHostReverseProxy(target)
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if hook == nil {
+				forward.ServeHTTP(w, req)
+				return
+			}
+			hook(w, req, forward)
+		}))
+		t.Cleanup(proxy.Close)
+		through := a
+		through.Host = proxy.URL
+		s, err := logIn(t, through).CreateSpace(t.Context())
+		is.NotError(t, err)
+		is.NotError(t, s.CreateAssistant(t.Context(), "Pip"))
+		c, err := s.StartConversation(t.Context(), "")
+		is.NotError(t, err)
+		// The model's record is there already, so the next write is the one of the parts.
+		_, err = c.AppendAnswer(t.Context(), anvil, nil, clang[:1])
+		is.NotError(t, err)
+		return a, s, c, &hook
+	}
+	isWrite := func(req *http.Request) bool { return strings.HasSuffix(req.URL.Path, "applyWrites") }
+
+	t.Run("a write that was stored counts, though the answer to it was lost", func(t *testing.T) {
+		_, s, c, hook := setup(t)
+		*hook = func(w http.ResponseWriter, req *http.Request, forward http.Handler) {
+			if isWrite(req) {
+				forward.ServeHTTP(httptest.NewRecorder(), req)
+				panic(http.ErrAbortHandler)
+			}
+			forward.ServeHTTP(w, req)
+		}
+		_, err := c.AppendAnswer(t.Context(), anvil, nil, clang)
+		is.NotError(t, err)
+		*hook = nil
+		_, err = c.AppendAnswer(t.Context(), anvil, nil, clang)
+		is.NotError(t, err)
+		c, err = s.OpenConversation(t.Context(), c.Key)
+		is.NotError(t, err)
+		is.Equal(t, 5, len(c.Parts()))
+		is.Equal(t, 1, c.Ends)
+	})
+
+	t.Run("a write that never arrived is an error, and can be made again", func(t *testing.T) {
+		_, s, c, hook := setup(t)
+		*hook = func(w http.ResponseWriter, req *http.Request, forward http.Handler) {
+			if isWrite(req) {
+				panic(http.ErrAbortHandler)
+			}
+			forward.ServeHTTP(w, req)
+		}
+		_, err := c.AppendAnswer(t.Context(), anvil, nil, clang)
+		is.True(t, err != nil)
+		*hook = nil
+		_, err = c.AppendAnswer(t.Context(), anvil, nil, clang)
+		is.NotError(t, err)
+		c, err = s.OpenConversation(t.Context(), c.Key)
+		is.NotError(t, err)
+		is.Equal(t, 3, len(c.Parts()))
+		is.Equal(t, 1, c.Ends)
+	})
+
+	t.Run("nothing more is written while it is not known, so that no branch starts", func(t *testing.T) {
+		_, s, c, hook := setup(t)
+		broken := false
+		*hook = func(w http.ResponseWriter, req *http.Request, forward http.Handler) {
+			if isWrite(req) {
+				broken = true
+				forward.ServeHTTP(httptest.NewRecorder(), req)
+			}
+			if broken {
+				panic(http.ErrAbortHandler)
+			}
+			forward.ServeHTTP(w, req)
+		}
+		_, err := c.AppendAnswer(t.Context(), anvil, nil, clang)
+		is.True(t, err != nil)
+		*hook = nil
+		_, err = c.AppendAnswer(t.Context(), anvil, nil, clang)
+		is.True(t, err != nil)
+		c, err = s.OpenConversation(t.Context(), c.Key)
+		is.NotError(t, err)
+		is.Equal(t, 3, len(c.Parts()))
+		_, err = c.AppendAnswer(t.Context(), anvil, nil, clang)
+		is.NotError(t, err)
+		c, err = s.OpenConversation(t.Context(), c.Key)
+		is.NotError(t, err)
+		is.Equal(t, 5, len(c.Parts()))
+		is.Equal(t, 1, c.Ends)
+	})
+}
+
 func TestConversation_OpenCalls(t *testing.T) {
 	t.Run("are the calls at the end that have no result, also after the conversation is opened again", func(t *testing.T) {
 		_, s, c := newConversation(t)
@@ -311,6 +433,22 @@ func TestConversation_OpenCalls(t *testing.T) {
 		result, err := c.AppendResult(t.Context(), parts[1].Key, "", true)
 		is.NotError(t, err)
 		is.Equal(t, "ring", result.Tool)
+		is.Equal(t, 0, len(c.OpenCalls()))
+	})
+
+	t.Run("are found wherever they are in the answer", func(t *testing.T) {
+		_, _, c := newConversation(t)
+		parts, err := c.AppendAnswer(t.Context(), anvil, tools, []llm.Piece{
+			{Kind: llm.ToolCall, Tool: "drop", Clear: text(`{}`)}, {Kind: llm.Thought, Clear: text("And then?")},
+			{Kind: llm.ToolCall, Tool: "ring", Clear: text(`{}`)}, {Kind: llm.Message, Clear: text("Watch out.")},
+		})
+		is.NotError(t, err)
+		is.Equal(t, 2, len(c.OpenCalls()))
+		for i, call := range c.OpenCalls() {
+			is.Equal(t, parts[2*i].Key, call.Key)
+			_, err = c.AppendResult(t.Context(), call.Key, "Clang.", false)
+			is.NotError(t, err)
+		}
 		is.Equal(t, 0, len(c.OpenCalls()))
 	})
 
@@ -362,6 +500,70 @@ func TestSpace_OpenConversation(t *testing.T) {
 		is.NotError(t, err)
 		is.Equal(t, 3, len(c.Parts()))
 		is.Equal(t, 1, c.Ends)
+	})
+
+	t.Run("fails when the record of a model has changed since", func(t *testing.T) {
+		a, s, c := newConversation(t)
+		_, err := c.AppendAnswer(t.Context(), anvil, nil, []llm.Piece{{Kind: llm.Message, Clear: text("Clang."), Opaque: "sealed"}})
+		is.NotError(t, err)
+		_, value := lastPart(t, c)
+		uri := value["model"].(map[string]any)["uri"].(string)
+		status, body := pdstest.Post(t, a.Token, "com.atproto.space.putRecord", map[string]any{
+			"space": s.Address, "repo": a.DID, "collection": "org.samsin.alpha.model", "rkey": uri[strings.LastIndex(uri, "/")+1:],
+			"record": map[string]any{"$type": "org.samsin.alpha.model", "name": "teapot-418", "provider": "kitchen", "createdAt": "2026-12-21T09:31:00.000Z"},
+		})
+		is.Equal(t, http.StatusOK, status, string(body))
+
+		_, err = s.OpenConversation(t.Context(), c.Key)
+		is.True(t, err != nil && strings.Contains(err.Error(), "changed"), fmt.Sprint(err))
+	})
+
+	t.Run("fails when a tool result names something else than a call, or a call that has changed", func(t *testing.T) {
+		a, s, c := newConversation(t)
+		parts, err := c.AppendAnswer(t.Context(), anvil, tools, []llm.Piece{{Kind: llm.Message, Clear: text("Clang.")}, {Kind: llm.ToolCall, Tool: "drop", Clear: text(`{}`)}})
+		is.NotError(t, err)
+		_, err = c.AppendResult(t.Context(), parts[1].Key, "Ouch.", false)
+		is.NotError(t, err)
+		records, err := c.Records(t.Context())
+		is.NotError(t, err)
+		message, result := records[1], records[3]
+		for name, call := range map[string]map[string]any{
+			"a message": {"uri": message.URI, "cid": message.CID},
+			"changed":   {"uri": records[2].URI, "cid": message.CID},
+		} {
+			t.Run(name, func(t *testing.T) {
+				var value map[string]any
+				is.NotError(t, json.Unmarshal(result.Value, &value))
+				value["kind"].(map[string]any)["call"] = call
+				writeRaw(t, a, "org.samsin.alpha.conversation.part", value)
+				_, err := s.OpenConversation(t.Context(), c.Key)
+				is.True(t, err != nil)
+			})
+		}
+	})
+
+	t.Run("is not stopped by a record in another conversation that cannot be read", func(t *testing.T) {
+		a, s, c := newConversation(t)
+		_, err := c.AppendAnswer(t.Context(), anvil, nil, []llm.Piece{{Kind: llm.Message, Clear: text("Clang.")}})
+		is.NotError(t, err)
+		_, value := lastPart(t, c)
+		mine := value["conversation"]
+		value["conversation"], value["parent"] = "at://did:plc:somewhere/else/entirely", "not a link"
+		writeRaw(t, a, "org.samsin.alpha.conversation.part", value)
+		writeRaw(t, a, "org.samsin.alpha.model", map[string]any{"$type": "org.samsin.alpha.model", "name": 7})
+		value["conversation"] = 7
+		writeRaw(t, a, "org.samsin.alpha.conversation.part", value)
+
+		_, err = s.OpenConversation(t.Context(), c.Key)
+		is.NotError(t, err)
+		conversations, err := s.Conversations(t.Context())
+		is.NotError(t, err)
+		is.Equal(t, 1, conversations[0].Parts)
+
+		value["conversation"] = mine
+		writeRaw(t, a, "org.samsin.alpha.conversation.part", value)
+		_, err = s.OpenConversation(t.Context(), c.Key)
+		is.True(t, err != nil)
 	})
 
 	t.Run("gives back any parts as they were when they were written", func(t *testing.T) {

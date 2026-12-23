@@ -6,14 +6,16 @@
 // A provider keeps nothing between requests, so each request holds the whole conversation. Two apps that continue the
 // same conversation must build the same request from the same records. Otherwise the provider's prompt cache misses, and
 // some providers refuse a request whose earlier content has changed. These are the rules. [NewRequest] follows 1 to 6,
-// and a [Model] follows 7 to 11 when it writes the request in its provider's own format.
+// and a [Model] follows 7 to 11 when it writes the request in its provider's own format. A [Part] has the text of a blob
+// that is text by rule 9, so a model sees a [File] only for the others.
 //
 //  1. The parts go in the order of the chain. None is moved.
 //  2. A part's opaque data goes only to the provider of the model that produced the part. For all others it is left out.
 //  3. A thought that has opaque data goes only to the provider that can read that data. For all others the whole thought
 //     is left out, since its readable text is then at most a summary. A thought without opaque data is reasoning in plain
-//     text, and stays, whichever model thought it.
-//  4. A part whose kind is not known is left out. Nothing else is.
+//     text, and stays, whichever model thought it. A message that has nothing but opaque data is left out like a thought.
+//  4. A part whose kind is not known is left out. If it has opaque data, its provider is sent no opaque data at all, since
+//     a provider gets all the reasoning that came from it, or none. Rules 2 and 3 then go for that provider too.
 //  5. After that, consecutive parts with the same [Role] make one message. A message by the person ends where the
 //     assistant's begins, and the results of tools are a message of their own.
 //  6. The tool set is the one on offer now, with its tools in the order of the record.
@@ -21,9 +23,9 @@
 //     stored, and never sent.
 //  8. Text, a tool call's arguments, and a tool's schema are sent as they are stored. They are not decoded and encoded
 //     again, trimmed, or shortened.
-//  9. A blob of type text/plain is text too long for the record, and goes as text. So does any blob that holds a thought
-//     or a tool call's arguments. Every other blob is a file, and goes with its bytes and its type as stored, in the
-//     place of its part. If the model cannot take the type, the conversation cannot go on with that model.
+//  9. A blob of type text/plain that is UTF-8 is text too long for the record, and goes as text. So does any blob that
+//     holds a thought or a tool call's arguments. Every other blob is a file, and goes with its bytes and its type as
+//     stored, in the place of its part. If the model cannot take the type, the conversation cannot go on with that model.
 //  10. A failed result is sent as failed where the provider has a way to say so. Its text says what went wrong either
 //     way.
 //  11. A model that does not take reasoning as plain text is not sent such thoughts.
@@ -34,6 +36,7 @@ package llm
 import (
 	"context"
 	"errors"
+	"slices"
 )
 
 // Info about a model, as its record holds it.
@@ -50,7 +53,7 @@ type Info struct {
 type Model interface {
 	Info() Info
 
-	// Takes reports whether the model can be sent a file of the MIME type.
+	// Takes reports whether the model can be sent a [File] of the MIME type. Every model takes text.
 	Takes(mimeType string) bool
 
 	// Answer the request. The pieces are in the order the model produced them, each with its text and opaque data exactly
@@ -73,6 +76,15 @@ const (
 	ToolCall   Kind = "toolCall"
 	ToolResult Kind = "toolResult"
 )
+
+// Known reports whether the kind is one of those above.
+func (k Kind) Known() bool {
+	switch k {
+	case Message, Thought, ToolCall, ToolResult:
+		return true
+	}
+	return false
+}
 
 // Content is text, or a file if File is set.
 type Content struct {
@@ -154,9 +166,15 @@ type Request struct {
 // package documentation.
 func NewRequest(model Info, parts []Part, tools []Tool) Request {
 	req := Request{Tools: tools}
+	withholdOpaque := slices.ContainsFunc(parts, func(p Part) bool {
+		return !p.Kind.Known() && p.Opaque != "" && canReadOpaque(model, p)
+	})
 	for _, p := range parts {
-		if p.Opaque != "" && !canReadOpaque(model, p) {
-			if p.Kind == Thought {
+		if !p.Kind.Known() {
+			continue
+		}
+		if p.Opaque != "" && (withholdOpaque || !canReadOpaque(model, p)) {
+			if p.Kind == Thought || p.Kind == Message && p.Clear == nil {
 				continue
 			}
 			p.Opaque = ""
@@ -168,11 +186,6 @@ func NewRequest(model Info, parts []Part, tools []Tool) Request {
 			role = RolePerson
 		case p.Kind == ToolResult:
 			role = RoleTools
-		}
-		switch p.Kind {
-		case Message, Thought, ToolCall, ToolResult:
-		default:
-			continue
 		}
 
 		if n := len(req.Messages); n == 0 || req.Messages[n-1].Role != role {

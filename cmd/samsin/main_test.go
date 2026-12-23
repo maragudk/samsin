@@ -60,12 +60,6 @@ var (
 	longArgs   = `{"expression":  "1` + strings.Repeat(" + 0", 200) + strings.Repeat(" ", 25_000) + `"}`
 )
 
-// The tools' own results, so that the test does not take them from the program.
-const (
-	divisionFailed = "cannot divide by zero"
-	argsTooLong    = "the expression is over 1000 characters"
-)
-
 func text(s string) *string { return &s }
 
 // script of one conversation with everything in it that a conversation can hold.
@@ -159,9 +153,9 @@ func expectedParts(t *testing.T) []string {
 		clock + "message " + quote("42 and 0.75."),
 		person + "message " + quote("Divide by nothing."),
 		clock + "toolCall calculate " + quote(`{"expression":"1/0"}`),
-		clock + "toolResult of 16 failed " + quote(divisionFailed),
+		clock + "toolResult of 16 failed " + quote("cannot divide by zero"),
 		clock + "toolCall calculate " + blob("application/json", []byte(longArgs)),
-		clock + "toolResult of 18 failed " + quote(argsTooLong),
+		clock + "toolResult of 18 failed " + quote("the expression is over 1000 characters"),
 		clock + "message " + quote("No."),
 		person + "message " + quote("List the primes."),
 		clock + "toolCall list_primes " + quote(`{"up_to":50000}`),
@@ -180,7 +174,7 @@ func expectedParts(t *testing.T) []string {
 	}
 }
 
-// primesUpTo n by trial division, unlike the tool.
+// primesUpTo n by trial division.
 func primesUpTo(n int) string {
 	var b strings.Builder
 next:
@@ -203,9 +197,10 @@ func blob(mimeType string, data []byte) string {
 
 // session of the program at the terminal, from a home directory of its own that is empty at the start.
 type session struct {
-	account  pdstest.Account
-	script   string // Path of the script.
-	modelLog string // Path of the log of what the models were sent.
+	account pdstest.Account
+	script  string // Path of the script.
+	// modelLog is the path of the log of what the models were sent, in all the runs. No run gets to see it.
+	modelLog string
 }
 
 func newSession(t *testing.T) session {
@@ -224,8 +219,9 @@ func newSession(t *testing.T) session {
 func (s session) run(t *testing.T, lines ...string) string {
 	t.Helper()
 	home := t.TempDir()
+	modelLog := filepath.Join(t.TempDir(), "model.log")
 	cmd := exec.CommandContext(t.Context(), program,
-		"-script", s.script, "-model-log", s.modelLog, "-assistant", "Pip", "-person", "Robin")
+		"-script", s.script, "-model-log", modelLog, "-assistant", "Pip", "-person", "Robin")
 	cmd.Dir = home
 	cmd.Env = []string{"HOME=" + home, "TMPDIR=" + home,
 		"SAMSIN_PDS=" + s.account.Host, "SAMSIN_HANDLE=" + s.account.Handle, "SAMSIN_PASSWORD=" + s.account.Password}
@@ -233,6 +229,12 @@ func (s session) run(t *testing.T, lines ...string) string {
 	out, err := cmd.CombinedOutput()
 	is.NotError(t, err, string(out))
 	is.True(t, !strings.Contains(string(out), "error"), string(out))
+
+	all, err := os.OpenFile(s.modelLog, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	is.NotError(t, err)
+	_, err = all.Write(readFile(t, modelLog))
+	is.NotError(t, err)
+	is.NotError(t, all.Close())
 
 	files, err := os.ReadDir(home)
 	is.NotError(t, err)
@@ -423,13 +425,38 @@ func TestRecordsAreTheOnlyState(t *testing.T) {
 		log := string(readFile(t, s.modelLog))
 		_, _, chain := readRecords(t, s.account)
 		calls := 0
+		var ids []string // Of the calls and results, in the order of the chain.
+		for _, r := range chain {
+			if r.Kind.Call != nil {
+				ids = append(ids, r.Kind.Call.URI[strings.LastIndex(r.Kind.Call.URI, "/")+1:])
+			}
+			if r.Kind.Type == partNSID+"#toolCall" {
+				ids = append(ids, r.RKey)
+			}
+		}
+		for line := range strings.Lines(log) {
+			var request struct {
+				Messages []struct{ Parts []struct{ ID string } }
+			}
+			is.NotError(t, json.Unmarshal([]byte(line), &request))
+			var sent []string
+			for _, m := range request.Messages {
+				for _, p := range m.Parts {
+					if p.ID != "" {
+						sent = append(sent, p.ID)
+					}
+				}
+			}
+			is.True(t, len(sent) <= len(ids))
+			is.EqualSlice(t, ids[:len(sent)], sent, "the ID of a call is not the record key of its part")
+		}
 		for _, r := range chain {
 			if r.Kind.Type != partNSID+"#toolCall" {
 				continue
 			}
 			calls++
 			id := fmt.Sprintf(`"id":%q`, r.RKey)
-			is.True(t, strings.Contains(log, id), "the model was not sent the record key of a call as its ID")
+			is.True(t, strings.Contains(log, id), "the model was not sent a call")
 			log = strings.ReplaceAll(log, id, fmt.Sprintf(`"id":"call %v"`, calls))
 		}
 		is.Equal(t, 5, calls)
@@ -446,7 +473,7 @@ func TestRecordsAreTheOnlyState(t *testing.T) {
 	}
 
 	want, got := sent(t, oneSitting), sent(t, restarted)
-	// Nine turns, five more requests with results of tools, and three more after an answer that was cut off.
+	// Nine turns, four more requests with the results of tools, and three more after an answer that was cut off.
 	is.Equal(t, 16, len(want))
 	is.Equal(t, len(want), len(got))
 	for i := range want {

@@ -2,6 +2,7 @@ package space
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"reflect"
@@ -17,6 +18,8 @@ import (
 // Space of one assistant.
 type Space struct {
 	Address string
+	// Personal is true if nobody but the person, and the apps they let in, can read the Space.
+	Personal bool
 	// AssistantName is empty if the Space has no assistant yet.
 	AssistantName string
 	// PersonName is empty if the Space has no persona yet.
@@ -157,9 +160,13 @@ func (s *Space) Conversations(ctx context.Context) ([]Summary, error) {
 		summaries = append(summaries, summary)
 	}
 	for _, r := range slices.Backward(parts) {
-		var p partRecord
+		var p struct {
+			Conversation string         `json:"conversation"`
+			ClearContent jsontext.Value `json:"clearContent"`
+		}
+		// A record that cannot be read is trouble for its own conversation only, once that is opened.
 		if err := json.Unmarshal(r.Value, &p); err != nil {
-			return nil, fmt.Errorf("error reading %v: %w", r.URI, err)
+			continue
 		}
 		summary, ok := byURI[p.Conversation]
 		if !ok {

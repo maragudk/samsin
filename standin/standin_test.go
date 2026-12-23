@@ -12,17 +12,6 @@ import (
 	"maragu.dev/samsin/standin"
 )
 
-const script = `{"turns": [
-	{"person": "sing", "answers": [
-		{"cutOff": true},
-		{"cutOff": true},
-		{"pieces": [{"kind": "thought", "opaque": "la"}, {"kind": "toolCall", "tool": "tune", "text": "{ \"key\": \"C\" }"}]},
-		{"cutOff": true},
-		{"pieces": [{"kind": "message", "text": "La."}, {"kind": "message", "file": "notes.png", "mimeType": "image/png"}]}
-	]},
-	{"person": "<image/png>", "answers": [{"pieces": [{"kind": "message", "text": "Nice."}]}]}
-]}`
-
 func load(t *testing.T, script string) (standin.Script, error) {
 	t.Helper()
 	return standin.LoadScript(fstest.MapFS{
@@ -33,7 +22,16 @@ func load(t *testing.T, script string) (standin.Script, error) {
 
 func newModel(t *testing.T) (*standin.Model, *[]string) {
 	t.Helper()
-	s, err := load(t, script)
+	s, err := load(t, `{"turns": [
+	{"person": "sing", "answers": [
+		{"cutOff": true},
+		{"cutOff": true},
+		{"pieces": [{"kind": "thought", "opaque": "la"}, {"kind": "toolCall", "tool": "tune", "text": "{ \"key\": \"C\" }"}]},
+		{"cutOff": true},
+		{"pieces": [{"kind": "message", "text": "La."}, {"kind": "message", "file": "notes.png", "mimeType": "image/png"}]}
+	]},
+	{"person": "<image/png>", "answers": [{"pieces": [{"kind": "message", "text": "Nice."}]}]}
+]}`)
 	is.NotError(t, err)
 	var sent []string
 	return standin.NewModel(llm.Info{Name: "kazoo-1", Provider: "local"}, s, func(body []byte) {
@@ -74,6 +72,18 @@ func TestModel_Answer(t *testing.T) {
 		is.NotError(t, err)
 		is.Equal(t, "La.", pieces[0].Clear.Text)
 		is.Equal(t, "do re mi", string(pieces[1].Clear.File.Data))
+	})
+
+	t.Run("starts over when it is sent the same request after a whole answer", func(t *testing.T) {
+		m, _ := newModel(t)
+		for range 2 {
+			for range 2 {
+				_, err := m.Answer(t.Context(), request(sing))
+				is.True(t, errors.Is(err, llm.ErrCutOff))
+			}
+			_, err := m.Answer(t.Context(), request(sing))
+			is.NotError(t, err)
+		}
 	})
 
 	t.Run("finds its place without having seen what came before", func(t *testing.T) {

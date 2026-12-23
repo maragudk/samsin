@@ -16,9 +16,9 @@ curl -q --noproxy '*' -sS --fail-with-body --max-time 20 -o /dev/null -H 'conten
 }
 
 export SAMSIN_PDS=$PDS_URL SAMSIN_HANDLE=$handle SAMSIN_PASSWORD=hunter2
-go run ./cmd/samsin -assistant Pip -person Robin << 'END'
+out=$(go run ./cmd/samsin -assistant Pip -person Robin << 'END'
 Hello, Pip.
-/file testdata/media/harbour.png What do you make of this?
+/file testdata/media/harbour.png
 time
 sums
 fail
@@ -28,6 +28,12 @@ cut
 /model pendulum-2b
 Are you still there?
 END
+)
+echo "$out"
+if grep -q 'error: ' <<< "$out"; then
+  echo "The conversation is not complete, since something in it failed." >&2
+  exit 1
+fi
 
 cat << END
 
