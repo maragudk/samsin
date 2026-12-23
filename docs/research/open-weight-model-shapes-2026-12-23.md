@@ -257,7 +257,7 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 **The cache**
 
 - **A follow-up reads up to the end of the last prompt**, in blocks of 64 tokens, and not the last answer. **Verified**, 3 conversations and 5 returns to Glimmer in each of two runs of the prototype's live test.
-- **What breaks it from the start of the prompt**: tools in another order, another reasoning strength, and another date. **Verified**, 3 runs each. Without the earlier reasoning it is read up to the first thought.
+- **What breaks it near the start of the prompt**: tools in another order, another reasoning strength, and another date. **Verified**, 3 runs each, which read at most 448 of 1,586 tokens. Without the earlier reasoning it is read up to the first thought.
 - **The date is in the prompt if there is no system message. Verified.** Samsin sends none, so the first request after midnight reads nothing. With a system message the date had no effect on the cache.
 
 **Reasoning**
