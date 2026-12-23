@@ -1490,3 +1490,71 @@ Rules 3, 4, and 9 to 15 in `/llm/llm.go`, since another app must follow them too
 The spec could say that a readable summary of reasoning goes to no other provider. The model Lexicon's known values lack `hetzner` and `modal`. Audio, PDF, and files as the results of tools are not sent to any model.
 
 An answer that is refused by the provider's stop reason is shown and not stored. A refusal in the model's own words is a message like any other.
+
+## Step 22: Three open-weight shapes, at Modal
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-shapes/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Put Muse Glimmer 1.0, a DeepSeek model, and a Mistral model behind `llm.Model`, try for real where each was expected to differ, and say whether the records, the request rules, the spec, and the Lexicons hold.
+**Inferred intent:** Find out whether samsin's records fit open-weight models in general, before the design settles around the few that were tested.
+
+The scope changed twice through the lead. There were to be no accounts at DeepSeek and Mistral; Markus asked: "Can we run a small Mistral model on Modal? I'd prefer that. Maybe even Deepseek Flash 1214?" Then Ministral 3 went from 3B to 14B on the same server, and DeepSeek became the endpoint that Modal hosts itself, paid per token.
+
+### What I did
+
+`/experiments/modal/glimmer1.py` and `/experiments/modal/mistral_ministral3.py` are two more servers of our own, and the README there also says how to make and stop the hosted DeepSeek endpoint. In `/provider/chat.go`, `chatFormat` holds what differs between servers that take Chat Completions: the name of a thought, a system message, whether a text goes apart from a call, and whether calls go last.
+
+The rules at the top of `/llm/llm.go` got three more. Rule 16 puts a text before a call in a message of its own for Glimmer. Rule 17 sends Ministral 3 the system message that its maker publishes, and is marked UNDECIDED. Rule 18 puts what came after a call before it, for Ministral 3 and DeepSeek.
+
+Glimmer and DeepSeek are in all the live tests. Ministral 3 is only in those that it always passes. Two live tests are new: that a text beside a call is seen, and that a thought is in the prompt. The clients I first wrote for DeepSeek's and Mistral's own APIs, from their documentation, were never tried and are out again.
+
+All counts are in `/docs/research/open-weight-model-shapes-2026-12-23.md`, under "Tried".
+
+### Why
+
+A server can drop something without an error, and then only the model's answer or the size of the prompt shows it. So each difference was tried against the running model, several times, and not read from a template alone.
+
+### What worked
+
+The records needed no change for any of the three. Where the prompt could be rendered, that settled questions that asking the model could not. For DeepSeek, where it cannot, its published encoder gave exactly the token counts that the endpoint reported, for nine requests.
+
+Comparing the size of the prompt with a short and a long thought is a cheap check that a thought arrives. With the wrong name planted it failed: 455 tokens both times.
+
+### What didn't work
+
+vLLM's parser `muse_glimmer` turned the string `79110` into a number before samsin saw it. The older parser `muse` does not, so the server uses that.
+
+Ministral 3 refuses every effort, `reasoning_effort='low' is not supported for this model`. The client dropped it and asked again, but the first request of each start then differed from the rest, and the test said so. It is now asked without one from the start.
+
+Ministral 3 3B passed 22 of 30 pairs of check 6 and the 14B 21 of 30, for different reasons. The 14B often does not call a tool, and sometimes thinks for longer than the ten minutes the client waits: `net/http: request canceled (Client.Timeout exceeded while awaiting headers)`. The temperature that Mistral recommends made the long thinking worse, so I left it.
+
+DeepSeek refused a text between a call and its result with a 400, `insufficient tool messages following tool_calls message`, and so did Ministral's server, `Not the same number of function calls and responses`. I had first written that down as a known limit. The review showed that `/chat/chat_test.go` stores just that order, so such a conversation could never go on. That is why rule 18 is there.
+
+### What I learned
+
+DeepSeek at Modal takes a thought only as `reasoning_content`, and ignores vLLM's `reasoning` without a word. It never refused a request for missing reasoning, so if DeepSeek's own API does, that is the API and not the model.
+
+The system message that makes Ministral 3 think also makes it call tools less often.
+
+### What was tricky
+
+Several drafts of counts in the note were wrong, and I found that only by counting again from the log of the probes. One Ministral count was off in a way that no reader would have seen.
+
+Self-review had Claude fable, OpenAI gpt-6.3-astra at xhigh, and Gemini through `agy`. I moved `.env` out of the worktree while they read it, and put it back.
+
+- All three saw that my rule for a trailing `1` in the variable `MODAL_GLIMMER1_URL` could send a model to another model's server. It is now an exception for that one model. All three also saw that the hosted DeepSeek was waited for as a server that starts, for ten minutes.
+- OpenAI and Claude saw the text after a call, an effort sent to Glimmer that does nothing, a live test that could crash on an answer without text, and a sentence in the note that denied the system messages it reports.
+- OpenAI alone saw that the unit test for Ministral's system message compared only its start.
+
+I left two points. The client waits ten minutes and allows 16,000 tokens, which a slow server cannot write in that time; only Ministral met it. And the 3B, which is no longer deployed, is not known to the client by name.
+
+### What warrants review
+
+Rules 16 to 18 in `/llm/llm.go`, and rule 17 first, since it is not agreed. `openModal` in `/provider/chat.go`. To run it: `make testnet-up && make test-live`, with the keys and addresses in `.env`. The first run of the day also starts three servers.
+
+### Future work
+
+Rule 17 needs a decision, and perhaps a sentence in the spec. The model Lexicon's known values still lack `hetzner` and `modal`. What DeepSeek's and Mistral's own APIs do stays unverified. The Modal credits end on 2026-12-31, and the servers should be looked at again then.
