@@ -2,7 +2,7 @@
 
 Three open-weight models, each served by vLLM on a GPU that we rent from [Modal](https://modal.com) by the second. The experiments in [../caching](../caching) send their requests to them. Their findings are in [docs/research/prompt-caching-experiments-2026-12-22.md](../../docs/research/prompt-caching-experiments-2026-12-22.md).
 
-A running server costs real money, 2.10 to 2.80 US dollars an hour. It stops by itself about two minutes after its last request came in.
+A running server costs real money, 2.10 to 2.80 US dollars an hour. It stops by itself after its last request came in: about two minutes after for the two Gemma servers, and about ten for Inkling 2 Mini.
 
 ## What is here
 
@@ -75,15 +75,17 @@ To a request with no token, or a wrong one, the proxy itself answers 401, `{"err
 
 ## Starting and stopping
 
-A server scales to zero. Two minutes after the last request came in, its container stops, and the next request starts a new one. There is one container at most. Add no setting that keeps one warm.
+A server scales to zero. Some time after the last request came in, its container stops, and the next request starts a new one. There is one container at most. Add no setting that keeps one warm for good.
+
+That time is `scaledown_window`: two minutes for the two Gemma servers, and ten for Inkling 2 Mini, which is part of every test with real models and has to stay warm through a run. The ten idle minutes cost about 0.35 US dollars each time.
 
 A start took 76 to 138 seconds for Gemma 4 12B and Inkling 2 Mini, and 96 to 219 seconds for Gemma 4 26B A4B.
 
-Modal counts the two minutes from the moment a request comes in, also while the server is still answering it. Without a grace period, an answer that takes longer, with no other request coming in, is lost: the container stops, and the client gets a 502 between 127 and 171 seconds after it asked. Each server therefore sets `exit_grace_period` to five minutes, so that a stopping container first finishes what it is answering. That was tested on Gemma 4 26B only. It worked for answers that took up to 234 seconds. The end of an answer of 145 kB, 34,000 tokens, was still lost. Gemma 4 12B writes about 26 tokens a second, so a long answer takes it up to four minutes, and 13 tries at one were lost in one run of the experiments, before its server had the setting.
+Modal counts that time from the moment a request comes in, also while the server is still answering it. Without a grace period, an answer that takes longer, with no other request coming in, is lost. With two minutes, the container stopped, and the client got a 502 between 127 and 171 seconds after it asked. Each server therefore sets `exit_grace_period` to five minutes, so that a stopping container first finishes what it is answering. That was tested on Gemma 4 26B only. It worked for answers that took up to 234 seconds. The end of an answer of 145 kB, 34,000 tokens, was still lost. Gemma 4 12B writes about 26 tokens a second, so a long answer takes it up to four minutes, and 13 tries at one were lost in one run of the experiments, before its server had the setting.
 
 While a container starts, a request gets a 503 at once. Modal does not hold it. The client must ask again every couple of seconds until the server answers, as the caching experiments do.
 
-The prompt cache lives in the GPU's memory, so it is gone when the container stops. A conversation that waits more than two minutes between requests reads nothing afterwards.
+The prompt cache lives in the GPU's memory, so it is gone when the container stops. A conversation that waits longer than `scaledown_window` between requests reads nothing afterwards.
 
 ```sh
 modal container list
@@ -93,7 +95,7 @@ This shows what runs. An empty list means that nothing costs GPU money.
 
 ## What it costs
 
-The L40S costs 1.99 US dollars an hour, and about 2.10 with the processor and the memory. The A100 with 80 GB costs 2.69, and about 2.80. Modal charges for the time a container runs: the start and the two idle minutes at the end count, and time scaled to zero does not.
+The L40S costs 1.99 US dollars an hour, and about 2.10 with the processor and the memory. The A100 with 80 GB costs 2.69, and about 2.80. Modal charges for the time a container runs: the start and the idle minutes at the end count, and time scaled to zero does not.
 
 ```sh
 modal billing report --for today -r h --show-resources

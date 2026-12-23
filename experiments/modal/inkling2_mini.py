@@ -51,7 +51,8 @@ def download():
     unauthenticated=False,
     min_containers=0,
     max_containers=1,
-    scaledown_window=2 * 60,
+    # Long enough to stay warm through a run of the tests that ask it, which ask other providers in between.
+    scaledown_window=10 * 60,
     # Modal counts the idle time from the last request that came in, also while the server still answers it. This gives the
     # server time to finish a long answer before it stops.
     exit_grace_period=5 * 60,
