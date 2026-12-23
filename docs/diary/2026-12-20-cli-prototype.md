@@ -1162,3 +1162,179 @@ Section 14 and the proposals P13 and P14 in `/docs/research/prompt-caching-exper
 `gemma4.py` and `inkling2_mini.py` lack both `volume.commit()` and `exit_grace_period`. They were outside this task.
 
 Why the 26B thinks longer when it is sent its own reasoning is unknown, and so is why the end of a very large last answer is lost.
+
+## Step 17: The `tools` and `defs` Lexicons
+
+**Author:** tools-lexicon (written up by the builder of Step 19, from its report)
+
+### Prompt Context
+
+**Verbatim prompt:** From the lead's brief, which quotes no words of Markus's own: "Write the agreed `tools` and `defs` Lexicons, and bring examples, tests, and checks into line". And: "Markus decided on 2026-12-22 that the records hold the whole set of tools offered to the model, so a conversation stays portable, and designed the Lexicon changes with the lead, section by section. **Every name, field, required flag, limit, and description below was agreed by him word for word. Write them exactly. Do not improve, reorder properties, or add anything.**"
+**Interpretation:** Write two new Lexicon files and change two, exactly as given. Then make the examples, the validator's tests, `lexicons.CheckRules`, and the test network's smoke check follow them. Propose further rules, but add none.
+**Inferred intent:** Store with each part the tools the model could choose from, so that another app can rebuild the same request.
+
+### What I did
+
+Worked on the branch `tools-lexicon`, in parallel with another builder. Wrote the tests first and saw them fail, then wrote `/lexicons/org/samsin/alpha/defs.json` and `/lexicons/org/samsin/alpha/tools.json`, and changed `/lexicons/org/samsin/alpha/conversation/part.json` and `/lexicons/org/samsin/alpha/space/assistant.json`. Added two sets under `/examples/org.samsin.alpha.tools/`, and made the six parts by the assistant name the first. `lexicons.CheckRules` now checks that a part's `tools` names an `org.samsin.alpha.tools` record. `/testnet/smoke.sh` writes and reads back both sets.
+
+### Why
+
+A script took the Lexicon text from the brief, so that nothing was retyped. The agreed files are byte for byte what Markus had approved.
+
+### What worked
+
+The existing test of the examples caught every stale content hash. Keys that match each set's `createdAt` meant that the smoke check needed only two new lines to write them.
+
+All 22 faults planted by hand were caught, and so are the 48 that the suite plants on each run. The smoke check passed all 37 checks.
+
+### What didn't work
+
+The case of an empty set failed at first with `error validating record as org.samsin.alpha.tools: expected an array, got: %!s(<nil>)`. A nil Go slice becomes `null` in JSON, so the case now passes an empty slice.
+
+The first guard against a walk that checks nothing demanded more paths than fields. It failed for the assistant with "the fields were not walked", since every field there is required and plain.
+
+A planted fault, a tool call without `tools`, seemed to go unnoticed. The script that redid the hashes had put the field back. Planted without the script, it was caught.
+
+I ran `goat lex validate -c lexicons` with the network on first, though the brief asked for it only where it works offline. `goat` then fetches `com.atproto.repo.strongRef` from the public network. It was a read, and nothing about samsin was sent. With the network blocked, the eight parts cannot be checked: `error: NSID resolution mechanism failed: lookup _lexicon.repo.atproto.com on [fd7a:115c:a1e0::53]:53: dial udp ...: connect: operation not permitted`.
+
+### What I learned
+
+One example schema holds the decimal number 7.5, which an atproto record cannot hold as data. As JSON text it can.
+
+A PDS takes at most 1 MiB for a record. Schemas can move to blobs and descriptions cannot, so 52 tools with the longest allowed descriptions are already too many for one set.
+
+### What was tricky
+
+`defs.json` is the first Lexicon without a main definition, and two tests assumed that every file has one. Unions can now sit in definitions other than the record, so the test that pins them walks the whole file.
+
+Self-review had three families: Claude fable, OpenAI gpt-6.3-astra at xhigh, and Gemini. Two or more of them found that the examples test was worded as if every part by an assistant must name a set, and that nothing required an example of a tool without a description. Both are fixed, and so are six cheap findings by one reviewer each. The fixes were tested but not reviewed again. All three pointed at two agreed rules that nothing checked; Step 19 adds them.
+
+### What warrants review
+
+`showPaths` in `/lexicons/lexicons_test.go`, which walks a definition and a record side by side. It would not end on a definition that refers to itself. There is none today, and its comment says so.
+
+`make test`, `make lint-lexicons`, and, with Docker running, `make testnet-up`, `make testnet-smoke`, and `make testnet-down`.
+
+### Future work
+
+The report raised eight points on the design. Markus has since settled the spec's mention of `org.samsin.alpha.defs`, the optional description, the wording of `schema`, and the two unchecked rules. A provider's built-in tool has no place in a set, which Step 18 looks into. The rest, such as an empty set, a set that is too big, and two tools of one name, is in `/docs/TODO.md`.
+
+No test pins the wording of a description, so a changed one goes unnoticed.
+
+## Step 18: Record designs for providers' built-in tools, tried out
+
+**Author:** provider-tools (written up by the builder of Step 19, from its report)
+
+### Prompt Context
+
+**Verbatim prompt:** "Could you have builder(s) experiment with designs for provider tools and see what fits? Without committing to anything, but to check what would work. Across providers." (Markus, quoted in the lead's brief.)
+**Interpretation:** Sketch two to four ways to store a provider's built-in tools, their calls, and their results. Try each with real requests that are rebuilt from the records alone, and continue such a conversation at another provider. Settle by trying what the research note had only from documentation. Nothing made here is the design.
+**Inferred intent:** Give Markus evidence to decide from, before the prototype writes records that hold such tools.
+
+### What I did
+
+Worked on the branch `provider-tools`. Wrote the program in `/experiments/provider-tools/`, two Lexicon sketches in `/experiments/provider-tools/candidates/`, and the note `/docs/research/provider-tools-design-experiments-2026-12-22.md`. Tried four candidates with web search, code execution, and a shell, against Anthropic, OpenAI, and Google, and sent the conversations on to each other and to Qwen at Hetzner. It took about 1,888 requests and 7.20 US dollars, by the program's own estimate.
+
+`plain` uses today's Lexicons unchanged, with the provider's whole item as opaque content. `kinds` adds a kind of tool and two kinds of part. `kinds-id` is `kinds` with the provider's own ID kept. `item` has one new kind of part that holds the provider's item whole.
+
+### Why
+
+The brief asked for designs that differ in kind, so that each shows what a choice costs. The small models accept nearly anything, so every decisive result was repeated on claude-sonnet-5-6 and gpt-6.2-sol, which check what they are sent.
+
+### What worked
+
+`plain`, `kinds-id`, and `item` were accepted in every conversation, with every tool they were tried with.
+
+No request was rejected when a conversation went on at another provider. Given as a function call and its result, the output of code reached the second model in 30 of 30 runs.
+
+### What didn't work
+
+`kinds` failed at claude-sonnet-5-6 in 6 of 6 conversations with a provider-run tool: 400, "Invalid `signature` in `thinking` block. The block is bound to a different conversation…". The cause is the ID made from the record key, since `kinds-id` is the same but for the ID and was accepted.
+
+A regex-based edit deleted three builders from `/experiments/provider-tools/build.go`, so the commit `7fc8ff8` does not build. `bd5d09a` repairs it.
+
+`panic: invalid jsontext.Token; it has been voided by a subsequent json.Decoder call`: a token's string must be taken before the next read.
+
+Google answered 400 with `Invalid JSON payload received. Unknown name "additionalProperties" at 'tools[0].function_declarations[0].parameters'`, since it wants `parametersJsonSchema`, and with `Function call is missing a thought_signature in functionCall parts`, since my code had dropped the signature. Seven conversations were lost to the two, and are left out of the counts.
+
+`go run ./experiments/provider-tools -exp secrets` failed with `error: no model ""`. The modes that need no network are now handled before the model is checked.
+
+`goat lex lint` refused a field named `type`, so the sketches call it `providerType`. Raw runs overwrote each other's files until each got a directory of its own.
+
+### What I learned
+
+The spec's rule that a call's ID is its record key cannot hold for a call that the provider ran. OpenAI and Anthropic refuse the bare key, and only the provider's own ID worked everywhere.
+
+To keep a model's reasoning, the provider's tool must be declared again, unchanged. claude-sonnet-5-6 refuses the request without it, and gpt-6.2-sol drops the reasoning.
+
+claude-sonnet-5-6 disowned another model's tool work when it was given as text, in 2 of 2 runs, and used it when it was given as a function call. That is only two runs.
+
+The open list of kinds means that a part of an unknown kind is accepted. A test that expected a refusal showed it.
+
+### What was tricky
+
+gpt-6.2-sol gave no reasoning beside a tool call when the first turn was easy, so "reasoning kept" showed nothing. The flag `-think` adds a sum to the first turn.
+
+Anthropic's web search runs inside its code execution, so one search is two calls, one within the other. Its usage then counts the prompt once for each pass, and a full cache read looks like a half.
+
+Self-review had three families: Claude fable, OpenAI gpt-6.3-astra at xhigh, and Gemini. All three found that a refusal that names the provider's terms only in its text would not have stopped the program. Two or three found weak checks on the output directory and tests that could pass with an ID missing, and that several shell probes sent the unchanged request under another name. Claude alone found that a right second answer with search or shell does not show that the tool's output reached the model, since the first answer holds it too. The note now says that such claims rest on the code runs. All are fixed, and no count in the note changed.
+
+### What warrants review
+
+The table of results and the nine questions in the note. The pick, `kinds-id`, is one view among the evidence.
+
+`go test ./experiments/provider-tools` needs no network and no keys. The raw requests and answers are in scratch space, which a reboot can clear.
+
+### Future work
+
+On 2026-12-23 Markus chose to decide on built-in tools after the prototype. The questions are in the note, and `/docs/TODO.md` points there.
+
+Not tried: a real MCP server, file search, web fetch, streaming, several provider tools in one turn, and `plain` across providers.
+
+## Step 19: Two more rules, one description, and two servers that finish their answers
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-lexicon-followups/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Three small follow-ups that Markus had agreed to: two rules in `lexicons.CheckRules`, new wording for one description, and two settings in the Modal apps. Then the diary steps for the two builders who could not write their own.
+**Inferred intent:** Close what Steps 16 and 17 left open, before the prototype writes real records.
+
+### What I did
+
+`lexicons.CheckRules` in `/lexicons/rules.go` now rejects a part by a persona that names a tool set, and a tool call or a tool result that names none. The description of `schema` in `/lexicons/org/samsin/alpha/tools.json` now ends in "exactly as sent to the model". `/experiments/modal/gemma4.py` and `/experiments/modal/inkling2_mini.py` got `exit_grace_period` and `volume.commit()`, and I deployed both again and sent each one request. Two statements in `/experiments/modal/README.md` were no longer true, so I corrected them. Steps 17 and 18 are from the builders' reports.
+
+### Why
+
+Both rules can be checked from the part alone. A message or a thought without a tool set is still accepted, since the model may have been offered no tools.
+
+### What worked
+
+Writing the tests first: the four cases that must be rejected failed, and the cases that must be accepted passed. With the rule on persons switched off, its two cases failed. With tool calls taken out of the other rule, the case of the call failed, and with results taken out, the case of the result. With that rule stretched to every part, the examples and 13 other cases failed.
+
+Both servers answered "Carrots", after 80 seconds for Gemma and 150 for Inkling, starts included. No container was running two and a half minutes later. It cost 0.26 US dollars.
+
+### What didn't work
+
+The new rule broke a test in `/experiments/provider-tools/candidates_test.go`: "3n56a6b22272b: error checking rules of org.samsin.alpha.conversation.part: a tool call and a tool result name a tool set, and this names none". The test wrote a tool call in a conversation that had never been offered a tool. It now offers the same tools as the other tests there.
+
+### What I learned
+
+`modal deploy` printed "Uploaded" and the path of the whole worktree, which holds `.env`. I stopped to look before sending a request. The line is wrapped when the output goes to a pipe, and `tail` and the eye miss the rest. Listing the files of the upload, without sending them, showed one file for each app: its own.
+
+### What was tricky
+
+The candidate `plain` from Step 18 writes no tool set when only a provider's own tools are on offer. Its tool calls then break the new rule. No experiment does that, since each also offers a function. But `/docs/TODO.md` says that an app can hold a built-in tool that way meanwhile, and that now needs a tool set, if only an empty one.
+
+Self-review had three families: Claude fable, OpenAI gpt-6.3-astra at xhigh, and Gemini, which found nothing. None found anything serious, and no two found the same. OpenAI saw that my first repair of the test offered a function but not the search the test's answer had used, and that the README still said long answers are lost. Both are fixed. Claude saw that a tool call by a person is now rejected with a tool set and without one, though no rule says that only an assistant makes tool calls. That one is for Markus.
+
+### What warrants review
+
+The two rules in `/lexicons/rules.go`, with `make test`. `modal container list` should be empty.
+
+### Future work
+
+That a stopping server finishes its answer was shown on the 26B in Step 16, and not tried on these two. Nor was `download` run again.
+
+Should the spec say that tool calls and their results are only by an assistant?
