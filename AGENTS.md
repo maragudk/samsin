@@ -45,3 +45,7 @@ Write `/site/`, which is www.samsin.org, about the open spec: the atproto design
 ### The app in `../samsin-ai` is private, and stays out of this repository
 
 Keep details of the web app out of this repository: its code, design, plans, and anything learned from its folder do not go into files, commits, diary entries, research notes, or conversation exports here. On 2026-12-22 Markus said the web app "has started in ../samsin-ai (in worktree) but that one is private and commercial, so keep details out of here." This repository is public. maragubot's reading: do not read that folder from sessions here unless he asks, and when the open design needs something from the app's side, state the need without the app's details.
+
+### Inkling 2 Mini on Modal is part of every real-model test
+
+When a test or experiment runs against real models, include Inkling 2 Mini on our own Modal server (`experiments/modal/`, app `samsin-inkling2-mini` in the `maragu` workspace) beside the paid providers. On 2026-12-23 Markus said: "I think we should always try Inkling 2 on Modal as part of all tests. Maybe set cooldown a little longer. I have 400 USD Modal credits that expire end of month." maragubot's reading: a model we run ourselves is the case the hosted providers cannot show, so it belongs in every run; the apps must still scale to zero; and the freedom to spend GPU time ends with those credits on 2026-12-31, so ask again after that.
