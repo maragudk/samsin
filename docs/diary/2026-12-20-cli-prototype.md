@@ -1338,3 +1338,79 @@ The two rules in `/lexicons/rules.go`, with `make test`. `modal container list` 
 That a stopping server finishes its answer was shown on the 26B in Step 16, and not tried on these two. Nor was `download` run again.
 
 Should the spec say that tool calls and their results are only by an assistant?
+
+## Step 20: The prototype without real providers
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-prototype/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Build the terminal program with everything but real providers: the records, the conversation, tools, switching model, and a scripted model behind an interface that a second builder will use. Deliver checks 1 to 4 as tests against the local test network, and show that each can fail.
+**Inferred intent:** Find out whether the Lexicons and the spec hold when a program has to live by them, before real models add their own trouble.
+
+### What I did
+
+The program is `/cmd/samsin`. `/space` reads and writes the Space, `/llm` has the interface to a model and the rules for building a request, `/standin` the scripted model, `/tool` three tools, `/chat` the terminal, and `/pdstest` accounts and plain PDS calls for tests. `lexicons.Validator` got `ValidateKey`. `make test-testnet` runs checks 1 to 4 and the tests of `/space` and `/chat`, behind the build tag `testnet`. `make testnet-example` writes a conversation with everything in it, for check 5.
+
+I stopped once, with three questions, and the lead answered: opaque data goes by provider as the spec says, so the second stand-in got the provider `standin`; a long text that the PDS takes for a file is refused; and an answer is written when it is whole, all its parts in one `applyWrites`.
+
+### Why
+
+An answer that was cut off is not stored, and a part is never changed. A program knows that an answer is whole only when it has all of it. So it waits, writes all the parts or none, and prints them once they are stored.
+
+### What worked
+
+The program computes a record's content hash itself, so the parts of an answer can name each other before any is written. The PDS gave the same hash every time.
+
+For check 2, the scripted model logs each request byte for byte. Of what the program sends, only the IDs of tool calls differ between two runs, since they are record keys. The test replaces those and nothing else.
+
+I planted 13 faults, one at a time, and took each out. All were caught:
+
+- check 1: a part refused for having no model, a part sent to the PDS without one, and a result that names the wrong call;
+- check 2: opaque data kept in a file, opaque data kept in memory, a call sent with an ID other than its record key, a result sent with the wrong ID, and a cut-off answer stored;
+- check 3: a blob altered before it was stored, and arguments decoded and encoded again;
+- check 4: every record also written into the public repository;
+- opaque data sent to every provider.
+
+The part without a model was planted twice, with the check before writing on and off.
+
+### What didn't work
+
+The PDS decides a blob's type from its first bytes. My first test text was long and started with "BMW", and the program got:
+
+`API request failed (HTTP 400): InvalidMimeType: Referenced Mimetype does not match stored blob. Expected: image/bmp, Got: text/plain`
+
+An early probe by hand had misled me: the PDS had accepted `text/plain` for such a blob, but only because an earlier record already held it. The same error comes when one record names the same long bytes as both text and opaque data.
+
+The first version of the check on the public event stream read every event since the network started, so other tests' public records set it off. It now reads from its own first public record on.
+
+`go test ./tool` failed because I had expected `08` to be a number. Go's parser refuses it.
+
+### What I learned
+
+The addresses in a part weigh far more than its words. Twenty parts of a small conversation took 26,725 bytes as JSON, for 414 bytes of text.
+
+When a result cannot be stored, its call stays open, and the next turn or `/again` runs the tool a second time. That is harmless with these three tools. It would not be with one that sends an email.
+
+### What was tricky
+
+Self-review had three families: Claude fable, OpenAI gpt-6.3-astra at xhigh, and Gemini through `agy`. They were right about much:
+
+- All three saw that a tool call followed by a message or a thought in the same answer never ran, which left the conversation stuck. My tests only had calls at the end.
+- Two saw that a message was stored before the program noticed that the model could not take an image earlier in the conversation, and two that a link to a model or a call was followed without checking its content hash. With a changed model record, opaque data could have gone to the wrong provider.
+- OpenAI alone saw three serious things, which I checked and fixed. If the answer to a write was lost, the next part started a branch by accident. The program would have written into a Space that had been opened to others. And each restarted process in check 2 got the path of the log of earlier requests, so state could have hidden there.
+- OpenAI also saw that opaque data in a part of an unknown kind makes the rest "some", where the spec allows all or none.
+- One bad record in one conversation blocked all of them. `8//2` was 8, since Go's parser takes the rest for a comment.
+
+I wrote the tests first, saw them fail, and then fixed the code. I did not run a second review of the fixes.
+
+### What warrants review
+
+The rules at the top of `/llm/llm.go`, since a second app must follow the same ones. `append` in `/space/conversation.go` and `write` in `/space/record.go`, which decide what is stored. To run it: `make testnet-up && make test-testnet && make testnet-example`.
+
+### Future work
+
+Not built, though the spec asks for it: deleting a conversation, and reading an earlier branch. The program makes no branches, and says so when it finds one.
+
+Real providers come next. Arguments that are not valid JSON are stored as received and the call fails. Some providers may refuse to be sent them back.
