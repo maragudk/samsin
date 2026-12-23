@@ -11,7 +11,7 @@ import (
 // openHetzner for the Chat Completions API of Hetzner.
 func openHetzner(ctx context.Context, m *Model) error {
 	const base = "https://inference.hetzner.com/v1/"
-	openChat(m, base)
+	openChat(m, base, chatFormat{})
 	m.images = append(m.images, "image/bmp", "image/tiff")
 
 	var res struct{ Data []struct{ ID string } }
@@ -30,22 +30,31 @@ func openHetzner(ctx context.Context, m *Model) error {
 
 // openModal for the Chat Completions API of a server of our own, at the address.
 func openModal(m *Model, address string) error {
-	openChat(m, address+"/v1/")
+	openChat(m, address+"/v1/", chatFormat{
+		// Its chat template leaves out the text of a message that has calls.
+		textApart: m.info.Name == "meta-models/Muse-Glimmer-30B",
+	})
 	m.starts = true
 	return nil
 }
 
-func openChat(m *Model, base string) {
+// chatFormat is what differs between servers that take Chat Completions.
+type chatFormat struct {
+	// textApart puts a text that comes before a call in a message of its own.
+	textApart bool
+}
+
+func openChat(m *Model, base string, format chatFormat) {
 	m.url = base + "chat/completions"
 	m.authorize = bearer
-	m.build, m.parse = buildChat, parseChat
+	m.build, m.parse = format.build, parseChat
 	m.images = []string{"image/jpeg", "image/png", "image/gif", "image/webp"}
 	m.askImages = true
 }
 
-// buildChat puts the assistant's parts in as few messages as they fit in. A message holds at most one thought, then at most
+// build puts the assistant's parts in as few messages as they fit in. A message holds at most one thought, then at most
 // one text, and then calls, so parts in another order start another message.
-func buildChat(name string, req llm.Request, s settings) (raw, error) {
+func (f chatFormat) build(name string, req llm.Request, s settings) (raw, error) {
 	var messages []raw
 	for _, m := range withFilesByPerson(req.Messages) {
 		switch m.Role {
@@ -103,6 +112,9 @@ func buildChat(name string, req llm.Request, s settings) (raw, error) {
 					}
 					text = str(p.Clear.Text)
 				case llm.ToolCall:
+					if f.textApart && text != "" {
+						flush()
+					}
 					calls = append(calls, obj(member{"id", str(p.Key)}, member{"type", str("function")}, member{"function", obj(member{"name", str(p.Tool)}, member{"arguments", str(string(argsObject(clearText(p))))})}))
 				}
 			}

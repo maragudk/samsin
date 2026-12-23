@@ -47,6 +47,22 @@ func TestChat(t *testing.T) {
 			`{"role":"assistant","reasoning":"4","tool_calls":[{"id":"{}","type":"function","function":{"name":"boil","arguments":"{}"}}]},{"role":"assistant","content":"5"}]}`), w.bodies[0])
 	})
 
+	t.Run("puts a text in a message before its calls for Muse Glimmer 1.0, which is not shown a text beside a call", func(t *testing.T) {
+		for name, want := range map[string]string{
+			"modal:meta-models/Muse-Glimmer-30B": `{"role":"assistant","reasoning":"1","content":"2"},{"role":"assistant","tool_calls":[{"id":"{}",`,
+			"modal:google/gemma-4-12B-it":        `{"role":"assistant","reasoning":"1","content":"2","tool_calls":[{"id":"{}",`,
+		} {
+			w := &wire{responses: []response{ok(chatHello)}}
+			m := open(t, w, name)
+			part := func(kind llm.Kind, s string) llm.Part {
+				return llm.Part{Key: s, Kind: kind, Model: m.Info(), Tool: "boil", Clear: text(s)}
+			}
+			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{part(llm.Thought, "1"), part(llm.Message, "2"), part(llm.ToolCall, "{}")}, nil))
+			is.NotError(t, err)
+			is.True(t, strings.Contains(w.bodies[0], `"messages":[`+want), w.bodies[0])
+		}
+	})
+
 	t.Run("gives the pieces of an answer, byte for byte", func(t *testing.T) {
 		pieces, err := answers(t, kettle, `{"choices":[{"finish_reason":"tool_calls","message":{
 			"role":"assistant","refusal":null,"annotations":[],"reasoning":" Hm.\n","content":" \u00e9\n",

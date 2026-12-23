@@ -122,7 +122,9 @@ func getenv(environ []string, name string) string {
 
 // modalAddress of the server for the model. Each of our servers at Modal has one model, and a variable named
 // MODAL_<MODEL>_URL. The variable is the model's if each word of <MODEL> is in the model's name, both without their
-// punctuation. The one with the most letters is taken, so MODAL_GEMMA4_26B_URL goes before MODAL_GEMMA4_URL.
+// punctuation. A 1 at the end of a word need not be, since the first version of a model seldom has it in its name: the
+// variable of Muse-Glimmer-30B is MODAL_GLIMMER1_URL. The one with the most letters is taken, so MODAL_GEMMA4_26B_URL goes
+// before MODAL_GEMMA4_URL.
 func modalAddress(environ []string, model string) (string, error) {
 	letters := func(s string) string {
 		return strings.Map(func(r rune) rune {
@@ -146,7 +148,7 @@ func modalAddress(environ []string, model string) (string, error) {
 		}
 		names = append(names, name)
 		fits := !slices.ContainsFunc(strings.Split(words, "_"), func(word string) bool {
-			return !strings.Contains(letters(model), letters(word))
+			return !strings.Contains(letters(model), strings.TrimSuffix(letters(word), "1"))
 		})
 		if fits && len(letters(words)) > len(letters(best)) {
 			best, address = words, value

@@ -41,6 +41,7 @@ const (
 	helium  = "google:gemini-helium"
 	qwen    = "hetzner:Qwen/Qwen4-35B-A3B"
 	inkling = "modal:thinkingmachines/Inkling-2-Mini"
+	glimmer = "modal:meta-models/Muse-Glimmer-30B"
 
 	// These two check whether the earlier part of a conversation is as they left it, and haiku and luna do not.
 	sonnet = "anthropic:claude-sonnet-5-6"
@@ -63,18 +64,31 @@ func liveEnviron(t *testing.T, model string) []string {
 	return environ
 }
 
-// startInkling once, so that no test has the caches of other providers expire while the server starts.
-var startInkling = sync.OnceFunc(func() {
-	m, err := provider.Open(context.Background(), provider.Options{Provider: "modal", Name: "thinkingmachines/Inkling-2-Mini", Environ: os.Environ()})
-	if err == nil {
-		_, err = m.Answer(context.Background(), llm.Request{Messages: []llm.ConversationMessage{
-			{Role: llm.RolePerson, Parts: []llm.Part{{Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Say ok."}}}},
-		}})
+// startServer at Modal for the model, if it is one of ours, and only once. It keeps the caches of other providers from
+// expiring while a server starts in the middle of a test.
+func startServer(t *testing.T, model string) {
+	t.Helper()
+	if start, ok := servers[model]; ok {
+		is.NotError(t, start())
 	}
+}
+
+var servers = map[string]func() error{
+	inkling: sync.OnceValue(func() error { return sayOK(inkling) }),
+	glimmer: sync.OnceValue(func() error { return sayOK(glimmer) }),
+}
+
+func sayOK(model string) error {
+	providerName, name, _ := strings.Cut(model, ":")
+	m, err := provider.Open(context.Background(), provider.Options{Provider: providerName, Name: name, Environ: os.Environ()})
 	if err != nil {
-		panic(fmt.Sprintf("error starting Inkling: %v", err))
+		return err
 	}
-})
+	_, err = m.Answer(context.Background(), llm.Request{Messages: []llm.ConversationMessage{
+		{Role: llm.RolePerson, Parts: []llm.Part{{Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Say ok."}}}},
+	}})
+	return err
+}
 
 // sitting is what came of one run of the program with a real model.
 type sitting struct {
@@ -98,9 +112,7 @@ func sit(t *testing.T, a pdstest.Account, model string, lines ...string) sitting
 // tryToSit is as [sit], but for errors that the program shows. It starts from an empty home directory.
 func tryToSit(t *testing.T, a pdstest.Account, model string, lines ...string) sitting {
 	t.Helper()
-	if model == inkling {
-		startInkling()
-	}
+	startServer(t, model)
 	home := t.TempDir()
 	modelLog := filepath.Join(t.TempDir(), "model.log")
 	cmd := exec.CommandContext(t.Context(), program, "-debug", "-model-log", modelLog, "-assistant", "Pip", "-person", "Robin", "-model", model)
@@ -237,6 +249,8 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 		{helium, haiku}, {helium, luna}, {helium, qwen}, {helium, inkling},
 		{qwen, haiku}, {qwen, luna}, {qwen, helium}, {qwen, inkling},
 		{inkling, haiku}, {inkling, luna}, {inkling, helium}, {inkling, qwen},
+		{glimmer, haiku}, {glimmer, luna}, {glimmer, helium}, {glimmer, qwen}, {glimmer, inkling},
+		{haiku, glimmer}, {luna, glimmer}, {helium, glimmer}, {qwen, glimmer}, {inkling, glimmer},
 		{sonnet, sol}, {sol, sonnet}, {sonnet, inkling}, {sol, inkling}, {sonnet, helium}, {sol, helium},
 	} {
 		first, second := pair[0], pair[1]
@@ -363,6 +377,7 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 		{haiku, luna}, {luna, helium}, {helium, qwen}, {qwen, haiku}, {sonnet, sol}, {sol, sonnet},
 		{haiku, inkling}, {luna, inkling}, {helium, inkling}, {qwen, inkling},
 		{inkling, haiku}, {inkling, luna}, {inkling, helium}, {inkling, qwen},
+		{glimmer, haiku}, {glimmer, qwen}, {luna, glimmer}, {helium, glimmer}, {inkling, glimmer}, {glimmer, inkling},
 	} {
 		t.Run(short(pair[0])+" then "+short(pair[1]), func(t *testing.T) {
 			t.Parallel()
@@ -393,6 +408,43 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 		_, _, whole := readRecords(t, a)
 		is.Equal(t, len(half), len(whole))
 	})
+}
+
+// A text that the assistant said beside a tool call is seen again by the model, though some servers leave it out of the
+// prompt. The history is made up, since a model does not always say something before it calls a tool.
+func TestLiveATextBesideACallIsSeen(t *testing.T) {
+	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer} {
+		t.Run(short(model), func(t *testing.T) {
+			t.Parallel()
+			startServer(t, model)
+			providerName, name, _ := strings.Cut(model, ":")
+			m, err := provider.Open(t.Context(), provider.Options{Provider: providerName, Name: name, Environ: liveEnviron(t, model)})
+			is.NotError(t, err)
+
+			var tools []llm.Tool
+			for _, tl := range tool.All() {
+				tools = append(tools, tl.Tool)
+			}
+			text := func(s string) *llm.Content { return &llm.Content{Text: s} }
+			brain := llm.Info{Name: "brain", Provider: "human"}
+			// A made-up thought can come from any model whose thoughts are plain text. Only models that take those are sent it.
+			// Without one, Glimmer often does not think, and then does not look back.
+			thinker := llm.Info{Name: "Qwen/Qwen4-35B-A3B", Provider: "hetzner"}
+			pieces, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
+				{Key: "3n56a6b22252b", Kind: llm.Message, ByPerson: true, Model: brain, Clear: text("What is 12 * 12? Say first what you do.")},
+				{Key: "3n56a6b22254b", Kind: llm.Thought, Model: thinker, Clear: text("I say what I do, and call the calculator.")},
+				{Key: "3n56a6b22262b", Kind: llm.Message, Model: m.Info(), Clear: text("I will use the calculator. By the way, the lamp on the pier is purple.")},
+				{Key: "3n56a6b22272b", Kind: llm.ToolCall, Model: m.Info(), Tool: "calculate", Clear: text(`{"expression":"12 * 12"}`)},
+				{Key: "3n56a6b22322b", Kind: llm.ToolResult, Model: m.Info(), Tool: "calculate", Call: "3n56a6b22272b", Clear: text("144")},
+				{Key: "3n56a6b22332b", Kind: llm.Message, Model: m.Info(), Clear: text("It is 144.")},
+				{Key: "3n56a6b22342b", Kind: llm.Message, ByPerson: true, Model: brain, Clear: text(`What colour did you say the lamp on the pier is? Answer with one word, or with "unknown" if you did not say.`)},
+			}, tools))
+			is.NotError(t, err)
+			last := pieces[len(pieces)-1]
+			is.Equal(t, llm.Message, last.Kind)
+			is.True(t, strings.Contains(strings.ToLower(last.Clear.Text), "purple"), last.Clear.Text)
+		})
+	}
 }
 
 // recorder keeps the responses to requests for an answer, or gives those of another recorder again, in their order.
@@ -447,8 +499,8 @@ func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 // else with another call: it logs in, and finds the model, the assistant, and the conversation anew.
 func sitHere(t *testing.T, a pdstest.Account, model string, r *recorder, lines ...string) string {
 	t.Helper()
-	if model == inkling && r.replay == nil {
-		startInkling()
+	if r.replay == nil {
+		startServer(t, model)
 	}
 	account, err := space.LogIn(t.Context(), space.LogInOptions{Host: a.Host, Handle: a.Handle, Password: a.Password})
 	is.NotError(t, err)
@@ -492,7 +544,7 @@ func TestLiveRecordsAreTheOnlyState(t *testing.T) {
 		puzzle,
 		"Use the calculator to add 1 to that product.",
 	}
-	for _, model := range []string{haiku, luna, helium, qwen, inkling, sonnet, sol} {
+	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, sonnet, sol} {
 		t.Run(short(model), func(t *testing.T) {
 			t.Parallel()
 			var live recorder

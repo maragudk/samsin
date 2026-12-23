@@ -26,6 +26,7 @@ var environ = []string{
 	"MODAL_GEMMA4_URL=https://gemma4.example",
 	"MODAL_GEMMA4_26B_URL=https://gemma4-26b.example/",
 	"MODAL_INKLING2_MINI_URL=https://inkling2-mini.example",
+	"MODAL_GLIMMER1_URL=https://glimmer1.example",
 }
 
 // lookUps are what the providers say about a model.
@@ -210,6 +211,7 @@ func TestOpen(t *testing.T) {
 			"google/gemma-4-12B-it":           "gemma4.example",
 			"google/gemma-4-26B-A4B-it":       "gemma4-26b.example",
 			"thinkingmachines/Inkling-2-Mini": "inkling2-mini.example",
+			"meta-models/Muse-Glimmer-30B":    "glimmer1.example",
 		} {
 			w := &wire{responses: []response{ok(chatHello)}}
 			m := open(t, w, "modal:"+name)

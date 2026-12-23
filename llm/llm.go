@@ -6,7 +6,7 @@
 // A provider keeps nothing between requests, so each request holds the whole conversation. Two apps that continue the
 // same conversation must build the same request from the same records. Otherwise the provider's prompt cache misses, and
 // some providers refuse a request whose earlier content has changed. These are the rules. [NewRequest] follows 1 to 6,
-// and a [Model] follows 7 to 15 when it writes the request in its provider's own format. A [Part] has the text of a blob
+// and a [Model] follows 7 to 16 when it writes the request in its provider's own format. A [Part] has the text of a blob
 // that is text by rule 9, so a model sees a [File] only for the others.
 //
 //  1. The parts go in the order of the chain. None is moved.
@@ -44,6 +44,8 @@
 //     take text but read it as JSON.
 //  15. Google refuses a tool call without opaque data of its own in a turn that is not finished. The first call of a message
 //     that has none gets the text that Google documents for a call by another model, in every request.
+//  16. A text that the assistant said before a tool call goes in one message with the call, or in a message of its own
+//     before it where the model would otherwise not be shown the text. Muse Glimmer 1.0 needs that.
 //
 // There is no system prompt.
 package llm
