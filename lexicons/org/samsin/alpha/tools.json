@@ -40,7 +40,7 @@
         },
         "schema": {
           "type": "union",
-          "description": "The shape of the tool's arguments, as a JSON Schema in JSON text.",
+          "description": "The shape of the tool's arguments, as a JSON Schema in JSON text, exactly as sent to the model.",
           "refs": ["org.samsin.alpha.defs#text", "org.samsin.alpha.defs#blob"]
         }
       }
