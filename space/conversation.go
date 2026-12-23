@@ -248,7 +248,7 @@ func (c *Conversation) AppendByPerson(ctx context.Context, accept func([]llm.Par
 	}
 	var drafts []draft
 	for _, content := range contents {
-		clear, err := c.space.content(ctx, content, "text/plain")
+		clear, err := c.space.content(ctx, content, llm.Message)
 		if err != nil {
 			return nil, err
 		}
@@ -272,7 +272,6 @@ func (c *Conversation) AppendAnswer(ctx context.Context, info llm.Info, offered 
 	var drafts []draft
 	for _, piece := range pieces {
 		d := draft{by: assistantCollection, model: model, tools: tools}
-		mimeType := "text/plain"
 		switch piece.Kind {
 		case llm.Message:
 			d.kind = kind{Type: messageType}
@@ -280,17 +279,16 @@ func (c *Conversation) AppendAnswer(ctx context.Context, info llm.Info, offered 
 			d.kind = kind{Type: thoughtType}
 		case llm.ToolCall:
 			d.kind = kind{Type: toolCallType, Name: piece.Tool}
-			mimeType = "application/json"
 		default:
 			return nil, fmt.Errorf("error writing an answer: a model does not make a part of the kind %q", piece.Kind)
 		}
 		if piece.Clear != nil {
-			if d.clear, err = c.space.content(ctx, *piece.Clear, mimeType); err != nil {
+			if d.clear, err = c.space.content(ctx, *piece.Clear, piece.Kind); err != nil {
 				return nil, err
 			}
 		}
 		if piece.Opaque != "" {
-			opaque, err := c.space.textContent(ctx, piece.Opaque, "application/octet-stream")
+			opaque, err := c.space.textContent(ctx, piece.Opaque, "application/octet-stream", false)
 			if err != nil {
 				return nil, err
 			}
@@ -308,7 +306,7 @@ func (c *Conversation) AppendResult(ctx context.Context, callKey, output string,
 	if !ok {
 		return llm.Part{}, fmt.Errorf("error writing a result: there is no tool call %v", callKey)
 	}
-	clear, err := c.space.textContent(ctx, output, "text/plain")
+	clear, err := c.space.textContent(ctx, output, "text/plain", true)
 	if err != nil {
 		return llm.Part{}, err
 	}
@@ -325,13 +323,18 @@ func (c *Conversation) AppendResult(ctx context.Context, callKey, output string,
 	return parts[0], nil
 }
 
-// content for a record. The MIME type is for text that is too long for the record.
-func (s *Space) content(ctx context.Context, c llm.Content, textMIMEType string) (*content, error) {
-	if c.File != nil {
-		stored, err := s.fileContent(ctx, *c.File)
-		return &stored, err
+// content for the record of a part.
+func (s *Space) content(ctx context.Context, c llm.Content, kind llm.Kind) (*content, error) {
+	var stored content
+	var err error
+	switch {
+	case c.File != nil:
+		stored, err = s.fileContent(ctx, *c.File)
+	case kind == llm.ToolCall:
+		stored, err = s.textContent(ctx, c.Text, "application/json", false)
+	default:
+		stored, err = s.textContent(ctx, c.Text, "text/plain", kind == llm.Message)
 	}
-	stored, err := s.textContent(ctx, c.Text, textMIMEType)
 	return &stored, err
 }
 

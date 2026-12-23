@@ -82,7 +82,7 @@ func (s *Space) toolsLink(ctx context.Context, tools []llm.Tool) (*strongRef, er
 	}
 	want := toolsRecord{Type: toolsCollection}
 	for _, t := range tools {
-		schema, err := s.textContent(ctx, t.Schema, "application/json")
+		schema, err := s.textContent(ctx, t.Schema, "application/json", false)
 		if err != nil {
 			return nil, err
 		}

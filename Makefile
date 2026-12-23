@@ -24,3 +24,13 @@ testnet-down:
 .PHONY: testnet-smoke
 testnet-smoke:
 	./testnet/smoke.sh
+
+# Check the prototype against the running test network. The tests need nothing else, and make new accounts on each run.
+.PHONY: test-testnet
+test-testnet: lint-lexicons
+	go test -count 1 -shuffle on -tags testnet ./...
+
+# Write a conversation with everything in it into a new account on the running test network, and say how to read it.
+.PHONY: testnet-example
+testnet-example:
+	./testnet/example.sh

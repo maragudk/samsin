@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"net/http"
 	"unicode/utf8"
 
 	comatproto "github.com/bluesky-social/indigo/api/atproto"
+	"github.com/bluesky-social/indigo/atproto/atclient"
 	lexutil "github.com/bluesky-social/indigo/lex/util"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
@@ -16,8 +19,14 @@ import (
 	"maragu.dev/samsin/llm"
 )
 
-// textContent holds the text in the record, or in a blob of the MIME type if it is too long for that.
-func (s *Space) textContent(ctx context.Context, text, mimeType string) (content, error) {
+// ErrUnstorable means that the PDS cannot hold a content, however often it is tried.
+var ErrUnstorable = errors.New("it cannot be stored")
+
+// textContent holds the text in the record, or in a blob if it is too long for that. Whoever reads the blob must know
+// that it is text. If mustBePlain is set, they know it only from the type text/plain, and it is an error if the PDS gives
+// the blob another type. The PDS goes by the first bytes, takes a text that starts with "BM" for an image, and refuses a
+// record that says otherwise.
+func (s *Space) textContent(ctx context.Context, text, mimeType string, mustBePlain bool) (content, error) {
 	if len(text) <= maxTextBytes && utf8.ValidString(text) {
 		return content{Type: textType, Text: &text}, nil
 	}
@@ -25,19 +34,17 @@ func (s *Space) textContent(ctx context.Context, text, mimeType string) (content
 	if err != nil {
 		return content{}, err
 	}
-	// The PDS goes by the first bytes, and takes a text that starts with "BM" for an image. This is known to be text.
-	b.MIMEType = mimeType
+	if mustBePlain && b.MIMEType != "text/plain" {
+		return content{}, fmt.Errorf("error storing a text of %v bytes: %w, since the PDS takes it for %v by how it starts", len(text), ErrUnstorable, b.MIMEType)
+	}
 	return content{Type: blobType, Blob: &b}, nil
 }
 
-// fileContent holds the file in a blob. The type is what the PDS makes of the file, unless the file is plain text.
+// fileContent holds the file in a blob. The type is what the PDS makes of the file.
 func (s *Space) fileContent(ctx context.Context, file llm.File) (content, error) {
 	b, err := s.upload(ctx, file.Data, file.MIMEType)
 	if err != nil {
 		return content{}, err
-	}
-	if file.MIMEType == "text/plain" {
-		b.MIMEType = file.MIMEType
 	}
 	return content{Type: blobType, Blob: &b}, nil
 }
@@ -47,6 +54,10 @@ func (s *Space) upload(ctx context.Context, data []byte, mimeType string) (blob,
 		Blob blob `json:"blob"`
 	}
 	err := s.account.client.LexDo(ctx, lexutil.Procedure, mimeType, "com.atproto.repo.uploadBlob", nil, bytes.NewReader(data), &res)
+	var apiErr *atclient.APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusRequestEntityTooLarge {
+		return blob{}, fmt.Errorf("error storing %v bytes of %v: %w, since it is larger than the PDS allows", len(data), mimeType, ErrUnstorable)
+	}
 	if err != nil {
 		return blob{}, fmt.Errorf("error storing %v bytes of %v: %w", len(data), mimeType, err)
 	}

@@ -92,6 +92,10 @@ func (e *exchange) runOpenCalls(ctx context.Context) error {
 	for _, call := range e.conversation.OpenCalls() {
 		output, failed := e.run(call)
 		result, err := e.conversation.AppendResult(ctx, call.Key, output, failed)
+		if errors.Is(err, space.ErrUnstorable) {
+			// The call needs a result, or the conversation cannot go on.
+			result, err = e.conversation.AppendResult(ctx, call.Key, "the output is lost: "+err.Error(), true)
+		}
 		if err != nil {
 			return fmt.Errorf("the result of %v is not stored: %w", call.Tool, err)
 		}

@@ -1,0 +1,310 @@
+//go:build testnet
+
+package chat_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"maragu.dev/is"
+
+	"maragu.dev/samsin/chat"
+	"maragu.dev/samsin/llm"
+	"maragu.dev/samsin/pdstest"
+	"maragu.dev/samsin/space"
+	"maragu.dev/samsin/tool"
+)
+
+const (
+	harbourPath = "../testdata/media/harbour.png"
+	soundPath   = "../testdata/media/boats.wav"
+)
+
+// parrot is a model that answers with what answer gives for a request. It takes only images.
+type parrot struct {
+	name   string
+	answer func(req llm.Request) ([]llm.Piece, error)
+	sent   []llm.Request
+}
+
+func (p *parrot) Info() llm.Info { return llm.Info{Name: p.name, Provider: "local"} }
+
+func (p *parrot) Takes(mimeType string) bool { return mimeType == "image/png" }
+
+func (p *parrot) Answer(_ context.Context, req llm.Request) ([]llm.Piece, error) {
+	p.sent = append(p.sent, req)
+	return p.answer(req)
+}
+
+func says(text string) func(llm.Request) ([]llm.Piece, error) {
+	return func(llm.Request) ([]llm.Piece, error) { return []llm.Piece{message(text)}, nil }
+}
+
+func message(text string) llm.Piece {
+	return llm.Piece{Kind: llm.Message, Clear: &llm.Content{Text: text}}
+}
+
+func call(name, args string) llm.Piece {
+	return llm.Piece{Kind: llm.ToolCall, Tool: name, Clear: &llm.Content{Text: args}}
+}
+
+// inOrder gives each answer once.
+func inOrder(answers ...func(llm.Request) ([]llm.Piece, error)) func(llm.Request) ([]llm.Piece, error) {
+	return func(req llm.Request) ([]llm.Piece, error) {
+		answer := answers[0]
+		answers = answers[1:]
+		return answer(req)
+	}
+}
+
+func fails(err error) func(llm.Request) ([]llm.Piece, error) {
+	return func(llm.Request) ([]llm.Piece, error) { return nil, err }
+}
+
+func options(t *testing.T, a pdstest.Account, models ...llm.Model) chat.Options {
+	t.Helper()
+	account, err := space.LogIn(t.Context(), space.LogInOptions{Host: a.Host, Handle: a.Handle, Password: a.Password, Log: slog.New(slog.DiscardHandler)})
+	is.NotError(t, err)
+	return chat.Options{Account: account, Models: models, Tools: tool.All(), Assistant: "Pip", Person: "Robin"}
+}
+
+// run with the lines typed, and return what was printed.
+func run(t *testing.T, opts chat.Options, lines ...string) string {
+	t.Helper()
+	var out strings.Builder
+	opts.In, opts.Out = strings.NewReader(strings.Join(lines, "\n")), &out
+	is.NotError(t, chat.Run(t.Context(), opts), out.String())
+	return out.String()
+}
+
+func contains(t *testing.T, out, want string) {
+	t.Helper()
+	is.True(t, strings.Contains(out, want), fmt.Sprintf("want %q in:\n%v", want, out))
+}
+
+// parts of the account's latest conversation.
+func parts(t *testing.T, a pdstest.Account) []llm.Part {
+	t.Helper()
+	spaces, err := options(t, a).Account.Spaces(t.Context())
+	is.NotError(t, err)
+	conversations, err := spaces[0].Conversations(t.Context())
+	is.NotError(t, err)
+	c, err := spaces[0].OpenConversation(t.Context(), conversations[0].Key)
+	is.NotError(t, err)
+	return c.Parts()
+}
+
+func kinds(parts []llm.Part) string {
+	var b strings.Builder
+	for _, p := range parts {
+		if p.ByPerson {
+			b.WriteString("person ")
+		}
+		if p.Failed {
+			b.WriteString("failed ")
+		}
+		fmt.Fprintf(&b, "%v, ", p.Kind)
+	}
+	return strings.TrimSuffix(b.String(), ", ")
+}
+
+func TestRun_setup(t *testing.T) {
+	t.Run("asks for the names on first use, and finds them after that", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		opts := options(t, a, &parrot{name: "polly"})
+		opts.Assistant, opts.Person = "", ""
+		out := run(t, opts, "", "Pip", "Robin")
+		contains(t, out, "assistant     Pip\nyou           Robin\n")
+
+		out = run(t, opts)
+		contains(t, out, "assistant     Pip\nyou           Robin\n")
+		is.Equal(t, 3, len(a.Records(t, a.Space(t))))
+	})
+
+	t.Run("goes on in a Space that a first use left without an assistant", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		opts := options(t, a, &parrot{name: "polly"})
+		s, err := opts.Account.CreateSpace(t.Context())
+		is.NotError(t, err)
+		contains(t, run(t, opts), s.Address)
+		is.Equal(t, s.Address, a.Space(t))
+	})
+
+	t.Run("gives each assistant a Space of its own", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		opts := options(t, a, &parrot{name: "polly", answer: says("Squawk.")})
+		run(t, opts, "Hello, Pip.")
+		opts.Assistant = "Pop"
+		contains(t, run(t, opts), "assistant     Pop\n")
+
+		opts.Assistant = ""
+		out := run(t, opts, "Pip")
+		contains(t, out, "Who do you want to talk to?")
+		contains(t, out, "Robin: Hello, Pip.\nPip: Squawk.\n")
+	})
+}
+
+func TestRun_turns(t *testing.T) {
+	t.Run("asks again when an answer is cut off, and gives up after three times without storing anything of it", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		p := &parrot{name: "polly", answer: inOrder(fails(llm.ErrCutOff), fails(llm.ErrCutOff), fails(llm.ErrCutOff), says("At last."))}
+		out := run(t, options(t, a, p), "Hello?", "/raw")
+		contains(t, out, "error: the answer was cut off 3 times")
+		is.Equal(t, "person message", kinds(parts(t, a)))
+
+		run(t, options(t, a, p), "/again")
+		is.Equal(t, "person message, message", kinds(parts(t, a)))
+		is.Equal(t, 4, len(p.sent))
+	})
+
+	t.Run("can ask again after an error, but not when there is nothing to answer", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		p := &parrot{name: "polly", answer: inOrder(fails(errors.New("the cage is locked")), says("Free!"))}
+		out := run(t, options(t, a, p), "/again", "Hello?", "/again", "/again")
+		is.Equal(t, 2, strings.Count(out, "error: there is nothing to answer"), out)
+		contains(t, out, "the cage is locked")
+		is.Equal(t, "person message, message", kinds(parts(t, a)))
+	})
+
+	t.Run("stores nothing for an empty answer", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		p := &parrot{name: "polly", answer: func(llm.Request) ([]llm.Piece, error) { return nil, nil }}
+		contains(t, run(t, options(t, a, p), "Hello?"), "error: polly gave an empty answer")
+		is.Equal(t, "person message", kinds(parts(t, a)))
+	})
+
+	t.Run("tells the model when it calls a tool that is not there", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		p := &parrot{name: "polly", answer: inOrder(
+			func(llm.Request) ([]llm.Piece, error) { return []llm.Piece{call("fly", `{}`)}, nil }, says("Oh."))}
+		run(t, options(t, a, p), "Fly!")
+		is.Equal(t, "person message, toolCall, failed toolResult, message", kinds(parts(t, a)))
+		is.Equal(t, `there is no tool named "fly"`, parts(t, a)[2].Clear.Text)
+	})
+
+	t.Run("runs the calls that have no result yet before anything else", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		p := &parrot{name: "polly", answer: says("Squawk.")}
+		opts := options(t, a, p)
+		run(t, opts, "Hello.")
+		spaces, err := opts.Account.Spaces(t.Context())
+		is.NotError(t, err)
+		conversations, err := spaces[0].Conversations(t.Context())
+		is.NotError(t, err)
+		c, err := spaces[0].OpenConversation(t.Context(), conversations[0].Key)
+		is.NotError(t, err)
+		_, err = c.AppendAnswer(t.Context(), p.Info(), []llm.Tool{tool.All()[1].Tool}, []llm.Piece{call("calculate", `{"expression":"1+1"}`), call("calculate", `{"expression":"2+2"}`)})
+		is.NotError(t, err)
+
+		run(t, opts, "Are you there?")
+		is.Equal(t, "person message, message, toolCall, toolCall, toolResult, toolResult, person message, message", kinds(parts(t, a)))
+		is.Equal(t, "2", parts(t, a)[4].Clear.Text)
+		is.Equal(t, "4", parts(t, a)[5].Clear.Text)
+	})
+
+	t.Run("stops a model that only calls tools", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		p := &parrot{name: "polly", answer: func(llm.Request) ([]llm.Piece, error) { return []llm.Piece{call("current_time", `{}`)}, nil }}
+		contains(t, run(t, options(t, a, p), "What time is it?"), "called tools 25 times in a row")
+		is.Equal(t, 51, len(parts(t, a)))
+	})
+}
+
+func TestRun_commands(t *testing.T) {
+	t.Run("a file is refused, and not stored, when the model cannot take it", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		out := run(t, options(t, a, &parrot{name: "polly", answer: says("Squawk.")}), "/file "+soundPath+" Listen!")
+		contains(t, out, "error: polly cannot take a file of type audio/")
+		is.Equal(t, 0, len(parts(t, a)))
+	})
+
+	t.Run("a file goes before the message with it", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		p := &parrot{name: "polly", answer: says("Squawk.")}
+		run(t, options(t, a, p), "/file "+harbourPath+"   What is this? ")
+		is.Equal(t, 1, len(p.sent))
+		sent := p.sent[0].Messages[0].Parts
+		is.Equal(t, "image/png", sent[0].Clear.File.MIMEType)
+		is.Equal(t, "What is this?", sent[1].Clear.Text)
+	})
+
+	t.Run("a path can have spaces, in quotes or after backslashes", func(t *testing.T) {
+		b, err := os.ReadFile(harbourPath)
+		is.NotError(t, err)
+		path := filepath.Join(t.TempDir(), "my harbour.png")
+		is.NotError(t, os.WriteFile(path, b, 0o600))
+		p := &parrot{name: "polly", answer: says("Squawk.")}
+		run(t, options(t, pdstest.NewAccount(t), p), `/file "`+path+`"`, "/file "+strings.ReplaceAll(path, " ", `\ `)+" Again")
+		is.Equal(t, 2, len(p.sent))
+		is.Equal(t, 3, len(p.sent[1].Messages[2].Parts)+len(p.sent[1].Messages[0].Parts))
+	})
+
+	t.Run("a model that cannot take what is in the conversation cannot go on with it", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		p, deaf := &parrot{name: "polly", answer: says("Squawk.")}, &textOnly{parrot{name: "deaf"}}
+		out := run(t, options(t, a, p, deaf), "/file "+harbourPath, "/model deaf", "/new", "/model deaf", "/model dodo")
+		contains(t, out, "error: deaf cannot go on with this conversation")
+		contains(t, out, "model         deaf, from local")
+		contains(t, out, "error: there is no model dodo")
+	})
+
+	t.Run("a conversation goes on with the model that answered last", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		polly, molly := &parrot{name: "polly", answer: says("Squawk.")}, &parrot{name: "molly", answer: says("Tweet.")}
+		run(t, options(t, a, polly, molly), "Hello.", "/model molly", "And you?")
+		contains(t, run(t, options(t, a, polly, molly)), "model         molly, from local")
+		opts := options(t, a, polly, molly)
+		opts.Model = "polly"
+		contains(t, run(t, opts), "model         polly, from local")
+		contains(t, run(t, options(t, a, polly)), "(The last answer was by molly, from local, which I cannot reach.)")
+	})
+
+	t.Run("conversations can be listed, and gone on with by number or key", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		p := &parrot{name: "polly", answer: says("Squawk.")}
+		out := run(t, options(t, a, p), "First things first.", "/new Second thoughts", "Hello again.", "/list", "/open 2", "And another thing.")
+		contains(t, out, "2 parts  First things first.")
+		contains(t, out, "2 parts  Second thoughts")
+		got := parts(t, a)
+		is.Equal(t, 4, len(got))
+		is.Equal(t, "First things first.", got[0].Clear.Text)
+		contains(t, run(t, options(t, a, p), "/open 3n56a424bc22b"), "error: there is no conversation 3n56a424bc22b")
+	})
+
+	t.Run("the last file from the assistant can be saved, but not over another file", func(t *testing.T) {
+		harbour, err := os.ReadFile(harbourPath)
+		is.NotError(t, err)
+		path := filepath.Join(t.TempDir(), "saved.png")
+		p := &parrot{name: "polly", answer: func(llm.Request) ([]llm.Piece, error) {
+			return []llm.Piece{{Kind: llm.Message, Clear: &llm.Content{File: &llm.File{MIMEType: "image/png", Data: harbour}}}}, nil
+		}}
+		out := run(t, options(t, pdstest.NewAccount(t), p), "/save "+path, "Draw.", "/save "+path, "/save "+path)
+		contains(t, out, "error: the assistant has not sent a file")
+		contains(t, out, "Saved 65966 bytes of image/png")
+		contains(t, out, "file exists")
+		saved, err := os.ReadFile(path)
+		is.NotError(t, err)
+		is.True(t, string(harbour) == string(saved))
+	})
+
+	t.Run("what could control the terminal is not printed", func(t *testing.T) {
+		out := run(t, options(t, pdstest.NewAccount(t), &parrot{name: "polly", answer: says("\x1b[2JBoo!\a")}), "Hello.")
+		contains(t, out, "\ufffd[2JBoo!\ufffd")
+	})
+
+	t.Run("an unknown command is not sent to the model", func(t *testing.T) {
+		p := &parrot{name: "polly", answer: says("Squawk.")}
+		contains(t, run(t, options(t, pdstest.NewAccount(t), p), "/dance"), "error: there is no command /dance")
+		is.Equal(t, 0, len(p.sent))
+	})
+}
+
+type textOnly struct{ parrot }
+
+func (*textOnly) Takes(string) bool { return false }

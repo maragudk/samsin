@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
 
 	"github.com/bluesky-social/indigo/api/agnostic"
+	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/atdata"
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
@@ -168,6 +170,10 @@ func (s *Space) write(ctx context.Context, records ...Record) error {
 		})
 	}
 	res, err := agnostic.SpaceApplyWrites(ctx, s.account.client, input)
+	var apiErr *atclient.APIError
+	if errors.As(err, &apiErr) && apiErr.Name == "InvalidMimeType" {
+		return fmt.Errorf("error writing to the Space: %w, since the PDS disagrees about the type of a blob: %v", ErrUnstorable, apiErr.Message)
+	}
 	if err != nil {
 		return fmt.Errorf("error writing to the Space: %w", err)
 	}
