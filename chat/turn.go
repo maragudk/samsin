@@ -23,14 +23,14 @@ type exchange struct {
 
 // say something as the person, and get an answer.
 func (e *exchange) say(ctx context.Context, contents ...llm.Content) error {
-	if err := e.checkFiles(e.conversation.Parts()); err != nil {
+	if err := e.checkFiles(ctx, e.conversation.Parts()); err != nil {
 		return err
 	}
 	// The program may have been stopped after a tool call was stored and before its result was.
 	if err := e.runOpenCalls(ctx); err != nil {
 		return err
 	}
-	accept := func(parts []llm.Part) error { return e.checkFiles(parts) }
+	accept := func(parts []llm.Part) error { return e.checkFiles(ctx, parts) }
 	if _, err := e.conversation.AppendByPerson(ctx, accept, contents...); err != nil {
 		return err
 	}
@@ -45,6 +45,10 @@ func (e *exchange) answer(ctx context.Context) error {
 			return err
 		}
 		pieces, err := e.ask(ctx)
+		if refused, ok := errors.AsType[*llm.RefusedError](err); ok {
+			e.note(fmt.Sprintf("%v gave no answer, since %v. Nothing of it is stored. Say something else, or go on with another model: /model, and then /again.", e.model.Info().Name, refused))
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -68,7 +72,7 @@ func (e *exchange) answer(ctx context.Context) error {
 // ask the model for its next answer, and again if that is cut off.
 func (e *exchange) ask(ctx context.Context) ([]llm.Piece, error) {
 	parts := e.conversation.Parts()
-	if err := e.checkFiles(parts); err != nil {
+	if err := e.checkFiles(ctx, parts); err != nil {
 		return nil, err
 	}
 	req := llm.NewRequest(e.model.Info(), parts, e.offered())
@@ -134,8 +138,12 @@ func (e *exchange) offered() []llm.Tool {
 	return tools
 }
 
-func (e *exchange) checkFiles(parts []llm.Part) error {
-	if mimeType := llm.Untakable(e.model, parts); mimeType != "" {
+func (e *exchange) checkFiles(ctx context.Context, parts []llm.Part) error {
+	mimeType, err := llm.Untakable(ctx, e.model, parts)
+	if err != nil {
+		return err
+	}
+	if mimeType != "" {
 		return fmt.Errorf("%v cannot take a file of type %v", e.model.Info().Name, mimeType)
 	}
 	return nil

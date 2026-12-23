@@ -104,8 +104,8 @@ func (m *Model) Info() llm.Info {
 }
 
 // Takes images of any type.
-func (m *Model) Takes(mimeType string) bool {
-	return strings.HasPrefix(mimeType, "image/")
+func (m *Model) Takes(_ context.Context, mimeType string) (bool, error) {
+	return strings.HasPrefix(mimeType, "image/"), nil
 }
 
 // The request in the model's own format. A call's ID, name, and arguments are in the part that makes the call, and a

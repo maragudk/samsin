@@ -1,6 +1,8 @@
 package llm_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -82,6 +84,19 @@ func TestNewRequest(t *testing.T) {
 		is.Equal(t, "person:13 ", show(req))
 	})
 
+	t.Run("leaves out a thought of a provider that gives summaries for all others, also when its opaque data is elsewhere", func(t *testing.T) {
+		for _, provider := range []string{"anthropic", "openai", "google"} {
+			thinker := llm.Info{Name: "thinker", Provider: provider}
+			parts := []llm.Part{
+				{Key: "1", Kind: llm.Message, ByPerson: true, Model: brain},
+				{Key: "2", Kind: llm.Thought, Model: thinker, Clear: text("In short, tea.")},
+				{Key: "3", Kind: llm.ToolCall, Model: thinker, Opaque: "sealed"},
+			}
+			is.Equal(t, "person:1 assistant:3 ", show(llm.NewRequest(teapot, parts, nil)))
+			is.Equal(t, "person:1 assistant:23(sealed) ", show(llm.NewRequest(thinker, parts, nil)))
+		}
+	})
+
 	t.Run("leaves out a message that has only opaque data, for another provider", func(t *testing.T) {
 		sealed := []llm.Part{{Key: "1", Kind: llm.Message, ByPerson: true}, {Key: "2", Kind: llm.Message, Model: anvil, Opaque: "sealed"}}
 		is.Equal(t, "person:1 assistant:2(sealed) ", show(llm.NewRequest(anvil, sealed, nil)))
@@ -154,7 +169,12 @@ func TestNewRequest_properties(t *testing.T) {
 
 type pickyModel struct{ llm.Model }
 
-func (pickyModel) Takes(mimeType string) bool { return mimeType == "image/png" }
+func (pickyModel) Takes(_ context.Context, mimeType string) (bool, error) {
+	if mimeType == "image/broken" {
+		return false, errors.New("nobody home")
+	}
+	return mimeType == "image/png", nil
+}
 
 func TestUntakable(t *testing.T) {
 	file := func(mimeType string) llm.Part {
@@ -162,10 +182,34 @@ func TestUntakable(t *testing.T) {
 	}
 
 	t.Run("is empty when the model can take every file", func(t *testing.T) {
-		is.Equal(t, "", llm.Untakable(pickyModel{}, []llm.Part{{Kind: llm.Thought}, {Clear: text("tea")}, file("image/png")}))
+		got, err := llm.Untakable(t.Context(), pickyModel{}, []llm.Part{{Kind: llm.Thought}, {Clear: text("tea")}, file("image/png")})
+		is.NotError(t, err)
+		is.Equal(t, "", got)
 	})
 
 	t.Run("is the type of the file that the model cannot take", func(t *testing.T) {
-		is.Equal(t, "audio/wav", llm.Untakable(pickyModel{}, []llm.Part{file("image/png"), file("audio/wav")}))
+		got, err := llm.Untakable(t.Context(), pickyModel{}, []llm.Part{file("image/png"), file("audio/wav")})
+		is.NotError(t, err)
+		is.Equal(t, "audio/wav", got)
+	})
+
+	t.Run("does not count a file within a thought", func(t *testing.T) {
+		sketch := file("audio/wav")
+		sketch.Kind = llm.Thought
+		got, err := llm.Untakable(t.Context(), pickyModel{}, []llm.Part{sketch})
+		is.NotError(t, err)
+		is.Equal(t, "", got)
+	})
+
+	t.Run("fails when it cannot be found out", func(t *testing.T) {
+		_, err := llm.Untakable(t.Context(), pickyModel{}, []llm.Part{file("image/broken")})
+		is.True(t, err != nil)
+	})
+}
+
+func TestRefusedError_Error(t *testing.T) {
+	t.Run("says why, if the provider does", func(t *testing.T) {
+		is.Equal(t, "the provider refused to answer: no poems about cars", (&llm.RefusedError{Reason: "no poems about cars"}).Error())
+		is.Equal(t, "the provider refused to answer, and does not say why", (&llm.RefusedError{}).Error())
 	})
 }

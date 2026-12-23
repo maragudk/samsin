@@ -38,7 +38,9 @@ type parrot struct {
 
 func (p *parrot) Info() llm.Info { return llm.Info{Name: p.name, Provider: "local"} }
 
-func (p *parrot) Takes(mimeType string) bool { return mimeType == "image/png" }
+func (p *parrot) Takes(_ context.Context, mimeType string) (bool, error) {
+	return mimeType == "image/png", nil
+}
 
 func (p *parrot) Answer(_ context.Context, req llm.Request) ([]llm.Piece, error) {
 	p.sent = append(p.sent, req)
@@ -192,6 +194,16 @@ func TestRun_turns(t *testing.T) {
 		is.Equal(t, "person message, message", kinds(parts(t, a)))
 	})
 
+	t.Run("shows a refusal, stores nothing of it, and goes on", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		refuses := &llm.RefusedError{Reason: "it is about the neighbours"}
+		polly := &parrot{name: "polly", answer: inOrder(fails(refuses), says("Lovely weather."))}
+		out := run(t, options(t, a, polly), "What do they do in there?", "And the weather?")
+		contains(t, out, "the provider refused to answer: it is about the neighbours")
+		is.True(t, !strings.Contains(out, "error:"), out)
+		is.Equal(t, "person message, person message, message", kinds(parts(t, a)))
+	})
+
 	t.Run("stores nothing for an empty answer", func(t *testing.T) {
 		a := pdstest.NewAccount(t)
 		p := &parrot{name: "polly", answer: func(llm.Request) ([]llm.Piece, error) { return nil, nil }}
@@ -342,6 +354,30 @@ func TestRun_commands(t *testing.T) {
 		contains(t, run(t, options(t, a, polly)), "(The last answer was by molly, from local, which I cannot reach.)")
 	})
 
+	t.Run("a model that is not listed is found by its provider and name, also when the conversation is opened again", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		polly, rook := &parrot{name: "polly", answer: says("Hello.")}, &parrot{name: "rook", answer: says("Caw.")}
+		opts := options(t, a, polly)
+		var asked []string
+		opts.FindModel = func(_ context.Context, provider, name string) (llm.Model, error) {
+			asked = append(asked, provider+" "+name)
+			if name != "rook" {
+				return nil, errors.New("no such bird")
+			}
+			return rook, nil
+		}
+		out := run(t, opts, "/model local:dodo", "/model local:rook", "Hello?", "/model polly", "/model local:rook", "/model")
+		contains(t, out, "error: no such bird")
+		contains(t, out, "* rook, from local")
+		is.EqualSlice(t, []string{"local dodo", "local rook"}, asked)
+
+		contains(t, run(t, opts), "model         rook, from local")
+		is.Equal(t, 3, len(asked))
+
+		opts.FindModel = nil
+		contains(t, run(t, opts), "(The last answer was by rook, from local, which I cannot reach.)\n(there is no model rook from local)")
+	})
+
 	t.Run("conversations can be listed, and gone on with by number or key", func(t *testing.T) {
 		a := pdstest.NewAccount(t)
 		p := &parrot{name: "polly", answer: says("Squawk.")}
@@ -413,4 +449,4 @@ func TestRun_commands(t *testing.T) {
 
 type textOnly struct{ parrot }
 
-func (*textOnly) Takes(string) bool { return false }
+func (*textOnly) Takes(context.Context, string) (bool, error) { return false, nil }

@@ -6,14 +6,16 @@
 // A provider keeps nothing between requests, so each request holds the whole conversation. Two apps that continue the
 // same conversation must build the same request from the same records. Otherwise the provider's prompt cache misses, and
 // some providers refuse a request whose earlier content has changed. These are the rules. [NewRequest] follows 1 to 6,
-// and a [Model] follows 7 to 11 when it writes the request in its provider's own format. A [Part] has the text of a blob
+// and a [Model] follows 7 to 15 when it writes the request in its provider's own format. A [Part] has the text of a blob
 // that is text by rule 9, so a model sees a [File] only for the others.
 //
 //  1. The parts go in the order of the chain. None is moved.
 //  2. A part's opaque data goes only to the provider of the model that produced the part. For all others it is left out.
-//  3. A thought that has opaque data goes only to the provider that can read that data. For all others the whole thought
-//     is left out, since its readable text is then at most a summary. A thought without opaque data is reasoning in plain
-//     text, and stays, whichever model thought it. A message that has nothing but opaque data is left out like a thought.
+//  3. A thought goes only to the provider it came from if it has opaque data, or if it came from Anthropic, OpenAI, or
+//     Google. For all others the whole thought is left out, since its readable text is then at most a summary. Google puts
+//     its opaque data on what comes after the thought, so a thought of Google's mostly has none itself. Any other thought
+//     is reasoning in plain text, and stays, whichever model thought it. A message that has nothing but opaque data is
+//     left out like a thought.
 //  4. A part whose kind is not known is left out. If it has opaque data, its provider is sent no opaque data at all, since
 //     a provider gets all the reasoning that came from it, or none. Rules 2 and 3 then go for that provider too.
 //  5. After that, consecutive parts with the same [Role] make one message. A message by the person ends where the
@@ -24,11 +26,22 @@
 //  8. Text, a tool call's arguments, and a tool's schema are sent as they are stored. They are not decoded and encoded
 //     again, trimmed, or shortened.
 //  9. A blob of type text/plain that is UTF-8 is text too long for the record, and goes as text. So does any blob that
-//     holds a thought or a tool call's arguments. Every other blob is a file, and goes with its bytes and its type as
-//     stored, in the place of its part. If the model cannot take the type, the conversation cannot go on with that model.
+//     holds a tool call's arguments, or a thought that is UTF-8. Every other blob is a file, and goes with its bytes and
+//     its type as stored, in the place of its part. If the model cannot take the type, the conversation cannot go on with
+//     that model. That does not go for an image within a thought, which is sent to no other provider.
 //  10. A failed result is sent as failed where the provider has a way to say so. Its text says what went wrong either
 //     way.
-//  11. A model that does not take reasoning as plain text is not sent such thoughts.
+//  11. A model that does not take reasoning as plain text is not sent such thoughts. Anthropic, OpenAI, and Google do not,
+//     so they are sent a thought only with their own opaque data. A model that does is sent them as reasoning, not as text.
+//  12. Where a message by the assistant cannot hold a file, a file from the assistant goes in a message by the person, in
+//     its place, after a text that says whose it is. If it comes after a tool call in its message, it goes before the first
+//     call, since nothing may stand between a call and its result. Only Google takes a file in a message by the assistant.
+//  13. A text that a provider refuses because it is empty or only space is left out for that provider.
+//  14. Where a provider takes a tool call's arguments as JSON, and not as text, arguments that are not a JSON object go as
+//     the text of the member "invalid" in one, and empty arguments go as an empty object. The same goes for servers that
+//     take text but read it as JSON.
+//  15. Google refuses a tool call without opaque data of its own in a turn that is not finished. The first call of a message
+//     that has none gets the text that Google documents for a call by another model, in every request.
 //
 // There is no system prompt.
 package llm
@@ -53,19 +66,35 @@ type Info struct {
 type Model interface {
 	Info() Info
 
-	// Takes reports whether the model can be sent a [File] of the MIME type. Every model takes text.
-	Takes(mimeType string) bool
+	// Takes reports whether the model can be sent a [File] of the MIME type. Every model takes text. It takes a context and
+	// can fail because some providers have to be asked.
+	Takes(ctx context.Context, mimeType string) (bool, error)
 
 	// Answer the request. The pieces are in the order the model produced them, each with its text and opaque data exactly
 	// as the provider sent them. An answer that holds tool calls is followed by another request, with their results.
 	//
 	// The error is [ErrCutOff] if the provider stopped the answer before its end, for example at a limit on its length.
-	// The pieces are then of no use.
+	// The pieces are then of no use. It is a [RefusedError] if the provider stopped the answer, or did not let it begin,
+	// because of what was said. A model that says in its own words that it will not answer gives an ordinary answer.
 	Answer(ctx context.Context, req Request) ([]Piece, error)
 }
 
 // ErrCutOff means that an answer ended before the model was done.
 var ErrCutOff = errors.New("the answer was cut off")
+
+// RefusedError means that a provider would not have its model answer. Sending the same request again seldom helps, but
+// another model may answer it.
+type RefusedError struct {
+	// Reason is what the provider says about it, or empty.
+	Reason string
+}
+
+func (e *RefusedError) Error() string {
+	if e.Reason == "" {
+		return "the provider refused to answer, and does not say why"
+	}
+	return "the provider refused to answer: " + e.Reason
+}
 
 // Kind of a part.
 type Kind string
@@ -173,6 +202,9 @@ func NewRequest(model Info, parts []Part, tools []Tool) Request {
 		if !p.Kind.Known() {
 			continue
 		}
+		if p.Kind == Thought && givesSummaries(p.Model.Provider) && p.Model.Provider != model.Provider {
+			continue
+		}
 		if p.Opaque != "" && (withholdOpaque || !canReadOpaque(model, p)) {
 			if p.Kind == Thought || p.Kind == Message && p.Clear == nil {
 				continue
@@ -202,13 +234,25 @@ func canReadOpaque(model Info, p Part) bool {
 	return model.Provider == p.Model.Provider
 }
 
+// givesSummaries reports whether the readable thoughts that the provider gives are at most summaries of the reasoning.
+func givesSummaries(provider string) bool {
+	return provider == "anthropic" || provider == "openai" || provider == "google"
+}
+
 // Untakable returns the MIME type of the first file in the parts that the model cannot take, or an empty string if it
-// can take them all.
-func Untakable(model Model, parts []Part) string {
+// can take them all. A file within a thought does not count.
+func Untakable(ctx context.Context, model Model, parts []Part) (string, error) {
 	for _, p := range parts {
-		if p.Clear != nil && p.Clear.File != nil && !model.Takes(p.Clear.File.MIMEType) {
-			return p.Clear.File.MIMEType
+		if p.Kind == Thought || p.Clear == nil || p.Clear.File == nil {
+			continue
+		}
+		takes, err := model.Takes(ctx, p.Clear.File.MIMEType)
+		if err != nil {
+			return "", err
+		}
+		if !takes {
+			return p.Clear.File.MIMEType, nil
 		}
 	}
-	return ""
+	return "", nil
 }

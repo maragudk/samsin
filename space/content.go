@@ -99,9 +99,20 @@ func blobCID(data []byte) (string, error) {
 	return hash.String(), nil
 }
 
-// readContent from a record, or nil if there is none. A blob is read as text if asText is set, or if its type is text/plain
-// and it is UTF-8. Otherwise it is read as a file.
-func (s *Space) readContent(ctx context.Context, value jsontext.Value, asText bool) (*llm.Content, error) {
+// blobReading is how to read a blob.
+type blobReading int
+
+const (
+	// textByType reads a blob as text if its type is text/plain and it is UTF-8, and otherwise as a file.
+	textByType blobReading = iota
+	// textByBytes reads it as text if it is UTF-8, whatever its type, and otherwise as a file.
+	textByBytes
+	// textAlways reads it as text.
+	textAlways
+)
+
+// readContent from a record, or nil if there is none.
+func (s *Space) readContent(ctx context.Context, value jsontext.Value, reading blobReading) (*llm.Content, error) {
 	if len(value) == 0 || value.Kind() == 'n' {
 		return nil, nil
 	}
@@ -117,7 +128,7 @@ func (s *Space) readContent(ctx context.Context, value jsontext.Value, asText bo
 		if err != nil {
 			return nil, err
 		}
-		if asText || c.Blob.MIMEType == "text/plain" && utf8.Valid(data) {
+		if reading == textAlways || utf8.Valid(data) && (reading == textByBytes || c.Blob.MIMEType == "text/plain") {
 			return &llm.Content{Text: string(data)}, nil
 		}
 		return &llm.Content{File: &llm.File{MIMEType: c.Blob.MIMEType, Data: data}}, nil

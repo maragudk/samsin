@@ -161,23 +161,24 @@ func (c *Conversation) add(ctx context.Context, p part, models map[strongRef]llm
 	if err := json.Unmarshal(p.value.Kind, &k); err != nil {
 		return fail(err)
 	}
-	isText := false // Whether a blob is text whatever its type says.
+	reading := textByType
 	switch k.Type {
 	case messageType:
 		p.Kind = llm.Message
 	case thoughtType:
+		// A model that makes images can have some among its thoughts.
 		p.Kind = llm.Thought
-		isText = true
+		reading = textByBytes
 	case toolCallType:
 		p.Kind = llm.ToolCall
-		isText = true
+		reading = textAlways
 	case toolResultType:
 		p.Kind = llm.ToolResult
 	default:
 		// A kind from another app, or from a later version. It keeps its place in the chain, and all that is known is
 		// whether it has opaque data.
 		p.Kind = llm.Kind(k.Type)
-		opaque, err := c.space.readContent(ctx, p.value.OpaqueContent, true)
+		opaque, err := c.space.readContent(ctx, p.value.OpaqueContent, textAlways)
 		if err != nil {
 			return fail(err)
 		}
@@ -205,10 +206,10 @@ func (c *Conversation) add(ctx context.Context, p part, models map[strongRef]llm
 	}
 
 	var err error
-	if p.Clear, err = c.space.readContent(ctx, p.value.ClearContent, isText); err != nil {
+	if p.Clear, err = c.space.readContent(ctx, p.value.ClearContent, reading); err != nil {
 		return fail(err)
 	}
-	opaque, err := c.space.readContent(ctx, p.value.OpaqueContent, true)
+	opaque, err := c.space.readContent(ctx, p.value.OpaqueContent, textAlways)
 	if err != nil {
 		return fail(err)
 	}

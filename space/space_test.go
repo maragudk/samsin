@@ -255,6 +255,18 @@ func TestTextThatStartsLikeAFile(t *testing.T) {
 		is.Equal(t, long, reopened.Parts()[1].Clear.Text)
 	})
 
+	t.Run("does not make a text of an image within a thought", func(t *testing.T) {
+		_, s, c := newConversation(t)
+		clock, err := os.ReadFile("../standin/demo/clock.png")
+		is.NotError(t, err)
+		_, err = c.AppendAnswer(t.Context(), anvil, tools, []llm.Piece{{Kind: llm.Thought, Clear: &llm.Content{File: &llm.File{MIMEType: "image/png", Data: clock}}}})
+		is.NotError(t, err)
+		reopened, err := s.OpenConversation(t.Context(), c.Key)
+		is.NotError(t, err)
+		is.Equal(t, "image/png", reopened.Parts()[0].Clear.File.MIMEType)
+		is.Equal(t, string(clock), string(reopened.Parts()[0].Clear.File.Data))
+	})
+
 	t.Run("is refused where it would be read as a file", func(t *testing.T) {
 		_, _, c := newConversation(t)
 		_, err := c.AppendAnswer(t.Context(), anvil, tools, []llm.Piece{{Kind: llm.Message, Clear: text(long)}})

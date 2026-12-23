@@ -27,14 +27,16 @@ type Options struct {
 	Account *space.Account
 	// Models to choose from. There is at least one.
 	Models []llm.Model
-	Tools  []tool.Tool
+	// FindModel that is not among Models, by its provider and name. It is optional.
+	FindModel func(ctx context.Context, provider, name string) (llm.Model, error)
+	Tools     []tool.Tool
 
 	// Assistant to talk to, by name. It is made if there is none. If empty, it is the only one there is, or asked for.
 	Assistant string
 	// Person is the name for a new persona. If empty, it is asked for.
 	Person string
-	// Model to start with, by name. If empty, it is the one that gave the last answer in the conversation, or else the
-	// first.
+	// Model to start with, by name, or as provider:name. If empty, it is the one that gave the last answer in the
+	// conversation, or else the first.
 	Model string
 
 	In  io.Reader
@@ -62,9 +64,11 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	if opts.Model != "" {
-		if err := t.switchModel(opts.Model); err != nil {
+		if err := t.switchModel(ctx, opts.Model); err != nil {
 			return err
 		}
+	} else {
+		t.resumeModel(ctx)
 	}
 
 	t.printf("account       %v, %v\n", t.Account.Handle, t.Account.DID)
@@ -141,9 +145,12 @@ func (t *terminal) do(ctx context.Context, line string) (bool, error) {
 				}
 				t.printf("%v %v\n", mark, describe(m.Info()))
 			}
+			if t.FindModel != nil {
+				t.printf("Or any other, as provider:name, such as /model anthropic:claude-haiku-5-5\n")
+			}
 			return false, nil
 		}
-		if err := t.switchModel(args); err != nil {
+		if err := t.switchModel(ctx, args); err != nil {
 			return false, err
 		}
 		t.printModel()
@@ -183,6 +190,7 @@ func (t *terminal) do(ctx context.Context, line string) (bool, error) {
 		if err := t.open(ctx, key); err != nil {
 			return false, err
 		}
+		t.resumeModel(ctx)
 		t.printConversation()
 		t.printModel()
 		return false, nil
@@ -214,7 +222,7 @@ func (t *terminal) do(ctx context.Context, line string) (bool, error) {
 /file <path> [message]   send a file, such as an image, and a message with it
 /again                   ask for an answer when there is none, for example after an error
 /save <path>             save the last file from the assistant
-/model [name]            list the models, or go on with another one
+/model [name]            list the models, or go on with another one, by its name or as provider:name
 /new [title]             start another conversation
 /list                    list the conversations
 /open <number or key>    go on with another conversation
@@ -332,7 +340,7 @@ func (t *terminal) openLatest(ctx context.Context) error {
 	return err
 }
 
-// open a conversation, and go on with the model that gave its last answer.
+// open a conversation.
 func (t *terminal) open(ctx context.Context, key string) error {
 	c, err := t.space.OpenConversation(ctx, key)
 	if err != nil {
@@ -359,35 +367,71 @@ func (t *terminal) open(ctx context.Context, key string) error {
 			t.printf("(The part %v is of a kind I do not know, %v. No model is sent it.)\n", p.Key, string(p.Kind))
 		}
 	}
-
-	for _, p := range slices.Backward(parts) {
-		if p.ByPerson {
-			continue
-		}
-		for _, m := range t.Models {
-			if m.Info().Name == p.Model.Name && m.Info().Provider == p.Model.Provider {
-				t.model = m
-				return nil
-			}
-		}
-		t.printf("(The last answer was by %v, which I cannot reach.)\n", describe(p.Model))
-		return nil
-	}
 	return nil
 }
 
-func (t *terminal) switchModel(name string) error {
-	for _, m := range t.Models {
-		if m.Info().Name != name {
+// resumeModel that gave the last answer in the conversation, if there is one and it can be reached.
+func (t *terminal) resumeModel(ctx context.Context) {
+	for _, p := range slices.Backward(t.conversation.Parts()) {
+		if p.ByPerson {
 			continue
 		}
-		if mimeType := llm.Untakable(m, t.conversation.Parts()); mimeType != "" {
-			return fmt.Errorf("%v cannot go on with this conversation, since it cannot take a file of type %v", name, mimeType)
+		m, err := t.findModel(ctx, p.Model.Provider, p.Model.Name)
+		if err != nil {
+			t.printf("(The last answer was by %v, which I cannot reach.)\n(%v)\n", describe(p.Model), err)
+			return
 		}
 		t.model = m
-		return nil
+		return
 	}
-	return fmt.Errorf("there is no model %v. /model lists them", name)
+}
+
+// switchModel to the one with the name, or with the provider and name.
+func (t *terminal) switchModel(ctx context.Context, name string) error {
+	m, err := t.lookUpModel(ctx, name)
+	if err != nil {
+		return err
+	}
+	mimeType, err := llm.Untakable(ctx, m, t.conversation.Parts())
+	if err != nil {
+		return err
+	}
+	if mimeType != "" {
+		return fmt.Errorf("%v cannot go on with this conversation, since it cannot take a file of type %v", name, mimeType)
+	}
+	t.model = m
+	return nil
+}
+
+func (t *terminal) lookUpModel(ctx context.Context, name string) (llm.Model, error) {
+	for _, m := range t.Models {
+		if m.Info().Name == name {
+			return m, nil
+		}
+	}
+	provider, name, ok := strings.Cut(name, ":")
+	if !ok {
+		return nil, fmt.Errorf("there is no model %v. /model lists them", provider)
+	}
+	return t.findModel(ctx, provider, name)
+}
+
+// findModel by its provider and name, and keep it for the next time.
+func (t *terminal) findModel(ctx context.Context, provider, name string) (llm.Model, error) {
+	for _, m := range t.Models {
+		if m.Info().Name == name && m.Info().Provider == provider {
+			return m, nil
+		}
+	}
+	if t.FindModel == nil {
+		return nil, fmt.Errorf("there is no model %v from %v", name, provider)
+	}
+	m, err := t.FindModel(ctx, provider, name)
+	if err != nil {
+		return nil, err
+	}
+	t.Models = append(t.Models, m)
+	return m, nil
 }
 
 // save the last file from the assistant.
