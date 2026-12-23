@@ -36,12 +36,15 @@ import (
 // Each test here asks real models, and costs money.
 
 const (
-	haiku     = "anthropic:claude-haiku-5-5"
-	luna      = "openai:gpt-6-luna"
-	helium    = "google:gemini-helium"
-	qwen      = "hetzner:Qwen/Qwen4-35B-A3B"
-	inkling   = "modal:thinkingmachines/Inkling-2-Mini"
-	glimmer   = "modal:meta-models/Muse-Glimmer-30B"
+	haiku   = "anthropic:claude-haiku-5-5"
+	luna    = "openai:gpt-6-luna"
+	helium  = "google:gemini-helium"
+	qwen    = "hetzner:Qwen/Qwen4-35B-A3B"
+	inkling = "modal:thinkingmachines/Inkling-2-Mini"
+	glimmer = "modal:meta-models/Muse-Glimmer-30B"
+
+	// This one is only in the tests that it always passes. It often does not call a tool when it is asked to, and can think for
+	// more than ten minutes.
 	ministral = "modal:mistralai/Ministral-3-14B-Reasoning-2512"
 	deepseek  = "modal:deepseek-ai/DeepSeek-V4.1-Flash-1214" // Hosted by Modal, not on a server of ours.
 
@@ -254,8 +257,6 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 		{inkling, haiku}, {inkling, luna}, {inkling, helium}, {inkling, qwen},
 		{glimmer, haiku}, {glimmer, luna}, {glimmer, helium}, {glimmer, qwen}, {glimmer, inkling},
 		{haiku, glimmer}, {luna, glimmer}, {helium, glimmer}, {qwen, glimmer}, {inkling, glimmer},
-		{ministral, haiku}, {ministral, luna}, {ministral, helium}, {ministral, qwen}, {ministral, inkling},
-		{haiku, ministral}, {luna, ministral}, {helium, ministral}, {qwen, ministral}, {inkling, ministral},
 		{deepseek, haiku}, {deepseek, luna}, {deepseek, helium}, {deepseek, qwen}, {deepseek, inkling},
 		{haiku, deepseek}, {luna, deepseek}, {helium, deepseek}, {qwen, deepseek}, {inkling, deepseek},
 		{sonnet, sol}, {sol, sonnet}, {sonnet, inkling}, {sol, inkling}, {sonnet, helium}, {sol, helium},
@@ -585,7 +586,7 @@ func TestLiveRecordsAreTheOnlyState(t *testing.T) {
 		puzzle,
 		"Use the calculator to add 1 to that product.",
 	}
-	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, ministral, deepseek, sonnet, sol} {
+	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, deepseek, sonnet, sol} {
 		t.Run(short(model), func(t *testing.T) {
 			t.Parallel()
 			var live recorder

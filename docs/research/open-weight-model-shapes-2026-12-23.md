@@ -271,48 +271,54 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 
 **Images and cut-off answers.** An image from the person was seen in 3 of 3 answers. A cut-off answer ends with `length`, with the thought in its own field, 3 of 3.
 
-### Ministral 3 3B Reasoning on our own vLLM
+### Ministral 3 Reasoning on our own vLLM
 
-`mistralai/Ministral-3-3B-Reasoning-2512`, Apache 2.0, 7.7 GB unquantized, on vLLM 0.35.0 with an L40S and Mistral's own tokenizer. In the prototype it is `modal:mistralai/Ministral-3-3B-Reasoning-2512`. It is the smallest Mistral model that calls tools and thinks.
+Two sizes were tried, both Apache 2.0 and unquantized, on vLLM 0.35.0 with an L40S and Mistral's own tokenizer: `mistralai/Ministral-3-3B-Reasoning-2512`, 7.7 GB, and then `mistralai/Ministral-3-14B-Reasoning-2512`, 28 GB. They share the system message and the format, and the server treats them alike. The server now has the 14B, in the prototype as `modal:mistralai/Ministral-3-14B-Reasoning-2512`. Where two counts are given, the first is the 3B's and the second the 14B's.
 
-**It differs in one way that matters: it thinks only if a system message tells it to.** The records hold everything as they are. One rule for building a request was added. The other expected difference, the IDs, does no harm.
+**It differs in one way that matters: it thinks only if a system message tells it to.** The records hold everything as they are. One rule for building a request was added. The other expected difference, the IDs, does no harm. **Neither size is reliable enough to be in every live test.**
 
 **The system message**
 
-- **Without one it does not think. Verified**: 0 of 12 answers had a thought, with and without tools. With "You are helpful." it was 0 of 12 too.
-- **With the one that Mistral publishes beside the weights it does. Verified**: 12 of 12, with the example thought sent as a chunk of type `thinking`. As plain text with `[THINK]` in it, 11 of 12.
-- **There is no setting for it.** Every `reasoning_effort`, `none` too, is refused with a 400. **Verified**, once for each of four values, and in each of the prototype's first requests.
-- Samsin now sends Mistral's message to this model, word for word, in every request. An app that sent another one, or none, would get no thoughts and lose the whole cache: 0 tokens read of about 1,690, 3 of 3.
+- **Without one it does not think. Verified**: 0 of 14 and 0 of 14 first answers had a thought, with and without tools. With "You are helpful." it was 0 of 12 and 0 of 12.
+- **With the one that Mistral publishes beside the weights it does. Verified**: 130 of 130 and 180 of 180 first answers, with the example thought sent as a chunk of type `thinking`. As plain text with `[THINK]` in it, 11 of 12 each.
+- **With it, the model calls tools less often. Verified**: asked for two calls at once, it made none in 8 of 30 and 14 of 30 answers. Without it, or with "You are helpful.", it made both in 13 of 13 and 13 of 13.
+- **There is no setting for it.** Every `reasoning_effort`, `none` too, is refused with a 400. **Verified**, once for each of four values with each size.
+- **UNDECIDED.** Samsin sends Mistral's message to this model, word for word, in every request, and does not store it. This is rule 17 in `llm/llm.go`. It was built to be able to test, and is not agreed yet. Whatever is decided, all apps have to do the same: one that sent another message, or none, would get no thoughts and lose the whole cache: 0 tokens read of about 1,690, 3 of 3.
 
 **Calls and IDs**
 
 - **vLLM cuts an ID to its last nine characters, and the result still belongs to its call. Verified**: two results sent in the wrong order were put in the order of their calls in the prompt.
 - **The model sees no ID. Verified** in the rendered prompt. Other IDs give the same prompt and the same cache read, 3 of 3.
-- **Two calls whose IDs end in the same nine characters are refused. Verified**, once: 400, "Duplicate tool call id". Record keys cannot do that within one answer. They are times in microseconds, and the last nine characters come round again only after about nine and a half hours.
-- **A message by the assistant between a call and its result is refused. Verified**, twice: 400, "Not the same number of function calls and responses". Samsin would send that if a model said something after a call in the same answer. No model has done so in our runs.
-- **Two calls in one answer work. Verified**: 16 of 24 when asked for two at once. In 7 it made none, and in 1 it made one.
-- **String arguments stay strings. Verified**: eleven values that look like something else, 3 runs each. In 25 of the 33 answers there was a call, and never did a string become a number, a boolean, or an object. The model often copied more or less than the value, which is the model.
+- **Two calls whose IDs end in the same nine characters are refused. Verified**, once with each size: 400, "Duplicate tool call id". Record keys cannot do that within one answer. They are times in microseconds, and the last nine characters come round again only after about nine and a half hours.
+- **A message by the assistant between a call and its result is refused. Verified**, twice with each size: 400, "Not the same number of function calls and responses". Samsin would send that if a model said something after a call in the same answer. No model has done so in our runs.
+- **Two calls in one answer work. Verified**: 21 of 30 and 14 of 30 when asked for two at once. In 8 and 14 it made none, and in 1 and 2 it made one.
+- **String arguments stay strings. Verified**: eleven values that look like something else, 3 runs each. There was a call in 25 and 32 of the 33 answers, and never did a string become a number, a boolean, or an object. The model often copied more or less than the value, which is the model.
 
 **Text, reasoning, and the cache**
 
 - **A thought comes back in a field of its own, `reasoning`, as from the other models on vLLM. Verified.** The chunks of Mistral's own API are not seen.
 - **All earlier thoughts are in the prompt**, those of finished turns too, and a text beside a call. **Verified** in the rendered prompt. A text and a call sent as two messages give the same prompt as one.
-- **Another model's thought is used as its own. Verified**: a code named only in a made-up thought was given in 24 of 24 answers.
-- **Reasoning left out, or empty, is not refused. Verified**, 3 of 3 in each of eight cases: left out or empty, in the middle of a turn or after it, with or without tools. In the middle of a turn the answers were right in 18 of 18, with it and without.
-- **A follow-up reads the last answer too, and not only the last prompt. Verified**, 8 of 8: the answer sent back gave exactly the tokens that the model had written. Glimmer's did not.
+- **Another model's thought is used as its own. Verified**: a code named only in a made-up thought was given in 24 of 24 and 24 of 24 answers.
+- **Reasoning left out, or empty, is not refused. Verified**, 3 of 3 in each of eight cases: left out or empty, in the middle of a turn or after it, with or without tools. In the middle of a turn the 3B was right in 18 of 18, with it and without.
+- **A follow-up reads the last answer too, and not only the last prompt. Verified**, 8 of 8 and 8 of 8: the answer sent back gave exactly the tokens that the model had written. Glimmer's did not.
 - **What breaks the cache at the start**: tools in another order, and another system message. **Verified**, 3 runs each. Without the earlier reasoning it is read up to the first thought. There is no date in the prompt.
-- **A cut-off answer** ends with `length`, with the thought in its own field, 3 of 3. **An image** from the person was seen: red in 3 of 3, but a plain green image was never called green, 0 of 3. In the prototype's tests with a picture of a harbour it was right every time.
+- **A cut-off answer** ends with `length`, with the thought in its own field, 3 of 3. **An image** from the person was seen: a plain red one in 3 of 3 and 2 of 3 answers, and a plain green one in 0 of 3 and 2 of 3. In the prototype's tests with a picture of a harbour both were right every time.
 
-**In the prototype's tests the format holds, and the model is too small. Verified**, three runs against the same five models as the others, after the last change to the client:
+**In the prototype's tests the format holds, and both sizes are too unreliable. Verified**, three runs of each size against the same five models as the others:
 
-| Check | Passed |
-|---|---|
-| Another model goes on, and the first one after it: ten pairs | 22 of 30, each pair at least once |
-| Another model sees the image: six pairs | 18 of 18 |
-| The same requests after a restart | 1 of 3 |
-| A text beside a call is seen, by asking for it | 0 of 3 |
+| Check | 3B | 14B |
+|---|---|---|
+| Another model goes on, and the first one after it: ten pairs | 22 of 30 | 21 of 30 |
+| Another model sees the image: six pairs | 18 of 18 | 18 of 18 |
+| The same requests after a restart | 1 of 3 | 0 of 3 |
+| A text beside a call is seen, by asking for it | 0 of 3 | 3 of 3 |
 
-In 4 of the 8 failures of the first check the calculator was not given the right numbers, or was not called. In the other 4 the model did not give what was asked from the conversation. The restart check failed because the model made too few calls to check. The text beside the call is in the prompt, but the model found it in only 11 of 24 answers when it was asked more often, and in 16 of 24 when the text was sent as a message of its own. No failure came from the records or from the form of a request. When the model did its part, all checks passed: the IDs, the same start of the conversation byte for byte, and the cache. The larger Ministral 3 models with 8B and 14B have the same format, and fit on the same GPU.
+- **The 3B** did not give the calculator the right numbers, or did not call it, in 4 of its 8 failures of the first check. In the other 4 it did not give what was asked from the conversation. The text beside a call is in its prompt, but it found it in only 11 of 24 further answers, and in 16 of 24 when the text was sent as a message of its own.
+- **The 14B reads a conversation well, and often does not call a tool.** As the second model it passed 14 of 15. As the first it passed 7 of 15: in 7 the calculator was not called with the right numbers, and in 1 there was no answer within the ten minutes that the prototype waits. The restart check failed twice because there were too few calls to check, and once for the ten minutes. The text beside a call was found in 24 of 24 further answers.
+- **It is slow.** It often wrote 4,000 to 10,000 tokens of thought for the puzzles in the test, at 18 to 25 tokens a second. The temperature of 0.7 that Mistral recommends made it worse: 9 of 12 puzzles were not done after 6,000 tokens, against 4 of 12 at the server's 1.0.
+- **No failure came from the records or from the form of a request.** When a model did its part, all checks passed: the IDs, the same start of the conversation byte for byte, and the cache.
+
+So the 14B is only in the live tests that it always passes: an image, a text beside a call, and a thought in the prompt.
 
 ### DeepSeek V4.1 Flash 1214, hosted by Modal
 
