@@ -37,8 +37,9 @@ var lookUps = map[string]string{
 }
 
 type response struct {
-	status int
-	body   string
+	status   int
+	body     string
+	location string
 }
 
 func ok(body string) response { return response{status: http.StatusOK, body: body} }
@@ -46,12 +47,14 @@ func ok(body string) response { return response{status: http.StatusOK, body: bod
 // wire stands in for the network. It gives each response once, and keeps the requests.
 type wire struct {
 	lookUp    string
+	hosts     []string
 	responses []response
 	requests  []*http.Request
 	bodies    []string
 }
 
 func (w *wire) RoundTrip(req *http.Request) (*http.Response, error) {
+	w.hosts = append(w.hosts, req.URL.Host)
 	res := ok(w.lookUp)
 	if req.Method == http.MethodPost {
 		b, err := io.ReadAll(req.Body)
@@ -63,7 +66,7 @@ func (w *wire) RoundTrip(req *http.Request) (*http.Response, error) {
 		res = w.responses[0]
 		w.responses = w.responses[1:]
 	}
-	return &http.Response{StatusCode: res.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(res.body)), Request: req}, nil
+	return &http.Response{StatusCode: res.status, Header: http.Header{"Location": {res.location}}, Body: io.NopCloser(strings.NewReader(res.body)), Request: req}, nil
 }
 
 func open(t *testing.T, w *wire, name string) *provider.Model {
@@ -278,20 +281,52 @@ func TestModel_Answer(t *testing.T) {
 
 	t.Run("never repeats a key that the provider quotes", func(t *testing.T) {
 		for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden} {
-			err := ask(t, open(t, &wire{responses: []response{{status, `{"error":{"message":"What is key-of-openai?"}}`}}}, "openai:kettle"))
+			err := ask(t, open(t, &wire{responses: []response{{status: status, body: `{"error":{"message":"What is key-of-openai?"}}`}}}, "openai:kettle"))
 			is.True(t, err != nil)
 			is.True(t, !strings.Contains(err.Error(), "key-of"), err.Error())
 		}
 	})
 
 	t.Run("does not follow a redirect", func(t *testing.T) {
-		is.True(t, ask(t, open(t, &wire{responses: []response{{status: http.StatusFound}}}, "openai:kettle")) != nil)
+		w := &wire{responses: []response{{status: http.StatusTemporaryRedirect, location: "https://elsewhere.example/"}}}
+		is.True(t, ask(t, open(t, w, "openai:kettle")) != nil)
+		is.EqualSlice(t, []string{"api.openai.com", "api.openai.com"}, w.hosts)
+	})
+
+	t.Run("never repeats a part of the token for Modal, which has two", func(t *testing.T) {
+		w := &wire{responses: []response{{status: http.StatusBadRequest, body: `{"error":{"message":"No wk-kettle12 and no ws-secret34"}}`}}}
+		m, err := provider.Open(t.Context(), provider.Options{Provider: "modal", Name: "tea/pot", Transport: w,
+			Environ: []string{"MODAL_SAMSIN_TOKEN=wk-kettle12.ws-secret34", "MODAL_TEA_POT_URL=https://pot.example"}})
+		is.NotError(t, err)
+		is.Equal(t, "the provider answered with status 400: No [key] and no [key]", ask(t, m).Error())
+	})
+
+	t.Run("keeps nothing of an answer that has the key in it", func(t *testing.T) {
+		err := ask(t, open(t, &wire{responses: []response{ok(strings.ReplaceAll(chatHello, "Hello.", "key-of-hetzner"))}}, "hetzner:kettle"))
+		is.Equal(t, "the answer has the key in it, so nothing of it is kept", err.Error())
+	})
+
+	t.Run("keeps nothing of an answer whose text would change on its way to the records", func(t *testing.T) {
+		for _, text := range []string{`a\ud800b`, "a\xffb"} {
+			err := ask(t, open(t, &wire{responses: []response{ok(strings.ReplaceAll(chatHello, "Hello.", text))}}, "hetzner:kettle"))
+			is.True(t, err != nil, text)
+		}
+	})
+
+	t.Run("sends nothing that is not UTF-8, since it would have to be changed", func(t *testing.T) {
+		w := &wire{}
+		m := open(t, w, "openai:kettle")
+		for _, p := range []llm.Part{{Kind: llm.ToolCall, Clear: text("a\xffb")}, {Kind: llm.Thought, Model: m.Info(), Opaque: "a\xffb"}} {
+			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{p}, nil))
+			is.True(t, err != nil)
+		}
+		is.Equal(t, 0, len(w.bodies))
 	})
 
 	t.Run("asks again without a setting that the model does not take, and remembers that", func(t *testing.T) {
 		w := &wire{responses: []response{
-			{http.StatusBadRequest, `{"error":{"message":"Unsupported parameter: 'reasoning.effort' is not supported with this model."}}`},
-			{http.StatusBadRequest, `{"error":{"message":"max_output_tokens is not supported for this model."}}`},
+			{status: http.StatusBadRequest, body: `{"error":{"message":"Unsupported parameter: 'reasoning.effort' is not supported with this model."}}`},
+			{status: http.StatusBadRequest, body: `{"error":{"message":"max_output_tokens is not supported for this model."}}`},
 			ok(openAIHello), ok(openAIHello),
 		}}
 		m := open(t, w, "openai:kettle")
@@ -304,8 +339,14 @@ func TestModel_Answer(t *testing.T) {
 		is.Equal(t, w.bodies[2], w.bodies[3])
 	})
 
+	t.Run("keeps its settings when an error only mentions one", func(t *testing.T) {
+		w := &wire{responses: []response{{status: http.StatusBadRequest, body: `{"error":{"message":"This model's maximum context length is 10 tokens, and max_tokens is 16000."}}`}}}
+		is.True(t, ask(t, open(t, w, "hetzner:kettle")) != nil)
+		is.Equal(t, 1, len(w.bodies))
+	})
+
 	t.Run("does not ask again when the request is wrong", func(t *testing.T) {
-		w := &wire{responses: []response{{http.StatusBadRequest, `{"error":{"message":"Invalid signature in thinking block."}}`}}}
+		w := &wire{responses: []response{{status: http.StatusBadRequest, body: `{"error":{"message":"Invalid signature in thinking block."}}`}}}
 		err := ask(t, open(t, w, "anthropic:kettle"))
 		is.Equal(t, "the provider answered with status 400: Invalid signature in thinking block.", err.Error())
 		is.Equal(t, 1, len(w.bodies))
@@ -325,7 +366,7 @@ func TestModel_Answer(t *testing.T) {
 			for i := range starting {
 				starting[i].status = http.StatusServiceUnavailable
 			}
-			is.NotError(t, ask(t, open(t, &wire{responses: append(starting[:100:100], ok(chatHello))}, "modal:google/gemma-4-12B-it")))
+			is.NotError(t, ask(t, open(t, &wire{responses: append(starting[:100:100], response{status: http.StatusBadGateway}, ok(chatHello))}, "modal:google/gemma-4-12B-it")))
 
 			start := time.Now()
 			is.True(t, ask(t, open(t, &wire{responses: starting}, "modal:google/gemma-4-12B-it")) != nil)
@@ -364,13 +405,13 @@ func TestModel_Takes(t *testing.T) {
 		is.True(t, takes(t, m, "image/jpeg"))
 		is.Equal(t, 1, len(w.bodies))
 
-		m = open(t, &wire{responses: []response{{http.StatusBadRequest, `{"error":{"message":"kettle is not a multimodal model"}}`}}}, "hetzner:kettle")
+		m = open(t, &wire{responses: []response{{status: http.StatusBadRequest, body: `{"error":{"message":"kettle is not a multimodal model"}}`}}}, "hetzner:kettle")
 		is.True(t, !takes(t, m, "image/png"))
 		is.True(t, !takes(t, m, "image/png"))
 	})
 
 	t.Run("fails when asking does not settle it", func(t *testing.T) {
-		m := open(t, &wire{responses: []response{{http.StatusBadRequest, `{"error":{"message":"You are out of money"}}`}}}, "hetzner:kettle")
+		m := open(t, &wire{responses: []response{{status: http.StatusBadRequest, body: `{"error":{"message":"You are out of money"}}`}}}, "hetzner:kettle")
 		_, err := m.Takes(t.Context(), "image/png")
 		is.True(t, err != nil)
 	})

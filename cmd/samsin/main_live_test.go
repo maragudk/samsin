@@ -45,9 +45,6 @@ const (
 	// These two check whether the earlier part of a conversation is as they left it, and haiku and luna do not.
 	sonnet = "anthropic:claude-sonnet-5-6"
 	sol    = "openai:gpt-6.2-sol"
-
-	painter  = "google:gemini-3.1-flash-lite-image"
-	textOnly = "hetzner:zai-org/GLM-5.3"
 )
 
 // liveEnviron has only what is needed to reach the model, and fails if that is missing.
@@ -90,8 +87,6 @@ type usage struct {
 	input, cached, written, output int
 }
 
-var usageLine = regexp.MustCompile(`msg="Answer from the model" provider=\S+ model=\S+ input=(\d+) cached=(\d+) written=(\d+) output=(\d+) removed=("[^\n]*"|\S*) duration`)
-
 // sit down with the model, type the lines, and quit. No line may lead to an error.
 func sit(t *testing.T, a pdstest.Account, model string, lines ...string) sitting {
 	t.Helper()
@@ -114,27 +109,36 @@ func tryToSit(t *testing.T, a pdstest.Account, model string, lines ...string) si
 		"SAMSIN_PDS="+a.Host, "SAMSIN_HANDLE="+a.Handle, "SAMSIN_PASSWORD="+a.Password)
 	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
 	out, err := cmd.CombinedOutput()
+	log := readFile(t, modelLog)
+	// This comes first, since the checks after it show the output when they fail.
+	for _, line := range cmd.Env {
+		name, value, _ := strings.Cut(line, "=")
+		if !strings.HasSuffix(name, "_KEY") && !strings.HasSuffix(name, "_TOKEN") {
+			continue
+		}
+		for _, secret := range append(strings.Split(value, "."), value) {
+			if len(secret) >= 8 && (bytes.Contains(out, []byte(secret)) || bytes.Contains(log, []byte(secret))) {
+				t.Fatalf("%v is in what the program wrote", name)
+			}
+		}
+	}
 	is.NotError(t, err, string(out))
 	s := sitting{output: string(out)}
 	// A request can hold line breaks, between the members of arguments that Google sent so.
-	for d := json.NewDecoder(bytes.NewReader(readFile(t, modelLog))); d.More(); {
+	for d := json.NewDecoder(bytes.NewReader(log)); d.More(); {
 		var request json.RawMessage
 		is.NotError(t, d.Decode(&request))
 		s.requests = append(s.requests, string(request))
 	}
 	s.usages = readUsages(t, model, s.output)
-	for _, line := range cmd.Env {
-		_, secret, _ := strings.Cut(line, "=")
-		if len(secret) > 20 && !strings.HasPrefix(secret, "/") && !strings.HasPrefix(secret, "http") {
-			is.True(t, !strings.Contains(s.output, secret) && !strings.Contains(strings.Join(s.requests, ""), secret), "a key is in the output")
-		}
-	}
+	is.True(t, len(s.requests) == 0 || len(s.usages) > 0, "the log does not say how many tokens were used")
 	return s
 }
 
 // readUsages from the log, and check that the provider used all that it was sent.
 func readUsages(t *testing.T, model, log string) []usage {
 	t.Helper()
+	usageLine := regexp.MustCompile(`msg="Answer from the model" provider=\S+ model=\S+ input=(\d+) cached=(\d+) written=(\d+) output=(\d+) removed=("[^\n]*"|\S*) duration`)
 	var usages []usage
 	for _, m := range usageLine.FindAllStringSubmatch(log, -1) {
 		var u usage
@@ -152,7 +156,9 @@ func lastWords(t *testing.T, chain []record) string {
 	t.Helper()
 	last := chain[len(chain)-1]
 	is.Equal(t, partNSID+"#message", last.Kind.Type)
-	is.True(t, last.Tools != nil && last.ClearContent != nil, "the last part is not an answer")
+	if last.Tools == nil || last.ClearContent == nil {
+		t.Fatalf("the last part is not an answer: %s", last.Value)
+	}
 	return strings.NewReplacer(",", "", " ", "", "\u202f", "", "\u00a0", "", "_", "", "*", "").Replace(last.ClearContent.Text)
 }
 
@@ -178,10 +184,9 @@ func jsonString(t *testing.T, s string) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-var callID = regexp.MustCompile(`[{,]"(?:id|call_id|tool_use_id|tool_call_id)":"([^"]*)"`)
-
-// checkRequest that was sent to the model when the chain was as given: it has all the calls under their record keys, and
-// nothing else as an ID, and all the opaque data of the model's own provider, and none of another's.
+// checkRequest that was sent to the model when the chain was as given: the IDs in it are the record keys of the calls, on
+// each call and each result, in the order of the chain. It has all the opaque data of the model's own provider, and none
+// of another's.
 func checkRequest(t *testing.T, a pdstest.Account, space string, records map[string]record, chain []record, model, request string) {
 	t.Helper()
 	providerName, _, _ := strings.Cut(model, ":")
@@ -190,9 +195,16 @@ func checkRequest(t *testing.T, a pdstest.Account, space string, records map[str
 		if r.Kind.Type == partNSID+"#toolCall" {
 			keys = append(keys, r.RKey)
 		}
+		if r.Kind.Call != nil {
+			keys = append(keys, r.Kind.Call.URI[strings.LastIndex(r.Kind.Call.URI, "/")+1:])
+		}
 		opaque := stored(t, a, space, r.OpaqueContent)
-		if opaque == "" || strings.HasPrefix(opaque, "{") {
+		if opaque == "" {
 			continue
+		}
+		if strings.HasPrefix(opaque, "{") {
+			// Its members go in an object that has others too.
+			opaque = strings.Trim(opaque, "{}")
 		}
 		if records[r.Model.URI].Provider == providerName {
 			is.True(t, strings.Contains(request, opaque), "opaque data did not go back to its provider")
@@ -201,21 +213,14 @@ func checkRequest(t *testing.T, a pdstest.Account, space string, records map[str
 		}
 	}
 	var sent []string
-	for _, m := range callID.FindAllStringSubmatch(request, -1) {
-		if !slices.Contains(sent, m[1]) {
-			sent = append(sent, m[1])
-		}
+	for _, m := range regexp.MustCompile(`[{,]"(?:id|call_id|tool_use_id|tool_call_id)":"([^"]*)"`).FindAllStringSubmatch(request, -1) {
+		sent = append(sent, m[1])
 	}
 	is.EqualSlice(t, keys, sent, "the IDs of the calls are not the keys of their records")
 }
 
-const (
-	// 80, which takes some thought: 66 are divisible by 6, 40 by 10, and 13 by both, and those 13 are out.
-	puzzle = "Now a puzzle. How many whole numbers from 1 to 400 are divisible by 6 or by 10, but not by 15? Work it out without a tool, and answer with the number only."
-	// It is the Auk, since the Dunlin can only be at the right end.
-	otherPuzzle = "Then solve this puzzle: four boats, the Auk, the Coot, the Dunlin, and the Eider, are moored in a row. The Auk is next to the Eider. " +
-		"The Coot is at the left end, and the Dunlin is not next to the Coot or the Auk. Which boat is second from the left?"
-)
+// puzzle that takes some thought. The answer is 80: 66 are divisible by 6, 40 by 10, and 13 by both, and those 13 are out.
+const puzzle = "Now a puzzle. How many whole numbers from 1 to 400 are divisible by 6 or by 10, but not by 15? Work it out without a tool, and answer with the number only."
 
 // Check 6 of the prototype's verification: a different model continues a conversation from its records, and the first one
 // goes on after it.
@@ -223,6 +228,9 @@ const (
 // The product of two numbers of nine digits is more than a model can know without the calculator, and the first model is
 // asked not to say it. So the second model has it from the tool's result, unless it calculates again, which is checked.
 func TestLiveAnotherModelContinues(t *testing.T) {
+	// It is the Auk, since the Dunlin can only be at the right end.
+	const otherPuzzle = "Then solve this puzzle: four boats, the Auk, the Coot, the Dunlin, and the Eider, are moored in a row. The Auk is next to the Eider. " +
+		"The Coot is at the left end, and the Dunlin is not next to the Coot or the Auk. Which boat is second from the left?"
 	for _, pair := range [][2]string{
 		{haiku, luna}, {haiku, helium}, {haiku, qwen}, {haiku, inkling},
 		{luna, haiku}, {luna, helium}, {luna, qwen}, {luna, inkling},
@@ -245,7 +253,7 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 			result := slices.IndexFunc(half, func(r record) bool { return stored(t, a, space, r.ClearContent) == product })
 			is.True(t, result > 0 && half[result].Kind.Call != nil, "the calculator did not return the product")
 			for _, r := range half {
-				is.True(t, r.Kind.Type != partNSID+"#message" || !strings.Contains(r.ClearContent.Text, product), "the first model told the result")
+				is.True(t, r.Kind.Type != partNSID+"#message" || !strings.Contains(stored(t, a, space, r.ClearContent), product), "the first model told the result")
 			}
 			checkRequest(t, a, space, records, half[:len(half)-answerParts(half)], first, before.requests[len(before.requests)-1])
 
@@ -256,12 +264,16 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 			is.True(t, strings.Contains(lastWords(t, whole), product), "want "+product+" in: "+lastWords(t, whole))
 			is.True(t, strings.Contains(lastWords(t, whole), "Tern"), lastWords(t, whole))
 			checkRequest(t, a, space, records, whole[:len(half)+1], second, between.requests[0])
+			// The puzzle is there to be thought about, so another answer than the right one does no harm.
+			thirdLine := lastWords(t, whole)[strings.LastIndex(strings.TrimSpace(lastWords(t, whole)), "\n")+1:]
+			boat := regexp.MustCompile("Auk|Coot|Dunlin|Eider").FindString(thirdLine)
+			is.True(t, boat != "", "there is no boat in: "+lastWords(t, whole))
 
 			after := sit(t, a, first, "What did the calculator return, and which boat did the last answer say is second from the left? Take both from what is above, and use no tool.")
 			_, records, all := readRecords(t, a)
 			is.Equal(t, 0, count(all[len(whole):], "#toolCall"), "the first model used a tool")
 			is.True(t, strings.Contains(lastWords(t, all), product), "want "+product+" in: "+lastWords(t, all))
-			is.True(t, strings.Contains(lastWords(t, all), "Auk"), lastWords(t, all))
+			is.True(t, strings.Contains(lastWords(t, all), boat), "want "+boat+" in: "+lastWords(t, all))
 			checkRequest(t, a, space, records, all[:len(whole)+1], first, after.requests[0])
 
 			thoughts := func(chain []record) (thoughts, opaque int) {
@@ -269,7 +281,8 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 					if r.Kind.Type == partNSID+"#thought" {
 						thoughts++
 					}
-					if r.OpaqueContent != nil {
+					// Google puts its opaque data on what comes after a thought.
+					if r.OpaqueContent != nil && (r.Kind.Type == partNSID+"#thought" || records[r.Model.URI].Provider == "google") {
 						opaque++
 					}
 				}
@@ -293,7 +306,7 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 				read = again.usages[0].cached
 				t.Logf("once more at %v: read %v", first, read)
 			}
-			// Several servers answer at Hetzner, each with its own cache.
+			// Hetzner often misses its cache, also for a request it has just had.
 			if providerName != "hetzner" {
 				is.True(t, read > before.usages[len(before.usages)-1].input/3, "the cache was not read")
 			}
@@ -373,6 +386,7 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 		a := pdstest.NewAccount(t)
 		sit(t, a, qwen, fmt.Sprintf("/file %q How many boats are there? Answer with a number only.", harbour))
 		_, _, half := readRecords(t, a)
+		const textOnly = "hetzner:zai-org/GLM-5.3"
 		refused := tryToSit(t, a, qwen, "/model "+textOnly)
 		is.True(t, strings.Contains(refused.output, "error: ") && strings.Contains(refused.output, "image/png"), refused.output)
 		is.Equal(t, 0, len(refused.requests))
@@ -383,7 +397,9 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 
 // recorder keeps the responses to requests for an answer, or gives those of another recorder again, in their order.
 type recorder struct {
-	replay    *recorder
+	replay *recorder
+	// asked is the last request for an answer. Other requests go straight to the provider, and are not kept.
+	asked     string
 	requests  []string
 	responses [][]byte
 }
@@ -396,8 +412,7 @@ func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if strings.Contains(string(body), "Say ok.") {
-		// This only asks whether the model takes images, which each start of the program does anew.
+	if string(body) != r.asked {
 		req.Body = io.NopCloser(bytes.NewReader(body))
 		return http.DefaultTransport.RoundTrip(req)
 	}
@@ -443,7 +458,8 @@ func sitHere(t *testing.T, a pdstest.Account, model string, r *recorder, lines .
 		Models:  []llm.Model{standin.NewModel(llm.Info{Name: "clockwork-7b", Provider: "local"}, standin.Script{}, func([]byte) {})},
 		FindModel: func(ctx context.Context, providerName, name string) (llm.Model, error) {
 			return provider.Open(ctx, provider.Options{Provider: providerName, Name: name, Environ: liveEnviron(t, model), Transport: r,
-				Log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+				Sent: func(body []byte) { r.asked = string(body) },
+				Log:  slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))})
 		},
 		// The time is another in each run, so there is no tool that tells it.
 		Tools:     slices.DeleteFunc(tool.All(), func(tl tool.Tool) bool { return strings.Contains(tl.Name, "time") }),
@@ -504,6 +520,7 @@ func TestLiveRecordsAreTheOnlyState(t *testing.T) {
 					log = strings.ReplaceAll(log, `id":"`+r.RKey+`"`, fmt.Sprintf(`id":"call %v"`, calls))
 					// The arguments are in the record as the provider sent them: as they are, or within a string.
 					args := stored(t, a, space, r.ClearContent)
+					is.True(t, args != "", "there are no arguments")
 					received := string(bytes.Join(live.responses, nil))
 					is.True(t, strings.Contains(received, args) || strings.Contains(received, jsonString(t, args)), "the arguments are not as received: "+args)
 					is.True(t, strings.Contains(log, args) || strings.Contains(log, jsonString(t, args)), "the arguments were not sent as they are: "+args)
@@ -523,6 +540,7 @@ func TestLiveRecordsAreTheOnlyState(t *testing.T) {
 
 // An image that a real model makes is in the records byte for byte, and other models see it.
 func TestLiveAModelMakesAnImage(t *testing.T) {
+	const painter = "google:gemini-3.1-flash-lite-image"
 	var live recorder
 	a := pdstest.NewAccount(t)
 	path := filepath.Join(t.TempDir(), "picture")
@@ -539,6 +557,7 @@ func TestLiveAModelMakesAnImage(t *testing.T) {
 		is.NotError(t, err)
 	}
 	is.True(t, len(received) > 0, "the model made no image")
+	// The first message with an image is compared with the last image in the response, which are the same if there is one.
 	i := slices.IndexFunc(chain, func(r record) bool {
 		return r.Kind.Type == partNSID+"#message" && r.Tools != nil && r.ClearContent != nil && strings.HasPrefix(r.ClearContent.Blob.MIMEType, "image/")
 	})
@@ -549,6 +568,7 @@ func TestLiveAModelMakesAnImage(t *testing.T) {
 
 	is.True(t, string(readFile(t, path)) == string(received), "the image was not read back as received")
 
+	// The words of the person say what is in the picture, so that the bytes are in the request is what counts.
 	for _, model := range []string{haiku, inkling} {
 		s := sit(t, a, model, "What fruit is in the picture you made? Answer with one word.")
 		_, _, chain = readRecords(t, a)
@@ -559,6 +579,7 @@ func TestLiveAModelMakesAnImage(t *testing.T) {
 	t.Run("and the model that made it goes on from it", func(t *testing.T) {
 		s := sit(t, a, painter, "What is in your picture? Answer in words, and make no new picture.")
 		_, records, chain = readRecords(t, a)
-		checkRequest(t, a, space, records, chain[:len(chain)-answerParts(chain)], painter, s.requests[0])
+		is.True(t, strings.Contains(strings.ToLower(lastWords(t, chain)), "apple"), lastWords(t, chain))
+		checkRequest(t, a, space, records, chain[:len(chain)-answerParts(chain)], painter, s.requests[len(s.requests)-1])
 	})
 }

@@ -193,6 +193,14 @@ func TestUntakable(t *testing.T) {
 		is.Equal(t, "audio/wav", got)
 	})
 
+	t.Run("does not take a file as the result of a tool", func(t *testing.T) {
+		chart := file("image/png")
+		chart.Kind = llm.ToolResult
+		got, err := llm.Untakable(t.Context(), pickyModel{}, []llm.Part{chart})
+		is.NotError(t, err)
+		is.Equal(t, "image/png", got)
+	})
+
 	t.Run("does not count a file within a thought", func(t *testing.T) {
 		sketch := file("audio/wav")
 		sketch.Kind = llm.Thought

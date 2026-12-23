@@ -34,7 +34,28 @@ type openAIMessage struct {
 	Refusal bool `json:"refusal,omitempty"`
 }
 
+// readOpenAIMessage from the opaque data of a message, and report whether it is in the form of an [openAIMessage].
+func readOpenAIMessage(opaque string) (openAIMessage, bool) {
+	var rest openAIMessage
+	if opaque == "" {
+		return rest, true
+	}
+	d := json.NewDecoder(strings.NewReader(opaque))
+	d.DisallowUnknownFields()
+	if !isObject(opaque) || d.Decode(&rest) != nil {
+		return openAIMessage{}, false
+	}
+	return rest, true
+}
+
 func buildOpenAI(name string, req llm.Request, s settings) (raw, error) {
+	// Another app may keep what a message needs in another form. It cannot go back then, and OpenAI leaves out reasoning
+	// that comes after a message without it. So none of the reasoning is sent.
+	withholdOpaque := hasPart(req, func(p llm.Part) bool {
+		_, ok := readOpenAIMessage(p.Opaque)
+		return p.Kind == llm.Message && !ok
+	})
+
 	var items []raw
 	for _, m := range withFilesByPerson(req.Messages) {
 		if m.Role == llm.RolePerson {
@@ -54,31 +75,37 @@ func buildOpenAI(name string, req llm.Request, s settings) (raw, error) {
 			continue
 		}
 
+		var summary []raw
 		for _, p := range m.Parts {
+			if p.Kind == llm.Thought {
+				// One item of reasoning can have several summaries. Its opaque data is on the last.
+				if p.Clear != nil {
+					summary = append(summary, obj(member{"type", str("summary_text")}, member{"text", str(p.Clear.Text)}))
+				}
+				if p.Opaque != "" {
+					if !withholdOpaque {
+						items = append(items, obj(member{"type", str("reasoning")}, member{"summary", arr(summary...)}, member{"encrypted_content", str(p.Opaque)}))
+					}
+					summary = nil
+				}
+				continue
+			}
+			summary = nil
+
 			switch p.Kind {
 			case llm.Message:
 				if p.Clear == nil {
 					continue
 				}
 				var rest openAIMessage
-				if err := json.Unmarshal([]byte(p.Opaque), &rest); err != nil {
-					// Another app may keep it in another form. The model takes a message without it.
-					rest = openAIMessage{}
+				if !withholdOpaque {
+					rest, _ = readOpenAIMessage(p.Opaque)
 				}
 				content := obj(member{"type", str("output_text")}, member{"text", str(p.Clear.Text)})
 				if rest.Refusal {
 					content = obj(member{"type", str("refusal")}, member{"refusal", str(p.Clear.Text)})
 				}
 				items = append(items, obj(member{"type", str("message")}, member{"role", str("assistant")}, member{"content", arr(content)}, member{"phase", optional(rest.Phase)}))
-			case llm.Thought:
-				if p.Opaque == "" {
-					continue
-				}
-				var summary []raw
-				if p.Clear != nil {
-					summary = append(summary, obj(member{"type", str("summary_text")}, member{"text", str(p.Clear.Text)}))
-				}
-				items = append(items, obj(member{"type", str("reasoning")}, member{"summary", arr(summary...)}, member{"encrypted_content", str(p.Opaque)}))
 			case llm.ToolCall:
 				items = append(items, obj(member{"type", str("function_call")}, member{"call_id", str(p.Key)}, member{"name", str(p.Tool)}, member{"arguments", str(clearText(p))}))
 			case llm.ToolResult:
@@ -117,15 +144,10 @@ func buildOpenAI(name string, req llm.Request, s settings) (raw, error) {
 
 func parseOpenAI(body []byte) (answer, error) {
 	var res struct {
-		Status     string
-		Error      struct{ Message string }
-		Incomplete struct{ Reason string } `json:"incomplete_details"`
-		Output     []struct {
-			Type, Name, Arguments, Phase string
-			Encrypted                    string `json:"encrypted_content"`
-			Summary                      []struct{ Text string }
-			Content                      []struct{ Type, Text, Refusal string }
-		}
+		Status          string
+		Error           struct{ Message string }
+		Incomplete      struct{ Reason string } `json:"incomplete_details"`
+		Output          []json.RawMessage
 		Transformations []struct{ Type, ID, Reason string } `json:"input_transformations"`
 		Usage           struct {
 			Input       int `json:"input_tokens"`
@@ -156,10 +178,37 @@ func parseOpenAI(body []byte) (answer, error) {
 		return a, fmt.Errorf("the answer ended in a way I do not know, %q: %v", reason, res.Error.Message)
 	}
 
-	for _, item := range res.Output {
+	for _, output := range res.Output {
+		var item struct {
+			Type, Name, Arguments, Phase string
+			Encrypted                    string `json:"encrypted_content"`
+			Summary, Content             []json.RawMessage
+		}
+		if err := json.Unmarshal(output, &item); err != nil {
+			return a, fmt.Errorf("error reading the answer: %w", err)
+		}
+		known := map[string][]string{
+			"message":       {"type", "id", "role", "status", "phase", "content"},
+			"reasoning":     {"type", "id", "status", "summary", "encrypted_content"},
+			"function_call": {"type", "id", "status", "call_id", "name", "arguments"},
+		}[item.Type]
+		if known == nil {
+			return a, errUnknownContent(item.Type)
+		}
+		if err := checkMembers(output, known...); err != nil {
+			return a, err
+		}
+
 		switch item.Type {
 		case "message":
-			for _, content := range item.Content {
+			for _, part := range item.Content {
+				var content struct{ Type, Text, Refusal string }
+				if err := json.Unmarshal(part, &content); err != nil {
+					return a, fmt.Errorf("error reading the answer: %w", err)
+				}
+				if err := checkMembers(part, "type", "text", "refusal"); err != nil {
+					return a, err
+				}
 				rest := openAIMessage{Phase: item.Phase}
 				text := content.Text
 				switch content.Type {
@@ -180,21 +229,29 @@ func parseOpenAI(body []byte) (answer, error) {
 				a.pieces = append(a.pieces, piece)
 			}
 		case "reasoning":
-			piece := llm.Piece{Kind: llm.Thought, Opaque: item.Encrypted}
-			var summaries []string
-			for _, summary := range item.Summary {
-				summaries = append(summaries, summary.Text)
+			var thoughts []llm.Piece
+			for _, part := range item.Summary {
+				var summary struct{ Type, Text string }
+				if err := json.Unmarshal(part, &summary); err != nil {
+					return a, fmt.Errorf("error reading the answer: %w", err)
+				}
+				if err := checkMembers(part, "type", "text"); err != nil {
+					return a, err
+				}
+				if summary.Type != "summary_text" {
+					return a, errUnknownContent(summary.Type)
+				}
+				thoughts = append(thoughts, llm.Piece{Kind: llm.Thought, Clear: &llm.Content{Text: summary.Text}})
 			}
-			if len(summaries) > 0 {
-				piece.Clear = &llm.Content{Text: strings.Join(summaries, "\n\n")}
+			if item.Encrypted != "" {
+				if len(thoughts) == 0 {
+					thoughts = []llm.Piece{{Kind: llm.Thought}}
+				}
+				thoughts[len(thoughts)-1].Opaque = item.Encrypted
 			}
-			if piece.Clear != nil || piece.Opaque != "" {
-				a.pieces = append(a.pieces, piece)
-			}
+			a.pieces = append(a.pieces, thoughts...)
 		case "function_call":
 			a.pieces = append(a.pieces, llm.Piece{Kind: llm.ToolCall, Tool: item.Name, Clear: &llm.Content{Text: item.Arguments}})
-		default:
-			return a, errUnknownContent(item.Type)
 		}
 	}
 	return a, nil

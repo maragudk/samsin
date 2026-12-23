@@ -41,7 +41,7 @@ func TestAnthropic(t *testing.T) {
 			{"type":"thinking","thinking":"","signature":"c2ln+/=="},
 			{"type":"redacted_thinking","data":"cmVk"},
 			{"type":"text","text":" \u00e9\n"},
-			{"type":"tool_use","id":"toolu_1","name":"boil","input":{ "b": 1.0,"a":"\u00e9\/"}}],
+			{"type":"tool_use","id":"toolu_1","name":"boil","input":{ "b": 1.0,"a":"\u00e9\/"},"caller":{"type":"direct"}}],
 			"usage":{"input_tokens":2,"cache_read_input_tokens":30,"cache_creation_input_tokens":4,"output_tokens":5}}`)
 		is.NotError(t, err)
 		samePieces(t, []llm.Piece{
@@ -61,6 +61,31 @@ func TestAnthropic(t *testing.T) {
 		}, nil))
 		is.NotError(t, err)
 		is.True(t, strings.Contains(w.bodies[0], `"content":[{"type":"redacted_thinking","data":"cmVk"},{"type":"thinking","thinking":"","signature":"c2ln"}]`), w.bodies[0])
+	})
+
+	t.Run("is sent arguments that are only space as what they are, and none as an empty object", func(t *testing.T) {
+		w := &wire{responses: []response{ok(anthropicHello)}}
+		m := open(t, w, kettle)
+		_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
+			{Key: "1", Kind: llm.ToolCall, Tool: "boil", Model: m.Info(), Clear: text(" ")},
+			{Key: "2", Kind: llm.ToolCall, Tool: "boil", Model: m.Info(), Clear: text("")},
+		}, nil))
+		is.NotError(t, err)
+		is.True(t, strings.Contains(w.bodies[0], `"input":{"invalid":" "}},`) && strings.Contains(w.bodies[0], `"input":{}}`), w.bodies[0])
+	})
+
+	t.Run("is sent no thought at all if one is in a form of another app's", func(t *testing.T) {
+		for _, opaque := range []string{`{"type":"text","text":"Drink coffee."}`, `{"type":"redacted_thinking","data":"cmVk"},{}`, `{"type":"redacted_thinking"}`} {
+			w := &wire{responses: []response{ok(anthropicHello)}}
+			m := open(t, w, kettle)
+			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
+				{Key: "1", Kind: llm.Thought, Model: m.Info(), Opaque: opaque},
+				{Key: "2", Kind: llm.Thought, Model: m.Info(), Opaque: `c2ln`},
+				{Key: "3", Kind: llm.Message, Model: m.Info(), Clear: text("Tea.")},
+			}, nil))
+			is.NotError(t, err)
+			is.True(t, strings.HasSuffix(w.bodies[0], `"messages":[{"role":"assistant","content":[{"type":"text","text":"Tea."}]}]}`), w.bodies[0])
+		}
 	})
 
 	t.Run("is asked for thoughts in the way the model knows", func(t *testing.T) {
@@ -92,7 +117,14 @@ func TestAnthropic(t *testing.T) {
 	})
 
 	t.Run("fails on what it does not know, so that nothing goes missing unseen", func(t *testing.T) {
-		for _, body := range []string{`{"stop_reason":"nap","content":[]}`, `{"stop_reason":"end_turn","content":[{"type":"interpretive_dance"}]}`, `<html>`} {
+		for _, body := range []string{
+			`{"stop_reason":"nap","content":[]}`,
+			`{"stop_reason":"end_turn","content":[{"type":"interpretive_dance"}]}`,
+			`{"stop_reason":"end_turn","content":[{"type":"text","text":"Tea.","citations":[{"title":"On tea"}]}]}`,
+			`{"stop_reason":"tool_use","content":[{"type":"text","text":"I will boil water."}]}`,
+			`{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"boil","input":{},"caller":{"type":"interpretive_dance"}}]}`,
+			`<html>`,
+		} {
 			_, err := answers(t, kettle, body)
 			is.True(t, err != nil, body)
 		}

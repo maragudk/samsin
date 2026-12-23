@@ -69,12 +69,30 @@ func TestOpenAI(t *testing.T) {
 			`{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"I only do tea."}]}]}`), w.bodies[0])
 	})
 
-	t.Run("is sent a message without its phase when that is in a form of another app's", func(t *testing.T) {
+	t.Run("gives each summary of a thought as it came, and takes them back as one item", func(t *testing.T) {
+		pieces, err := answers(t, kettle, `{"status":"completed","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"One.\n"},{"type":"summary_text","text":"Two."}],"encrypted_content":"c2ln"}]}`)
+		is.NotError(t, err)
+		samePieces(t, []llm.Piece{{Kind: llm.Thought, Clear: text("One.\n")}, {Kind: llm.Thought, Clear: text("Two."), Opaque: "c2ln"}}, pieces)
+
 		w := &wire{responses: []response{ok(openAIHello)}}
 		m := open(t, w, kettle)
-		_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{{Key: "1", Kind: llm.Message, Model: m.Info(), Clear: text("Tea."), Opaque: "final_answer"}}, nil))
+		_, err = m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
+			{Key: "1", Kind: llm.Thought, Model: m.Info(), Clear: pieces[0].Clear},
+			{Key: "2", Kind: llm.Thought, Model: m.Info(), Clear: pieces[1].Clear, Opaque: pieces[1].Opaque},
+		}, nil))
 		is.NotError(t, err)
-		is.True(t, strings.HasSuffix(w.bodies[0], `"content":[{"type":"output_text","text":"Tea."}]}]}`), w.bodies[0])
+		is.True(t, strings.HasSuffix(w.bodies[0], `"input":[{"type":"reasoning","summary":[{"type":"summary_text","text":"One.\n"},{"type":"summary_text","text":"Two."}],"encrypted_content":"c2ln"}]}`), w.bodies[0])
+	})
+
+	t.Run("is sent no phase and no thought when a phase is in a form of another app's", func(t *testing.T) {
+		w := &wire{responses: []response{ok(openAIHello)}}
+		m := open(t, w, kettle)
+		_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
+			{Key: "1", Kind: llm.Thought, Model: m.Info(), Opaque: "c2ln"},
+			{Key: "2", Kind: llm.Message, Model: m.Info(), Clear: text("Tea."), Opaque: "final_answer"},
+		}, nil))
+		is.NotError(t, err)
+		is.True(t, strings.HasSuffix(w.bodies[0], `"input":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Tea."}]}]}`), w.bodies[0])
 	})
 
 	t.Run("gives nothing of an answer that was cut off", func(t *testing.T) {
@@ -92,6 +110,8 @@ func TestOpenAI(t *testing.T) {
 		for _, body := range []string{
 			`{"status":"failed","error":{"message":"Out of tea."},"output":[]}`,
 			`{"status":"completed","output":[{"type":"interpretive_dance"}]}`,
+			`{"status":"completed","output":[{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"Hm."}],"encrypted_content":"c2ln"}]}`,
+			`{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Tea.","annotations":[{"title":"On tea"}]}]}]}`,
 			`{"status":"completed","output":[{"type":"message","content":[{"type":"interpretive_dance"}]}]}`,
 			`<html>`,
 		} {

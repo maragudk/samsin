@@ -409,11 +409,11 @@ func (t *terminal) lookUpModel(ctx context.Context, name string) (llm.Model, err
 			return m, nil
 		}
 	}
-	provider, name, ok := strings.Cut(name, ":")
+	provider, rest, ok := strings.Cut(name, ":")
 	if !ok {
-		return nil, fmt.Errorf("there is no model %v. /model lists them", provider)
+		return nil, fmt.Errorf("there is no model %v. /model lists them", name)
 	}
-	return t.findModel(ctx, provider, name)
+	return t.findModel(ctx, provider, rest)
 }
 
 // findModel by its provider and name, and keep it for the next time.

@@ -13,11 +13,12 @@
 //  2. A part's opaque data goes only to the provider of the model that produced the part. For all others it is left out.
 //  3. A thought goes only to the provider it came from if it has opaque data, or if it came from Anthropic, OpenAI, or
 //     Google. For all others the whole thought is left out, since its readable text is then at most a summary. Google puts
-//     its opaque data on what comes after the thought, so a thought of Google's mostly has none itself. Any other thought
+//     its opaque data on what comes after the thought, and OpenAI on the last of several, so some of theirs have none. Any other thought
 //     is reasoning in plain text, and stays, whichever model thought it. A message that has nothing but opaque data is
 //     left out like a thought.
 //  4. A part whose kind is not known is left out. If it has opaque data, its provider is sent no opaque data at all, since
-//     a provider gets all the reasoning that came from it, or none. Rules 2 and 3 then go for that provider too.
+//     a provider gets all the reasoning that came from it, or none. Rules 2 and 3 then go for that provider too. The same
+//     goes for opaque data in a form that this app cannot put back in its place.
 //  5. After that, consecutive parts with the same [Role] make one message. A message by the person ends where the
 //     assistant's begins, and the results of tools are a message of their own.
 //  6. The tool set is the one on offer now, with its tools in the order of the record.
@@ -28,7 +29,8 @@
 //  9. A blob of type text/plain that is UTF-8 is text too long for the record, and goes as text. So does any blob that
 //     holds a tool call's arguments, or a thought that is UTF-8. Every other blob is a file, and goes with its bytes and
 //     its type as stored, in the place of its part. If the model cannot take the type, the conversation cannot go on with
-//     that model. That does not go for an image within a thought, which is sent to no other provider.
+//     that model. That does not go for an image within a thought, which is sent to no other provider. A file that a tool
+//     returned goes to no model yet.
 //  10. A failed result is sent as failed where the provider has a way to say so. Its text says what went wrong either
 //     way.
 //  11. A model that does not take reasoning as plain text is not sent such thoughts. Anthropic, OpenAI, and Google do not,
@@ -66,8 +68,8 @@ type Info struct {
 type Model interface {
 	Info() Info
 
-	// Takes reports whether the model can be sent a [File] of the MIME type. Every model takes text. It takes a context and
-	// can fail because some providers have to be asked.
+	// Takes reports whether the model can be sent a [File] of the MIME type. Every model takes text. Finding out can take a
+	// request, which can fail.
 	Takes(ctx context.Context, mimeType string) (bool, error)
 
 	// Answer the request. The pieces are in the order the model produced them, each with its text and opaque data exactly
@@ -240,11 +242,14 @@ func givesSummaries(provider string) bool {
 }
 
 // Untakable returns the MIME type of the first file in the parts that the model cannot take, or an empty string if it
-// can take them all. A file within a thought does not count.
+// can take them all. A file within a thought does not count. No model takes a file as the result of a tool.
 func Untakable(ctx context.Context, model Model, parts []Part) (string, error) {
 	for _, p := range parts {
 		if p.Kind == Thought || p.Clear == nil || p.Clear.File == nil {
 			continue
+		}
+		if p.Kind == ToolResult {
+			return p.Clear.File.MIMEType, nil
 		}
 		takes, err := model.Takes(ctx, p.Clear.File.MIMEType)
 		if err != nil {

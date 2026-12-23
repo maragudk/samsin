@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 
 	"maragu.dev/samsin/llm"
 )
@@ -13,6 +12,7 @@ import (
 func openHetzner(ctx context.Context, m *Model) error {
 	const base = "https://inference.hetzner.com/v1/"
 	openChat(m, base)
+	m.images = append(m.images, "image/bmp", "image/tiff")
 
 	var res struct{ Data []struct{ ID string } }
 	if err := m.lookUp(ctx, base+"models", &res); err != nil {
@@ -171,14 +171,8 @@ func parseChat(body []byte) (answer, error) {
 		return a, fmt.Errorf("the answer ended in a way I do not know, %q", choice.FinishReason)
 	}
 
-	var members map[string]json.RawMessage
-	if err := json.Unmarshal(choice.Message, &members); err != nil {
-		return a, fmt.Errorf("error reading the answer: %w", err)
-	}
-	for name, value := range members {
-		if !slices.Contains([]string{"role", "content", "reasoning", "tool_calls", "refusal"}, name) && string(value) != "null" && string(value) != "[]" {
-			return a, errUnknownContent(name)
-		}
+	if err := checkMembers(choice.Message, "role", "content", "reasoning", "tool_calls", "refusal"); err != nil {
+		return a, err
 	}
 	var message struct {
 		Content, Reasoning, Refusal string
@@ -204,5 +198,5 @@ func parseChat(body []byte) (answer, error) {
 		}
 		a.pieces = append(a.pieces, llm.Piece{Kind: llm.ToolCall, Tool: call.Function.Name, Clear: &llm.Content{Text: call.Function.Arguments}})
 	}
-	return a, nil
+	return a, a.checkCalls(choice.FinishReason == "tool_calls")
 }

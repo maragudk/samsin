@@ -77,6 +77,7 @@ func TestChat(t *testing.T) {
 		for _, body := range []string{
 			`{"choices":[]}`,
 			`{"choices":[{"finish_reason":"nap","message":{}}]}`,
+			`{"choices":[{"finish_reason":"tool_calls","message":{"content":"I will boil water."}}]}`,
 			`{"choices":[{"finish_reason":"stop","message":{"interpretive_dance":"swan lake"}}]}`,
 			`{"choices":[{"finish_reason":"stop","message":{"tool_calls":[{"type":"dance"}]}}]}`,
 			`<html>`,

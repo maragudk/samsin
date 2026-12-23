@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"maragu.dev/samsin/llm"
@@ -54,10 +56,23 @@ func openAnthropic(ctx context.Context, m *Model) error {
 }
 
 func buildAnthropic(name string, req llm.Request, s settings) (raw, error) {
+	// A redacted thought is a block of its own form, and a signature is not JSON. Another app may keep a thought in another
+	// form. It cannot go back then, and so none of them can.
+	withholdThoughts := hasPart(req, func(p llm.Part) bool {
+		if p.Kind != llm.Thought || !strings.HasPrefix(p.Opaque, "{") {
+			return false
+		}
+		var block struct{ Type, Data string }
+		return !isObject(p.Opaque) || json.Unmarshal([]byte(p.Opaque), &block) != nil || block.Type != "redacted_thinking" || block.Data == ""
+	})
+
 	var messages []raw
 	for _, m := range withFilesByPerson(req.Messages) {
 		var blocks []raw
 		for _, p := range m.Parts {
+			if p.Kind == llm.Thought && withholdThoughts {
+				continue
+			}
 			block, err := anthropicBlock(p)
 			if err != nil {
 				return "", err
@@ -132,7 +147,6 @@ func anthropicBlock(p llm.Part) (raw, error) {
 		case p.Opaque == "":
 			return "", nil
 		case strings.HasPrefix(p.Opaque, "{"):
-			// A redacted thought is a block of its own form. A signature is not JSON.
 			return raw(p.Opaque), nil
 		}
 		return obj(member{"type", str("thinking")}, member{"thinking", str(clearText(p))}, member{"signature", str(p.Opaque)}), nil
@@ -151,6 +165,11 @@ func anthropicBlock(p llm.Part) (raw, error) {
 		return obj(member{"type", str("tool_result")}, member{"tool_use_id", str(p.Call)}, member{"content", str(clearText(p))}, member{"is_error", failed}), nil
 	}
 	return "", fmt.Errorf("the part %v is of the unknown kind %q", p.Key, p.Kind)
+}
+
+// hasPart that is as asked for.
+func hasPart(req llm.Request, isIt func(llm.Part) bool) bool {
+	return slices.ContainsFunc(req.Messages, func(m llm.ConversationMessage) bool { return slices.ContainsFunc(m.Parts, isIt) })
 }
 
 // optional string, which is left out if it is empty.
@@ -212,9 +231,17 @@ func parseAnthropic(body []byte) (answer, error) {
 		var block struct {
 			Type, Text, Thinking, Signature, Name string
 			Input                                 json.RawMessage
+			Caller                                struct{ Type string }
 		}
 		if err := json.Unmarshal(content, &block); err != nil {
 			return a, fmt.Errorf("error reading the answer: %w", err)
+		}
+		if err := checkMembers(content, "type", "text", "thinking", "signature", "data", "id", "name", "input", "caller"); err != nil {
+			return a, err
+		}
+		if block.Caller.Type != "" && block.Caller.Type != "direct" {
+			// Something other than the model made the call, which a record cannot say.
+			return a, errUnknownContent("a call by " + block.Caller.Type)
 		}
 		switch block.Type {
 		case "text":
@@ -229,9 +256,13 @@ func parseAnthropic(body []byte) (answer, error) {
 			return a, errUnknownContent(block.Type)
 		}
 	}
-	return a, nil
+	return a, a.checkCalls(res.StopReason == "tool_use")
 }
 
-func errUnknownContent(kind string) error {
-	return fmt.Errorf("the answer has content of a kind I do not know, %q, so I cannot store it", kind)
+// checkCalls of an answer that ended to have tools called, if so. Without one, the answer would pass for a finished one.
+func (a answer) checkCalls(endedForCalls bool) error {
+	if endedForCalls && !slices.ContainsFunc(a.pieces, func(p llm.Piece) bool { return p.Kind == llm.ToolCall }) {
+		return errors.New("the answer ended to have a tool called, and calls none")
+	}
+	return nil
 }

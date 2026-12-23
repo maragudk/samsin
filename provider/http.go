@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,7 +26,7 @@ func (e *apiError) Error() string {
 // post the body, and return the response if its status is 200. A request that failed for a passing reason is sent again.
 func (m *Model) post(ctx context.Context, body []byte) ([]byte, error) {
 	start := time.Now()
-	const attempts = 4
+	isStarting := false
 	for attempt := 1; ; attempt++ {
 		res, err := m.do(ctx, http.MethodPost, m.url, body)
 		if err == nil {
@@ -40,12 +42,14 @@ func (m *Model) post(ctx context.Context, body []byte) ([]byte, error) {
 			if time.Since(start) > 10*time.Minute {
 				return nil, err
 			}
-			if attempt == 1 {
+			if !isStarting {
 				m.log.Info("The server is starting, which takes a few minutes")
 			}
-			// It is no failure, so it is asked until it has started.
+			// It is no failure, so it is asked until it has started, and does not count as an attempt.
+			isStarting = true
+			attempt--
 			wait = 3 * time.Second
-		case failed.status != http.StatusTooManyRequests && failed.status < 500 || attempt >= attempts:
+		case failed.status != http.StatusTooManyRequests && failed.status < 500 || attempt >= 4:
 			return nil, err
 		default:
 			m.log.Info("The provider is busy, trying again", "status", failed.status)
@@ -80,6 +84,13 @@ func (m *Model) do(ctx context.Context, method, url string, body []byte) ([]byte
 
 	switch res.StatusCode {
 	case http.StatusOK:
+		if m.redact(string(b)) != string(b) {
+			return nil, errors.New("the answer has the key in it, so nothing of it is kept")
+		}
+		// An unpaired surrogate or a byte that is not UTF-8 would be replaced by another character without a word.
+		if !jsontext.Value(b).IsValid(jsontext.AllowDuplicateNames(true)) {
+			return nil, errors.New("the answer is not JSON in valid UTF-8, so I cannot store it as it is")
+		}
 		return b, nil
 	case http.StatusUnauthorized, http.StatusForbidden:
 		// The response is left out, since it can quote a part of the key.
@@ -93,11 +104,21 @@ func (m *Model) do(ctx context.Context, method, url string, body []byte) ([]byte
 	if json.Unmarshal(b, &failure) == nil && failure.Error.Message != "" {
 		message = failure.Error.Message
 	}
-	message = strings.Join(strings.Fields(strings.ReplaceAll(message, m.key, "[key]")), " ")
+	message = strings.Join(strings.Fields(m.redact(message)), " ")
 	if runes := []rune(message); len(runes) > 500 {
 		message = string(runes[:500]) + "…"
 	}
 	return nil, &apiError{status: res.StatusCode, message: message}
+}
+
+// redact the key, and each of its parts, since a token for Modal is an ID and a secret with a dot between.
+func (m *Model) redact(s string) string {
+	for _, secret := range append([]string{m.key}, strings.Split(m.key, ".")...) {
+		if len(secret) >= 8 {
+			s = strings.ReplaceAll(s, secret, "[key]")
+		}
+	}
+	return s
 }
 
 // lookUp what the provider says about something, as JSON.

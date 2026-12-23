@@ -10,10 +10,11 @@ import (
 	"maragu.dev/samsin/llm"
 )
 
-const googleHello = `{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Hello."}]}}]}`
-
 func TestGoogle(t *testing.T) {
-	const kettle = "google:gemini-kettle"
+	const (
+		kettle      = "google:gemini-kettle"
+		googleHello = `{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Hello."}]}}]}`
+	)
 
 	t.Run("is sent all parts it can use, byte for byte, and its own opaque data only", func(t *testing.T) {
 		builds(t, kettle, googleHello,
@@ -96,6 +97,9 @@ func TestGoogle(t *testing.T) {
 	t.Run("fails on what it does not know, so that nothing goes missing unseen", func(t *testing.T) {
 		for _, body := range []string{
 			`{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}`,
+			`{"candidates":[{"finishReason":"STOP"},{"finishReason":"STOP"}]}`,
+			`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Tea.","interpretiveDance":{}}]}}]}`,
+			`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"Tea.","inlineData":{"mimeType":"image/png","data":"Y3Vw"}}]}}]}`,
 			`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"interpretiveDance":{}}]}}]}`,
 			`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"interpretiveDance":{},"thoughtSignature":"c2ln"}]}}]}`,
 			`<html>`,

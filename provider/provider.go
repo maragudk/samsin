@@ -9,16 +9,19 @@
 //
 //   - Anthropic: the signature of a thought. A redacted thought has no readable text, and its opaque data is the whole
 //     block as received, a JSON object.
-//   - OpenAI: the encrypted_content of a reasoning item. For a message, a JSON object with its phase, such as
+//   - OpenAI: the encrypted_content of a reasoning item, on the last of its summaries, each of which is a thought. For a message, a JSON object with its phase, such as
 //     {"phase":"final_answer"}, and with "refusal":true if the text came as a refusal.
 //   - Google: the thoughtSignature, on the part it came with: a thought, a text, an image, or a tool call.
 //   - Hetzner and Modal: nothing, since their models think in plain text.
 package provider
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -41,13 +44,16 @@ type Options struct {
 	Provider string
 	// Name is how the provider knows the model.
 	Name string
-	// Environ is the environment, as from [os.Environ]. It has the keys, and the addresses of the servers at Modal.
+	// Environ is the environment, as from [os.Environ]. It has the keys, named ANTHROPIC_API_KEY, OPENAI_API_KEY,
+	// GOOGLE_API_KEY, HETZNER_API_KEY, and MODAL_SAMSIN_TOKEN. It also has the address of each server at Modal, named
+	// MODAL_<MODEL>_URL, with words of the model's name.
 	Environ []string
-	// Sent is optional. It is called with the body of each request for an answer, exactly as sent.
+	// Sent is optional. It is called with the body of each request for an answer, exactly as sent, and once if the request
+	// has to be sent again because the provider is busy.
 	Sent func(body []byte)
 	// Log is optional. It gets the tokens that each request took, and never a credential or what was said.
 	Log *slog.Logger
-	// Transport is optional, for tests.
+	// Transport is optional. If nil, it is [http.DefaultTransport].
 	Transport http.RoundTripper
 }
 
@@ -142,7 +148,7 @@ func modalAddress(environ []string, model string) (string, error) {
 		fits := !slices.ContainsFunc(strings.Split(words, "_"), func(word string) bool {
 			return !strings.Contains(letters(model), letters(word))
 		})
-		if fits && len(words) > len(best) {
+		if fits && len(letters(words)) > len(letters(best)) {
 			best, address = words, value
 		}
 	}
@@ -218,6 +224,9 @@ type usage struct {
 
 // Answer the request.
 func (m *Model) Answer(ctx context.Context, req llm.Request) ([]llm.Piece, error) {
+	if err := checkText(req); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for {
@@ -229,9 +238,11 @@ func (m *Model) Answer(ctx context.Context, req llm.Request) ([]llm.Piece, error
 		start := time.Now()
 		res, err := m.post(ctx, []byte(body))
 		if err != nil {
-			if refused, ok := errors.AsType[*apiError](err); ok && m.settings.dropUnsupported(refused) {
-				m.log.Debug("The model does not take a setting, asking without it", "message", refused.message)
-				continue
+			if refused, ok := errors.AsType[*apiError](err); ok {
+				if setting := m.settings.dropUnsupported(refused); setting != "" {
+					m.log.Debug("The model does not take a setting, asking without it", "setting", setting)
+					continue
+				}
 			}
 			return nil, err
 		}
@@ -245,25 +256,24 @@ func (m *Model) Answer(ctx context.Context, req llm.Request) ([]llm.Piece, error
 	}
 }
 
-// dropUnsupported setting that the error names, and report whether there was one.
-func (s *settings) dropUnsupported(err *apiError) bool {
-	if err.status != http.StatusBadRequest {
-		return false
+// dropUnsupported setting that the error says is not supported, and return its name, or nothing if there is none.
+func (s *settings) dropUnsupported(err *apiError) string {
+	message := strings.ToLower(err.message)
+	if err.status != http.StatusBadRequest || !strings.Contains(message, "not supported") && !strings.Contains(message, "unsupported") {
+		return ""
 	}
 	names := func(settings ...string) bool {
-		return slices.ContainsFunc(settings, func(setting string) bool {
-			return strings.Contains(strings.ToLower(err.message), setting)
-		})
+		return slices.ContainsFunc(settings, func(setting string) bool { return strings.Contains(message, setting) })
 	}
 	switch {
 	case s.effort && names("reasoning.effort", "reasoning_effort", "reasoning.summary", "thinking level", "thinking_level"):
 		s.effort = false
-		return true
-	case s.limit && names("max_output_tokens", "max_tokens", "max_completion_tokens"):
+		return "effort"
+	case s.limit && names("max_output_tokens", "maxoutputtokens", "max_tokens", "max_completion_tokens"):
 		s.limit = false
-		return true
+		return "limit"
 	}
-	return false
+	return ""
 }
 
 // Takes images in the common formats, if the model takes images at all. Where the provider does not say, it is asked once,
@@ -279,8 +289,12 @@ func (m *Model) Takes(ctx context.Context, mimeType string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.takesImages == nil {
+		var tiny bytes.Buffer
+		if err := png.Encode(&tiny, image.NewGray(image.Rect(0, 0, 64, 64))); err != nil {
+			return false, fmt.Errorf("error making an image: %w", err)
+		}
 		body, err := m.build(m.info.Name, llm.Request{Messages: []llm.ConversationMessage{{Role: llm.RolePerson, Parts: []llm.Part{
-			{Kind: llm.Message, ByPerson: true, Clear: &llm.Content{File: &llm.File{MIMEType: "image/png", Data: tinyPNG}}},
+			{Kind: llm.Message, ByPerson: true, Clear: &llm.Content{File: &llm.File{MIMEType: "image/png", Data: tiny.Bytes()}}},
 			{Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Say ok."}},
 		}}}}, settings{limit: true})
 		if err != nil {

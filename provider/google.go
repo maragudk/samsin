@@ -6,11 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/url"
-	"slices"
-	"strings"
 
 	"maragu.dev/samsin/llm"
 )
@@ -37,10 +34,6 @@ func openGoogle(ctx context.Context, m *Model) error {
 	m.settings.effort = res.Thinking
 	return nil
 }
-
-// noSignature goes in the place of a signature on a call that has none of Google's, because another provider's model made
-// it. Google documents it for this. Without it, a call in a turn that is not finished is refused.
-const noSignature = "skip_thought_signature_validator"
 
 func buildGoogle(_ string, req llm.Request, s settings) (raw, error) {
 	var contents []raw
@@ -75,7 +68,9 @@ func buildGoogle(_ string, req llm.Request, s settings) (raw, error) {
 				parts = append(parts, obj(content, member{"thought", "true"}, member{"thoughtSignature", signature}))
 			case llm.ToolCall:
 				if isFirstCall && signature == "" {
-					signature = str(noSignature)
+					// Another provider's model made the call. Google documents this text for it, and refuses such a call
+					// without one in a turn that is not finished.
+					signature = str("skip_thought_signature_validator")
 				}
 				isFirstCall = false
 				parts = append(parts, obj(member{"functionCall", obj(member{"id", str(p.Key)}, member{"name", str(p.Tool)}, member{"args", argsObject(clearText(p))})}, member{"thoughtSignature", signature}))
@@ -146,6 +141,9 @@ func parseGoogle(body []byte) (answer, error) {
 		return a, nil
 	}
 
+	if len(res.Candidates) > 1 {
+		return a, fmt.Errorf("the provider gave %v answers, and I asked for one", len(res.Candidates))
+	}
 	candidate := res.Candidates[0]
 	switch candidate.FinishReason {
 	case "STOP":
@@ -174,6 +172,12 @@ func parseGoogle(body []byte) (answer, error) {
 		if err := json.Unmarshal(content, &part); err != nil {
 			return a, fmt.Errorf("error reading the answer: %w", err)
 		}
+		if err := checkMembers(content, "text", "thought", "thoughtSignature", "inlineData", "functionCall"); err != nil {
+			return a, err
+		}
+		if part.FunctionCall != nil && part.InlineData != nil || part.Text != nil && *part.Text != "" && (part.FunctionCall != nil || part.InlineData != nil) {
+			return a, errUnknownContent("several in one part")
+		}
 		piece := llm.Piece{Kind: llm.Message, Opaque: part.ThoughtSignature}
 		if part.Thought {
 			piece.Kind = llm.Thought
@@ -181,17 +185,17 @@ func parseGoogle(body []byte) (answer, error) {
 		switch {
 		case part.FunctionCall != nil:
 			piece.Kind, piece.Tool = llm.ToolCall, part.FunctionCall.Name
-			piece.Clear = &llm.Content{Text: cmp.Or(string(part.FunctionCall.Args), "{}")}
+			args := string(part.FunctionCall.Args)
+			if args == "" || args == "null" {
+				args = "{}"
+			}
+			piece.Clear = &llm.Content{Text: args}
 		case part.InlineData != nil:
 			piece.Clear = &llm.Content{File: &llm.File{MIMEType: part.InlineData.MIMEType, Data: part.InlineData.Data}}
-		case part.Text == nil:
-			var members map[string]json.RawMessage
-			if err := json.Unmarshal(content, &members); err != nil {
-				return a, fmt.Errorf("error reading the answer: %w", err)
-			}
-			return a, errUnknownContent(strings.Join(slices.Sorted(maps.Keys(members)), ", "))
-		case *part.Text != "":
+		case part.Text != nil && *part.Text != "":
 			piece.Clear = &llm.Content{Text: *part.Text}
+		case part.Text == nil && piece.Opaque == "":
+			return a, errUnknownContent("a part with nothing in it")
 		case piece.Opaque == "":
 			// An empty text with nothing beside it says nothing.
 			continue
