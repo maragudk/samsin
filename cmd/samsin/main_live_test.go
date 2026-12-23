@@ -490,7 +490,8 @@ func TestLiveRecordsAreTheOnlyState(t *testing.T) {
 			}
 
 			sent := func(a pdstest.Account, requests []string) []string {
-				space, _, chain := readRecords(t, a)
+				space, records, chain := readRecords(t, a)
+				checkRequest(t, a, space, records, chain[:len(chain)-answerParts(chain)], model, requests[len(requests)-1])
 				const between = "\n---\n"
 				log := strings.Join(requests, between)
 				calls := 0
