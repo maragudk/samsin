@@ -8,7 +8,7 @@
 //	SAMSIN_HANDLE    the account's handle
 //	SAMSIN_PASSWORD  the account's password, not an app password, since those cannot reach a Space
 //
-// The model is a scripted stand-in.
+// The models are scripted stand-ins.
 package main
 
 import (
@@ -102,7 +102,8 @@ func run(ctx context.Context) error {
 	})
 }
 
-// standIns that follow the script at the path, or the demo script if the path is empty.
+// standIns that follow the script at the path, or the demo script if the path is empty. They have different providers, so
+// that neither is sent the other's opaque data.
 func standIns(path string, sent func(body []byte)) ([]llm.Model, error) {
 	var script standin.Script
 	var err error
@@ -116,6 +117,6 @@ func standIns(path string, sent func(body []byte)) ([]llm.Model, error) {
 	}
 	return []llm.Model{
 		standin.NewModel(llm.Info{Name: "clockwork-7b", DisplayName: "Clockwork 7B", Provider: "local"}, script, sent),
-		standin.NewModel(llm.Info{Name: "pendulum-2b", DisplayName: "Pendulum 2B", Provider: "local"}, script, sent),
+		standin.NewModel(llm.Info{Name: "pendulum-2b", DisplayName: "Pendulum 2B", Provider: "standin"}, script, sent),
 	}, nil
 }

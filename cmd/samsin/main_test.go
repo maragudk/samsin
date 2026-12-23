@@ -138,7 +138,7 @@ func expectedParts(t *testing.T) []string {
 	const (
 		person   = "persona brain/human no-tools "
 		clock    = "assistant clockwork-7b/local tools "
-		pendulum = "assistant pendulum-2b/local tools "
+		pendulum = "assistant pendulum-2b/standin tools "
 	)
 	primes := primesUpTo(50_000)
 	return []string{
@@ -466,6 +466,29 @@ func TestRecordsAreTheOnlyState(t *testing.T) {
 			is.True(t, strings.Contains(last, s), s[:min(len(s), 40)])
 		}
 	})
+}
+
+// Opaque data goes back only to the provider it came from. A thought that has some goes nowhere else at all, and everything
+// else in the conversation does.
+func TestOpaqueDataStaysWithItsProvider(t *testing.T) {
+	s := newSession(t)
+	s.run(t, slices.Concat(turns(t)...)...)
+	requests := slices.Collect(strings.Lines(string(readFile(t, s.modelLog))))
+	n := len(requests)
+	toPendulum, backToClockwork := requests[n-2], requests[n-1]
+	is.True(t, strings.HasPrefix(toPendulum, `{"model":"pendulum-2b"`), toPendulum[:40])
+	is.True(t, strings.HasPrefix(backToClockwork, `{"model":"clockwork-7b"`), backToClockwork[:40])
+
+	for _, opaque := range []string{"b3BhcXVlLTE=", "b3BhcXVlLTI=", "b3BhcXVlLTM=", "b3BhcXVlLTQ=", longOpaque} {
+		is.True(t, !strings.Contains(toPendulum, opaque), "sent to the other provider: "+opaque[:12])
+		is.True(t, strings.Contains(backToClockwork, opaque), "not sent back to its provider: "+opaque[:12])
+	}
+	is.True(t, !strings.Contains(toPendulum, `"opaque"`))
+	is.True(t, !strings.Contains(toPendulum, "A greeting."), "a thought with opaque data was sent to the other provider")
+	for _, clear := range []string{"Hello, Robin.", "One moment.", "42 and 0.75.", "There they are.", "Lovely."} {
+		is.True(t, strings.Contains(toPendulum, clear), clear)
+	}
+	is.True(t, strings.Contains(backToClockwork, "Not Clockwork."), "a thought in plain text was not sent on")
 }
 
 // Check 3 of the prototype's verification.
