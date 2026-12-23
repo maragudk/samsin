@@ -22,8 +22,6 @@ var environ = []string{
 	"OPENAI_API_KEY=key-of-openai",
 	"GOOGLE_API_KEY=key-of-google",
 	"HETZNER_API_KEY=key-of-hetzner",
-	"DEEPSEEK_API_KEY=key-of-deepseek",
-	"MISTRAL_API_KEY=key-of-mistral",
 	"MODAL_SAMSIN_TOKEN=key-of-modal",
 	"MODAL_GEMMA4_URL=https://gemma4.example",
 	"MODAL_GEMMA4_26B_URL=https://gemma4-26b.example/",
@@ -37,8 +35,6 @@ var lookUps = map[string]string{
 	"openai":    `{"id":"gpt-kettle"}`,
 	"google":    `{"displayName":"Gemini Kettle","thinking":true}`,
 	"hetzner":   `{"data":[{"id":"tea/Kettle-1B"},{"id":"kettle"}]}`,
-	"deepseek":  `{"data":[{"id":"kettle","name":"Kettle Flash","input_modalities":["text","image"]},{"id":"kettle-pro","input_modalities":["text"]}]}`,
-	"mistral":   `{"id":"kettle","name":"Kettle Nano","capabilities":{"vision":true}}`,
 }
 
 type response struct {
@@ -196,14 +192,11 @@ func TestOpen(t *testing.T) {
 		is.Equal(t, llm.Info{Name: "gpt-kettle", Provider: "openai"}, open(t, &wire{}, "openai:gpt-kettle").Info())
 		is.Equal(t, llm.Info{Name: "gemini-kettle", DisplayName: "Gemini Kettle", Provider: "google"}, open(t, &wire{}, "google:gemini-kettle").Info())
 		is.Equal(t, llm.Info{Name: "tea/Kettle-1B", Provider: "hetzner"}, open(t, &wire{}, "hetzner:tea/Kettle-1B").Info())
-		is.Equal(t, llm.Info{Name: "kettle", DisplayName: "Kettle Flash", Provider: "deepseek"}, open(t, &wire{}, "deepseek:kettle").Info())
-		is.Equal(t, llm.Info{Name: "kettle", Provider: "mistral"}, open(t, &wire{}, "mistral:kettle").Info())
 		is.Equal(t, llm.Info{Name: "google/gemma-4-12B-it", Provider: "modal"}, open(t, &wire{}, "modal:google/gemma-4-12B-it").Info())
 	})
 
 	t.Run("fails for a name that the provider does not know", func(t *testing.T) {
 		is.True(t, openWith(provider.Options{Provider: "hetzner", Name: "teapot", Environ: environ}) != nil)
-		is.True(t, openWith(provider.Options{Provider: "deepseek", Name: "teapot", Environ: environ}) != nil)
 		is.True(t, openWith(provider.Options{Provider: "openai", Name: "", Environ: environ}) != nil)
 		is.True(t, openWith(provider.Options{Provider: "samovar", Name: "kettle", Environ: environ}) != nil)
 	})
@@ -245,7 +238,7 @@ func TestModel_Answer(t *testing.T) {
 	}
 
 	t.Run("sends the key to the provider in a header", func(t *testing.T) {
-		for name, header := range map[string]string{"anthropic:kettle": "X-Api-Key", "openai:kettle": "Authorization", "google:kettle": "X-Goog-Api-Key", "hetzner:kettle": "Authorization", "deepseek:kettle": "Authorization", "mistral:kettle": "Authorization"} {
+		for name, header := range map[string]string{"anthropic:kettle": "X-Api-Key", "openai:kettle": "Authorization", "google:kettle": "X-Goog-Api-Key", "hetzner:kettle": "Authorization"} {
 			w := &wire{responses: []response{{status: http.StatusTeapot}}}
 			is.True(t, ask(t, open(t, w, name)) != nil)
 			providerName, _, _ := strings.Cut(name, ":")
@@ -403,13 +396,6 @@ func TestModel_Takes(t *testing.T) {
 
 	t.Run("goes by what Anthropic says about the model", func(t *testing.T) {
 		is.True(t, !takes(t, open(t, &wire{lookUp: `{"capabilities":{}}`}, "anthropic:kettle"), "image/png"))
-	})
-
-	t.Run("goes by what DeepSeek and Mistral say about the model", func(t *testing.T) {
-		is.True(t, takes(t, open(t, &wire{}, "deepseek:kettle"), "image/png"))
-		is.True(t, !takes(t, open(t, &wire{}, "deepseek:kettle-pro"), "image/png"))
-		is.True(t, takes(t, open(t, &wire{}, "mistral:kettle"), "image/png"))
-		is.True(t, !takes(t, open(t, &wire{lookUp: `{"capabilities":{"vision":false}}`}, "mistral:kettle"), "image/png"))
 	})
 
 	t.Run("asks once where the provider does not say", func(t *testing.T) {

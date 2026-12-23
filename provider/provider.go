@@ -1,5 +1,4 @@
-// Package provider has the models of Anthropic, OpenAI, Google, DeepSeek, Mistral, Hetzner, and of our own servers at
-// Modal, over plain HTTP.
+// Package provider has the models of Anthropic, OpenAI, Google, Hetzner, and of our own servers at Modal, over plain HTTP.
 //
 // Each provider's API has a function that builds a request and one that takes the pieces out of a response. What a
 // request holds follows from the rules in the documentation of [llm], so that the same records give the same bytes.
@@ -13,8 +12,7 @@
 //   - OpenAI: the encrypted_content of a reasoning item, on the last of its summaries, each of which is a thought. For a message, a JSON object with its phase, such as
 //     {"phase":"final_answer"}, and with "refusal":true if the text came as a refusal.
 //   - Google: the thoughtSignature, on the part it came with: a thought, a text, an image, or a tool call.
-//   - Mistral: the signature of a thought, if it has one.
-//   - DeepSeek, Hetzner, and Modal: nothing, since their models think in plain text.
+//   - Hetzner and Modal: nothing, since their models think in plain text.
 package provider
 
 import (
@@ -38,7 +36,7 @@ import (
 
 // Names of the providers, as a model record holds them.
 func Names() []string {
-	return []string{"anthropic", "openai", "google", "deepseek", "mistral", "hetzner", "modal"}
+	return []string{"anthropic", "openai", "google", "hetzner", "modal"}
 }
 
 type Options struct {
@@ -47,8 +45,8 @@ type Options struct {
 	// Name is how the provider knows the model.
 	Name string
 	// Environ is the environment, as from [os.Environ]. It has the keys, named ANTHROPIC_API_KEY, OPENAI_API_KEY,
-	// GOOGLE_API_KEY, DEEPSEEK_API_KEY, MISTRAL_API_KEY, HETZNER_API_KEY, and MODAL_SAMSIN_TOKEN. It also has the address
-	// of each server at Modal, named MODAL_<MODEL>_URL, with words of the model's name.
+	// GOOGLE_API_KEY, HETZNER_API_KEY, and MODAL_SAMSIN_TOKEN. It also has the address of each server at Modal, named
+	// MODAL_<MODEL>_URL, with words of the model's name.
 	Environ []string
 	// Sent is optional. It is called with the body of each request for an answer, exactly as sent, and once if the request
 	// has to be sent again because the provider is busy.
@@ -92,10 +90,6 @@ func Open(ctx context.Context, opts Options) (*Model, error) {
 		open = openOpenAI
 	case "google":
 		open = openGoogle
-	case "deepseek":
-		open = openDeepSeek
-	case "mistral":
-		open = openMistral
 	case "hetzner":
 		open = openHetzner
 	case "modal":
