@@ -34,7 +34,7 @@ modal deploy experiments/modal/gemma4.py
 
 The first command puts the weights in the volume. It runs on a machine without a GPU, takes two to five minutes, and is needed once. The second deploys the server and prints its address. Do the same with `gemma4_26b.py` and `inkling2_mini.py`.
 
-In `gemma4_26b.py` the download ends with `volume.commit()`. Without it the app can stop before the largest file, of 50 GB, is in the volume. The server then fails to start, about once a minute for as long as requests come in.
+Each download ends with `volume.commit()`. Without it the app can stop before the weights are in the volume, as happened with the 26B's largest file, of 50 GB. The server then fails to start, about once a minute for as long as requests come in.
 
 Deploying starts no GPU. A container starts with the first request.
 
@@ -79,7 +79,7 @@ A server scales to zero. Two minutes after the last request came in, its contain
 
 A start took 76 to 138 seconds for Gemma 4 12B and Inkling 2 Mini, and 96 to 219 seconds for Gemma 4 26B A4B.
 
-Modal counts the two minutes from the moment a request comes in, also while the server is still answering it. An answer that takes longer, with no other request coming in, is lost: the container stops, and the client gets a 502 between 127 and 171 seconds after it asked. `gemma4_26b.py` therefore sets `exit_grace_period` to five minutes, so that a stopping container first finishes what it is answering. That worked for answers that took up to 234 seconds. The end of an answer of 145 kB, 34,000 tokens, was still lost. `gemma4.py` and `inkling2_mini.py` do not set it. Gemma 4 12B writes about 26 tokens a second, so a long answer takes it up to four minutes, and 13 tries at one were lost in one run of the experiments.
+Modal counts the two minutes from the moment a request comes in, also while the server is still answering it. An answer that takes longer, with no other request coming in, is lost: the container stops, and the client gets a 502 between 127 and 171 seconds after it asked. Each server therefore sets `exit_grace_period` to five minutes, so that a stopping container first finishes what it is answering. That was tested on Gemma 4 26B only. It worked for answers that took up to 234 seconds. The end of an answer of 145 kB, 34,000 tokens, was still lost. Gemma 4 12B writes about 26 tokens a second, so a long answer takes it up to four minutes, and 13 tries at one were lost in one run of the experiments, before its server had the setting.
 
 While a container starts, a request gets a 503 at once. Modal does not hold it. The client must ask again every couple of seconds until the server answers, as the caching experiments do.
 

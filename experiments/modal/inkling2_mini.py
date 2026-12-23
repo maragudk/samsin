@@ -37,6 +37,8 @@ def download():
     from huggingface_hub import snapshot_download
 
     snapshot_download(MODEL, revision=REVISION)
+    # Without this the app can stop before the weights are in the volume, and the server then never starts.
+    volume.commit()
 
 
 # Modal's proxy asks every request for a proxy token, and answers 401 itself without one. There is one container at most,
@@ -50,6 +52,9 @@ def download():
     min_containers=0,
     max_containers=1,
     scaledown_window=2 * 60,
+    # Modal counts the idle time from the last request that came in, also while the server still answers it. This gives the
+    # server time to finish a long answer before it stops.
+    exit_grace_period=5 * 60,
     startup_timeout=20 * 60,
     # The container needs nothing else at Modal, and only the weights it has.
     restrict_modal_access=True,
