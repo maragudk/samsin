@@ -1414,3 +1414,79 @@ The rules at the top of `/llm/llm.go`, since a second app must follow the same o
 Not built, though the spec asks for it: deleting a conversation, and reading an earlier branch. The program makes no branches, and says so when it finds one.
 
 Real providers come next. Arguments that are not valid JSON are stored as received and the call fails. Some providers may refuse to be sent them back.
+
+## Step 21: Real models over plain HTTP
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-providers/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Put Anthropic, OpenAI, Google, Hetzner, and our own servers at Modal behind the interface of Step 20, with `net/http` and no SDK. Deliver check 6 as a test with real models, and show that each check can fail.
+**Inferred intent:** Find out whether a conversation really can go on with another provider's model from the records alone, which is what samsin promises.
+
+Midway the lead passed on a change from Markus: "I think we should always try Inkling 2 on Modal as part of all tests. Maybe set cooldown a little longer. I have 400 USD Modal credits that expire end of month." So Inkling 2 Mini is in every check, and its server now stops after ten idle minutes instead of two.
+
+### What I did
+
+The package is `/provider`, with one file for each API: `anthropic.go`, `openai.go`, `google.go`, and `chat.go` for Hetzner and Modal. A model is named `provider:name`, with any name the provider knows. The program finds it with `chat.Options.FindModel`.
+
+Requests are built as text, member by member, so the same records give the same bytes, and arguments and schemas go in as they are stored.
+
+The rules at the top of `/llm/llm.go` changed. Rule 3 now keeps the readable thoughts of Anthropic, OpenAI, and Google from other providers also when they have no opaque data, since they are summaries. Rule 9 lets an image be a thought. Rules 12 to 15 are new: a file from the assistant goes in a message by the person where it has to, empty texts and arguments that are no JSON object get a form the provider takes, and a call that Google did not make gets the text Google documents for it. `llm.Model.Takes` now takes a context and can fail, since Hetzner and vLLM have to be asked. `llm.RefusedError` is new.
+
+`make test-live` runs the checks with real models from `/cmd/samsin/main_live_test.go`, behind the build tag `live`. `make test` and `make test-testnet` need no key, as before.
+
+### Why
+
+What a provider refuses or quietly drops can only be seen by asking it. The unit tests hold whole request bodies, so a changed byte shows. The live tests show that the bytes are the right ones.
+
+A real model does not say the same twice, so two conversations cannot be compared. The restart test holds the conversation once with the model, and then again in another account, with a restart before each turn and the recorded responses. The requests were the same, but for the record keys of the calls.
+
+### What worked
+
+Check 6 passed for all 26 ordered pairs tried. The calculator multiplies two random numbers, the first model is told not to say the result, and the second has to say it without a tool. Going back to the first provider read nearly the whole earlier prompt from the cache at Anthropic, OpenAI, and Modal, and about 3,900 of 6,000 tokens at Google. Sonnet 5.6 and Sol 6.2, which check the history, reported nothing left out.
+
+Faults were planted one at a time and taken out: arguments encoded again when sent and when stored, opaque data dropped, sent to others, and lost on a restart, a text changed on a restart, a call ID that is not the record key, a result that names another call, a result left out, a `phase` dropped, an image left out or a byte short, a made image a byte short, and a model said to take everything. The tests caught them all in the end. Providers also refused several by themselves: Anthropic a foreign signature, OpenAI foreign encrypted content, and all a missing result, except Hetzner and Modal, whose servers accept it.
+
+### What didn't work
+
+Two checks could not fail at first. The restart test passed with arguments encoded again, since both runs had the fault, and with opaque data dropped, for the same reason. It now compares with what the provider sent and with the records.
+
+Google writes its answers with line breaks, also within arguments. My test read the model log line by line, and said that opaque data had not been sent back when it had.
+
+After the review I made unknown content an error, and every tool call by Claude failed: `the answer has content of a kind I do not know, "caller", so I cannot store it`. Anthropic says of each call who made it, `{"type":"direct"}`. That one value is now known.
+
+The first unit test with a fake clock hung until I stopped it, since it used the context of the test outside the bubble.
+
+Image models refuse what others take: `max_output_tokens is not supported for this model.` and `Thinking level MEDIUM is not supported for this model`. The program drops the setting that the error names and asks again.
+
+### What I learned
+
+Google puts its signature on the tool call, not on the thought before it. So a stored thought of Google's looks like one in plain text, and only the provider's name tells that it is a summary.
+
+A signature for a made image can be larger than the image: 733,264 bytes for a JPEG of 391,147.
+
+Within one provider, opaque data of one model sent to another is accepted and quietly left out, with the reason `model_binding_mismatch` or `model_mismatch`.
+
+Hetzner's cache was seldom read. The bytes were the same, and Modal, with the same server program, read it each time.
+
+### What was tricky
+
+Self-review had three families: Claude fable, OpenAI gpt-6.3-astra at xhigh, and Gemini through `agy`. I moved `.env` out of the worktree while they read it.
+
+- All three saw that content beside known content was dropped without a word, that waiting for a server to start used up the retries, that an error which only mentions a setting made the program drop it for good, and that a test could crash on a message with only a signature.
+- OpenAI and Claude saw that several summaries of a thought were joined with line breaks that the model never wrote. Each summary is now a thought of its own.
+- OpenAI alone saw that half of a Modal token could reach an error, since only the whole token was replaced. It also saw that my check of call IDs passed if both results named the first call.
+
+I left three points. The live restart test starts the program anew within the test's own process, since the recorded responses have to get in between; check 2 with the stand-in and check 6 start real processes. OpenAI and Google models are taken to see images, as all their current models for conversation do. And a cache miss at Google is tried once more before the test fails.
+
+### What warrants review
+
+Rules 3, 4, and 9 to 15 in `/llm/llm.go`, since another app must follow them too. The rule on summaries goes further than the spec. `/provider/http.go`, for what can reach a log or an error. To run it: `make testnet-up && make test-live`, with the keys in `.env`.
+
+### Future work
+
+The spec could say that a readable summary of reasoning goes to no other provider. The model Lexicon's known values lack `hetzner` and `modal`. Audio, PDF, and files as the results of tools are not sent to any model.
+
+An answer that is refused by the provider's stop reason is shown and not stored. A refusal in the model's own words is a message like any other.
