@@ -1,4 +1,4 @@
-"""Serves Mistral's Ministral 3 3B Reasoning with vLLM on a GPU of our own at Modal. See README.md.
+"""Serves Mistral's Ministral 3 14B Reasoning with vLLM on a GPU of our own at Modal. See README.md.
 
     modal run experiments/modal/mistral_ministral3.py::download
     modal deploy experiments/modal/mistral_ministral3.py
@@ -11,8 +11,8 @@ import time
 import modal
 
 NAME = "samsin-mistral-ministral3"
-MODEL = "mistralai/Ministral-3-3B-Reasoning-2512"
-REVISION = "e050096d628a3d9f2bd6ee4123ffe09c252edfab"
+MODEL = "mistralai/Ministral-3-14B-Reasoning-2512"
+REVISION = "5d85865c0abc856c74b7e34088d66660f3d6db40"
 PORT = 8000
 
 app = modal.App(NAME)
@@ -45,7 +45,7 @@ def download():
 # and none when idle.
 @app.server(
     image=image,
-    # The weights are 8 GB, unquantized.
+    # The weights are 28 GB, unquantized.
     gpu="L40S",
     volumes={"/volume": volume},
     port=PORT,

@@ -1,4 +1,4 @@
-// Package provider has the models of Anthropic, OpenAI, Google, Hetzner, and of our own servers at Modal, over plain HTTP.
+// Package provider has the models of Anthropic, OpenAI, Google, Hetzner, and at Modal, on servers of our own or hosted by Modal, over plain HTTP.
 //
 // Each provider's API has a function that builds a request and one that takes the pieces out of a response. What a
 // request holds follows from the rules in the documentation of [llm], so that the same records give the same bytes.
@@ -120,7 +120,7 @@ func getenv(environ []string, name string) string {
 	return ""
 }
 
-// modalAddress of the server for the model. Each of our servers at Modal has one model, and a variable named
+// modalAddress of the server for the model. Each address at Modal has one model, and a variable named
 // MODAL_<MODEL>_URL. The variable is the model's if each word of <MODEL> is in the model's name, both without their
 // punctuation. A 1 at the end of a word need not be, since the first version of a model seldom has it in its name: the
 // variable of Muse-Glimmer-30B is MODAL_GLIMMER1_URL. The one with the most letters is taken, so MODAL_GEMMA4_26B_URL goes

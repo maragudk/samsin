@@ -47,8 +47,8 @@
 //  16. A text that the assistant said before a tool call goes in one message with the call, or in a message of its own
 //     before it where the model would otherwise not be shown the text. Muse Glimmer 1.0 needs that.
 //  17. There is no system message, but for a model that thinks only if one tells it to. It is then sent the one that its
-//     maker publishes, word for word, in every request. Like how much to think, this is a setting of the request, and is
-//     not in the records. Ministral 3 needs that.
+//     maker publishes, word for word, in every request. Like how much to think, this is taken as a setting of the
+//     request, and is not in the records. Ministral 3 needs that. UNDECIDED: this rule is not agreed yet, only tried.
 package llm
 
 import (

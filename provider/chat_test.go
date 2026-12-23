@@ -63,9 +63,20 @@ func TestChat(t *testing.T) {
 		}
 	})
 
+	t.Run("has thoughts under another name for DeepSeek at Modal, which ignores them under the usual one", func(t *testing.T) {
+		w := &wire{responses: []response{ok(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Yes.","reasoning_content":"Hm."}}]}`)}}
+		m := open(t, w, "modal:deepseek-ai/DeepSeek-V4.1-Flash-1214")
+		pieces, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
+			{Key: "1", Kind: llm.Thought, Model: m.Info(), Clear: text("Tea.")}, {Key: "2", Kind: llm.Message, Model: m.Info(), Clear: text("Tea?")},
+		}, nil))
+		is.NotError(t, err)
+		samePieces(t, []llm.Piece{{Kind: llm.Thought, Clear: text("Hm.")}, {Kind: llm.Message, Clear: text("Yes.")}}, pieces)
+		is.True(t, strings.Contains(w.bodies[0], `"messages":[{"role":"assistant","reasoning_content":"Tea.","content":"Tea?"}]`), w.bodies[0])
+	})
+
 	t.Run("starts with the system message that Ministral 3 needs in order to think, and sends no other model one", func(t *testing.T) {
 		for name, want := range map[string]string{
-			"modal:mistralai/Ministral-3-3B-Reasoning-2512": `[{"role":"system","content":[` +
+			"modal:mistralai/Ministral-3-14B-Reasoning-2512": `[{"role":"system","content":[` +
 				`{"type":"text","text":"# HOW YOU SHOULD THINK AND ANSWER\n\nFirst draft your thinking process`,
 			"modal:google/gemma-4-12B-it": `[{"role":"user",`,
 		} {

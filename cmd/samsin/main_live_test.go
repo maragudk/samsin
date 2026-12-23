@@ -42,7 +42,8 @@ const (
 	qwen      = "hetzner:Qwen/Qwen4-35B-A3B"
 	inkling   = "modal:thinkingmachines/Inkling-2-Mini"
 	glimmer   = "modal:meta-models/Muse-Glimmer-30B"
-	ministral = "modal:mistralai/Ministral-3-3B-Reasoning-2512"
+	ministral = "modal:mistralai/Ministral-3-14B-Reasoning-2512"
+	deepseek  = "modal:deepseek-ai/DeepSeek-V4.1-Flash-1214" // Hosted by Modal, not on a server of ours.
 
 	// These two check whether the earlier part of a conversation is as they left it, and haiku and luna do not.
 	sonnet = "anthropic:claude-sonnet-5-6"
@@ -253,6 +254,10 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 		{inkling, haiku}, {inkling, luna}, {inkling, helium}, {inkling, qwen},
 		{glimmer, haiku}, {glimmer, luna}, {glimmer, helium}, {glimmer, qwen}, {glimmer, inkling},
 		{haiku, glimmer}, {luna, glimmer}, {helium, glimmer}, {qwen, glimmer}, {inkling, glimmer},
+		{ministral, haiku}, {ministral, luna}, {ministral, helium}, {ministral, qwen}, {ministral, inkling},
+		{haiku, ministral}, {luna, ministral}, {helium, ministral}, {qwen, ministral}, {inkling, ministral},
+		{deepseek, haiku}, {deepseek, luna}, {deepseek, helium}, {deepseek, qwen}, {deepseek, inkling},
+		{haiku, deepseek}, {luna, deepseek}, {helium, deepseek}, {qwen, deepseek}, {inkling, deepseek},
 		{sonnet, sol}, {sol, sonnet}, {sonnet, inkling}, {sol, inkling}, {sonnet, helium}, {sol, helium},
 	} {
 		first, second := pair[0], pair[1]
@@ -322,8 +327,8 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 				read = again.usages[0].cached
 				t.Logf("once more at %v: read %v", first, read)
 			}
-			// Hetzner often misses its cache, also for a request it has just had.
-			if providerName != "hetzner" {
+			// Hetzner, and Modal where it hosts the model, often miss their cache, also for a request they have just had.
+			if providerName != "hetzner" && first != deepseek {
 				is.True(t, read > before.usages[len(before.usages)-1].input/3, "the cache was not read")
 			}
 			checkLexicons(t, records)
@@ -381,6 +386,7 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 		{inkling, haiku}, {inkling, luna}, {inkling, helium}, {inkling, qwen},
 		{glimmer, haiku}, {glimmer, qwen}, {luna, glimmer}, {helium, glimmer}, {inkling, glimmer}, {glimmer, inkling},
 		{ministral, haiku}, {ministral, qwen}, {luna, ministral}, {helium, ministral}, {inkling, ministral}, {ministral, inkling},
+		{deepseek, haiku}, {deepseek, qwen}, {luna, deepseek}, {helium, deepseek}, {inkling, deepseek}, {deepseek, inkling},
 	} {
 		t.Run(short(pair[0])+" then "+short(pair[1]), func(t *testing.T) {
 			t.Parallel()
@@ -416,7 +422,7 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 // A text that the assistant said beside a tool call is seen again by the model, though some servers leave it out of the
 // prompt. The history is made up, since a model does not always say something before it calls a tool.
 func TestLiveATextBesideACallIsSeen(t *testing.T) {
-	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer} {
+	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, ministral, deepseek} {
 		t.Run(short(model), func(t *testing.T) {
 			t.Parallel()
 			startServer(t, model)
@@ -446,6 +452,38 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 			last := pieces[len(pieces)-1]
 			is.Equal(t, llm.Message, last.Kind)
 			is.True(t, strings.Contains(strings.ToLower(last.Clear.Text), "purple"), last.Clear.Text)
+		})
+	}
+}
+
+// A thought in plain text is in the prompt when it is sent back. A server can leave it out without an error, for example
+// if it knows the thought by another name, and a model seldom shows whether it saw one. The size of the prompt does.
+func TestLiveAThoughtIsInThePrompt(t *testing.T) {
+	for _, model := range []string{qwen, inkling, glimmer, ministral, deepseek} {
+		t.Run(short(model), func(t *testing.T) {
+			t.Parallel()
+			startServer(t, model)
+			providerName, name, _ := strings.Cut(model, ":")
+			var log bytes.Buffer
+			m, err := provider.Open(t.Context(), provider.Options{Provider: providerName, Name: name, Environ: liveEnviron(t, model),
+				Log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+			is.NotError(t, err)
+
+			var tools []llm.Tool
+			for _, tl := range tool.All() {
+				tools = append(tools, tl.Tool)
+			}
+			for _, thought := range []string{"Hello.", strings.Repeat("They say hello, so I say hello. ", 50)} {
+				_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
+					{Key: "3n56a6b22252b", Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Hello."}},
+					{Key: "3n56a6b22262b", Kind: llm.Thought, Model: m.Info(), Clear: &llm.Content{Text: thought}},
+					{Key: "3n56a6b22272b", Kind: llm.Message, Model: m.Info(), Clear: &llm.Content{Text: "Hello."}},
+					{Key: "3n56a6b22282b", Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Say ok."}},
+				}, tools))
+				is.NotError(t, err)
+			}
+			usages := readUsages(t, model, log.String())
+			is.True(t, usages[1].input > usages[0].input+200, "the longer thought is not in the prompt")
 		})
 	}
 }
@@ -547,7 +585,7 @@ func TestLiveRecordsAreTheOnlyState(t *testing.T) {
 		puzzle,
 		"Use the calculator to add 1 to that product.",
 	}
-	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, sonnet, sol} {
+	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, ministral, deepseek, sonnet, sol} {
 		t.Run(short(model), func(t *testing.T) {
 			t.Parallel()
 			var live recorder

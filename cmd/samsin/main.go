@@ -12,7 +12,7 @@
 // are given in the environment:
 //
 //	ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_API_KEY, HETZNER_API_KEY
-//	MODAL_SAMSIN_TOKEN  the token for our own servers at Modal
+//	MODAL_SAMSIN_TOKEN  the token for our own servers at Modal, and the models it hosts
 //	MODAL_<MODEL>_URL   the address of each of them
 //
 // Two scripted stand-ins, local:clockwork-7b and standin:pendulum-2b, need no key.

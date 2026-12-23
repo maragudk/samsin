@@ -106,7 +106,7 @@ Ministral 3 Instruct, Kimi Linear, Aion, and Jamba2. An answer is text and calls
 
 - **Why it matters.** The spec lets an app send a provider all its reasoning or none. Here "none" fails when tools are on offer.
 - A conversation that began with Claude, GPT, or Gemini has no plain reasoning to send. Whether DeepSeek takes such turns, or takes them with an empty `reasoning_content`, is **Unknown**. This is the most useful thing to test.
-- The refusal is the API's. The published encoder does not require reasoning, so other hosts are **Likely** to accept its absence. Running the encoder showed the same, see [Tried](#tried).
+- The refusal is the API's. The published encoder does not require reasoning, so other hosts are **Likely** to accept its absence. Modal's endpoint does (**Verified**, see [Tried](#tried)).
 - Offering tools or not changes whether earlier thoughts are in the prompt, so it changes the cache too.
 
 ### New: gpt-oss, channels with their own code in vLLM
@@ -226,7 +226,7 @@ These are options, not a decision. The first four each show something nothing te
 
 ## Tried
 
-From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSeek (B), and Mistral (D). He then preferred models on our own servers to new accounts at DeepSeek and Mistral. **Verified** here means measured on 2026-12-23 against the running model, with the number of runs. The requests were made as samsin makes them: from stored parts, with record keys as call IDs, and without a system prompt.
+From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSeek (B), and Mistral (D). He then preferred models at Modal to new accounts at DeepSeek and Mistral. **Verified** here means measured on 2026-12-23 against the running model, with the number of runs. The requests were made as samsin makes them: from stored parts, with record keys as call IDs, and without a system prompt.
 
 ### Muse Glimmer 1.0 on our own vLLM
 
@@ -288,7 +288,7 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 
 - **vLLM cuts an ID to its last nine characters, and the result still belongs to its call. Verified**: two results sent in the wrong order were put in the order of their calls in the prompt.
 - **The model sees no ID. Verified** in the rendered prompt. Other IDs give the same prompt and the same cache read, 3 of 3.
-- **Two calls whose IDs end in the same nine characters are refused. Verified**, once: 400, "Duplicate tool call id". Record keys cannot do that within one answer. They are times in microseconds, and the last nine characters come round again only after about nine and a half hours. An ID made by adding an ending to a shared start is safe too. One made by adding a start to a shared ending is not.
+- **Two calls whose IDs end in the same nine characters are refused. Verified**, once: 400, "Duplicate tool call id". Record keys cannot do that within one answer. They are times in microseconds, and the last nine characters come round again only after about nine and a half hours.
 - **A message by the assistant between a call and its result is refused. Verified**, twice: 400, "Not the same number of function calls and responses". Samsin would send that if a model said something after a call in the same answer. No model has done so in our runs.
 - **Two calls in one answer work. Verified**: 16 of 24 when asked for two at once. In 7 it made none, and in 1 it made one.
 - **String arguments stay strings. Verified**: eleven values that look like something else, 3 runs each. In 25 of the 33 answers there was a call, and never did a string become a number, a boolean, or an object. The model often copied more or less than the value, which is the model.
@@ -314,26 +314,55 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 
 In 4 of the 8 failures of the first check the calculator was not given the right numbers, or was not called. In the other 4 the model did not give what was asked from the conversation. The restart check failed because the model made too few calls to check. The text beside the call is in the prompt, but the model found it in only 11 of 24 answers when it was asked more often, and in 16 of 24 when the text was sent as a message of its own. No failure came from the records or from the form of a request. When the model did its part, all checks passed: the IDs, the same start of the conversation byte for byte, and the cache. The larger Ministral 3 models with 8B and 14B have the same format, and fit on the same GPU.
 
-### DeepSeek V4.1 Flash 1214: open, and too large for one GPU
+### DeepSeek V4.1 Flash 1214, hosted by Modal
 
-- **Its weights are published**, as `deepseek-ai/DeepSeek-V4.1-Flash-1214`, under the MIT license and without a form. **Verified.**
-- **They are 510 GB. Verified.** No single GPU at Modal holds them. vLLM 0.35.0 can run it, and can keep 183 GiB of tables in the machine's own memory. Its recipe then asks for two B200, or four H200. That is about 15 or 20 US dollars an hour for the GPUs, against 2 for an L40S.
-- **The model was not run. Its prompt was.** vLLM's copy of DeepSeek's published encoder was run on a made-up conversation with one call. **Verified**, and it gives the same result every time:
-  - With tools, a turn without reasoning and one with an empty `reasoning_content` give the same prompt, `<think></think>`. Nothing is refused.
-  - With tools, all earlier reasoning is in the prompt. Without tools, none of it is, so sending it makes no difference.
-  - Call IDs are not in the prompt, and a text beside a call is.
-- So on vLLM a conversation begun with another model should go on without its reasoning (**Likely**: the encoder takes it, and how the model behaves was not seen). A server of ours cannot show whether DeepSeek's own API refuses it.
+`deepseek-ai/DeepSeek-V4.1-Flash-1214`. Its weights are published under the MIT license, but they are 510 GB, and no single GPU at Modal holds them. vLLM's recipe asks for two B200 or four H200, about 15 or 20 US dollars an hour. So it was tried at Modal's own hosted endpoint, which is paid per token: 0.25 US dollars per million in, 0.005 cached, and 1.00 out. In the prototype it is `modal:deepseek-ai/DeepSeek-V4.1-Flash-1214`.
+
+**It differs in one way that matters: thoughts have another name, and under the usual one they are ignored without an error.** The records hold everything as they are, and no rule changed. Nothing here refuses a request for missing reasoning.
+
+**Reasoning**
+
+- **A thought comes back as `reasoning_content`, and only goes back as `reasoning_content`. Verified**, 3 runs in each of four cases. A long thought sent as `reasoning`, the name that vLLM uses, gave a prompt of 437 tokens, the same as without it. As `reasoning_content` it gave 609. An app that has the name wrong loses every thought and is told nothing. A new live test compares the two sizes for every model that takes thoughts in plain text.
+- **Earlier reasoning is not required. Verified**: left out, empty, or `null`, with and without tools, in the middle of a turn and after it, 3 of 3 in each of twelve cases. All 36 answers were right.
+- **A conversation begun with another model goes on. Verified**, 15 of 15, after Haiku 5.5, Luna, Helium, Qwen4, and Inkling 2 Mini. The first three have no reasoning that could be sent.
+- **With tools, all earlier reasoning is in the prompt. Without tools, none of it is**, not even in the middle of a turn. **Verified** by the size of the prompt. Samsin always offers tools. An app that stops offering them changes the prompt from the first thought on.
+- **Another model's thought reaches the model, which does not always trust it. Verified**: a code named only in a made-up thought was given in 4 of 8 answers, and in 0 of 8 without the thought. When the question allowed "unknown" as an answer, it was 0 of 6.
+
+**The prompt.** It cannot be seen, but its size is reported. For nine made-up requests it was exactly what DeepSeek's published encoder gives. **Verified.** So nothing is added, such as a date, and the encoder shows the rest (**Likely**): call IDs are not in the prompt, and a text beside a call is.
+
+**Calls**
+
+- **Made-up IDs of 13 characters are taken. Verified** in every request. Results in the wrong order still belonged to their calls, 3 of 3.
+- **A call without its result is refused with a 400, and so is a message by the assistant between the two. Verified**, 3 of 3 each.
+- Two calls at once: 6 of 6. A text and a call in one answer: 6 of 6, and the text was seen again, 6 of 6. String arguments that look like numbers: 33 of 33 unchanged. **Verified.**
+
+**The cache**
+
+- **It is read in blocks of 256 tokens, and often missed. Verified**: 35 of 48 follow-ups read it, and 12 of 15 returns in the prototype's test. The same request sent again at once read nothing, 6 of 6. There are probably several servers behind the address (**Likely**).
+- **Modal's header `Modal-Routing-Affinity-Key` made no difference**: 18 of 24 with it, 17 of 24 without. Samsin does not send it.
+- What is written to the cache is not reported.
+
+**Images** were seen in 6 of 6 answers, and a cut-off answer ends with `length`, 3 of 3. `reasoning_effort` takes `none`, which turns reasoning off, `low`, `medium`, `high`, and `max`.
+
+**In the prototype's tests it passed everything. Verified**, three runs: ten pairs, six pairs with an image, the restart, and the text beside a call. It is a full member of them, but for the cache, which is not checked, as at Hetzner.
+
+**What a hosted endpoint cannot show, compared with a server of ours**
+
+- The prompt itself, and what the model wrote before the server took it apart. A fault like that of `muse_glimmer` could only be seen by its effects.
+- What serves the model. The answer has fields that SGLang uses (**Likely**), and no version is given.
+- That it stays the same. A server, a parser, or the weights can change without notice, and nothing can be pinned.
+- What DeepSeek's own API does, see the next section.
 
 ### Not tried: the providers' own APIs
 
 Nothing was sent to DeepSeek's or Mistral's API, since there is no account at either. What this note says about them is from their documentation, and stays unverified:
 
-- **DeepSeek**: that a request with tools gets a 400 without the earlier `reasoning_content`, and whether an empty one, or a conversation begun at another provider, is taken.
+- **DeepSeek**: that a request with tools gets a 400 without the earlier `reasoning_content`, and whether an empty one, or a conversation begun at another provider, is taken. Modal's endpoint takes all of these, so if DeepSeek refuses them, it is a rule of its API, and not of the model.
 - **Mistral**: that thoughts come as chunks in `content`. Its API description also has an optional `signature` on a thought, "to replay some reasoning blocks across turns", which would be opaque data in the spec's sense. Whether a 13-character ID is taken is unknown.
 
 ## Unknown
 
-- Whether DeepSeek accepts an empty `reasoning_content`, or turns by other providers without one.
+- Whether DeepSeek's own API accepts an empty `reasoning_content`, or turns by other providers without one.
 - Whether hosts rename Kimi K2's IDs.
 - Whether Mistral's API still insists on nine characters.
 - Whether gpt-oss often writes text beside a call. The reordering matters only then.

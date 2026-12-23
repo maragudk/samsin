@@ -11,7 +11,7 @@ import (
 // openHetzner for the Chat Completions API of Hetzner.
 func openHetzner(ctx context.Context, m *Model) error {
 	const base = "https://inference.hetzner.com/v1/"
-	openChat(m, base, chatFormat{})
+	openChat(m, base, chatFormat{reasoning: "reasoning"})
 	m.images = append(m.images, "image/bmp", "image/tiff")
 
 	var res struct{ Data []struct{ ID string } }
@@ -28,14 +28,17 @@ func openHetzner(ctx context.Context, m *Model) error {
 	return fmt.Errorf("hetzner has no model %v. It has %v", m.info.Name, names)
 }
 
-// openModal for the Chat Completions API of a server of our own, at the address.
+// openModal for the Chat Completions API of a server of our own, or of a model that Modal hosts, at the address.
 func openModal(m *Model, address string) error {
-	var format chatFormat
+	format := chatFormat{reasoning: "reasoning"}
 	switch m.info.Name {
+	case "deepseek-ai/DeepSeek-V4.1-Flash-1214":
+		// Modal hosts this one, not with vLLM. It ignores the usual member without an error.
+		format.reasoning = "reasoning_content"
 	case "meta-models/Muse-Glimmer-30B":
 		// Its chat template leaves out the text of a message that has calls.
 		format.textApart = true
-	case "mistralai/Ministral-3-3B-Reasoning-2512":
+	case "mistralai/Ministral-3-14B-Reasoning-2512":
 		format.system = ministral3System
 		m.settings.effort = false
 	}
@@ -46,7 +49,7 @@ func openModal(m *Model, address string) error {
 
 // ministral3System is the content of the system message in SYSTEM_PROMPT.txt, which Mistral publishes with the weights of
 // Ministral 3 Reasoning. The model thinks only if it is told to, and there is no setting for it. The thought is not one the
-// model had, but shows it the form.
+// model had, but shows it the form. UNDECIDED: whether an app sends such a message is not agreed yet, see rule 17 in [llm].
 var ministral3System = arr(
 	obj(member{"type", str("text")}, member{"text", str("# HOW YOU SHOULD THINK AND ANSWER\n\n" +
 		"First draft your thinking process (inner monologue) until you arrive at a response. " +
@@ -60,6 +63,8 @@ var ministral3System = arr(
 
 // chatFormat is what differs between servers that take Chat Completions.
 type chatFormat struct {
+	// reasoning is the member of a message that holds a thought.
+	reasoning string
 	// system is the content of the system message that the model needs in order to think, if it needs one.
 	system raw
 	// textApart puts a text that comes before a call in a message of its own.
@@ -69,7 +74,7 @@ type chatFormat struct {
 func openChat(m *Model, base string, format chatFormat) {
 	m.url = base + "chat/completions"
 	m.authorize = bearer
-	m.build, m.parse = format.build, parseChat
+	m.build, m.parse = format.build, format.parse
 	m.images = []string{"image/jpeg", "image/png", "image/gif", "image/webp"}
 	m.askImages = true
 }
@@ -117,7 +122,7 @@ func (f chatFormat) build(name string, req llm.Request, s settings) (raw, error)
 				if len(calls) > 0 {
 					list = arr(calls...)
 				}
-				messages = append(messages, obj(member{"role", str("assistant")}, member{"reasoning", thought}, member{"content", text}, member{"tool_calls", list}))
+				messages = append(messages, obj(member{"role", str("assistant")}, member{f.reasoning, thought}, member{"content", text}, member{"tool_calls", list}))
 				thought, text, calls = "", "", nil
 			}
 			for _, p := range m.Parts {
@@ -171,7 +176,7 @@ func (f chatFormat) build(name string, req llm.Request, s settings) (raw, error)
 	), nil
 }
 
-func parseChat(body []byte) (answer, error) {
+func (f chatFormat) parse(body []byte) (answer, error) {
 	var res struct {
 		Choices []struct {
 			FinishReason string `json:"finish_reason"`
@@ -208,11 +213,12 @@ func parseChat(body []byte) (answer, error) {
 		return a, fmt.Errorf("the answer ended in a way I do not know, %q", choice.FinishReason)
 	}
 
-	if err := checkMembers(choice.Message, "role", "content", "reasoning", "tool_calls", "refusal"); err != nil {
+	if err := checkMembers(choice.Message, "role", "content", f.reasoning, "tool_calls", "refusal"); err != nil {
 		return a, err
 	}
 	var message struct {
 		Content, Reasoning, Refusal string
+		ReasoningContent            string `json:"reasoning_content"`
 		Calls                       []struct {
 			Type     string
 			Function struct{ Name, Arguments string }
@@ -221,8 +227,9 @@ func parseChat(body []byte) (answer, error) {
 	if err := json.Unmarshal(choice.Message, &message); err != nil {
 		return a, fmt.Errorf("error reading the answer: %w", err)
 	}
-	if message.Reasoning != "" {
-		a.pieces = append(a.pieces, llm.Piece{Kind: llm.Thought, Clear: &llm.Content{Text: message.Reasoning}})
+	// Only one of the two can be there, by the check above.
+	if thought := message.Reasoning + message.ReasoningContent; thought != "" {
+		a.pieces = append(a.pieces, llm.Piece{Kind: llm.Thought, Clear: &llm.Content{Text: thought}})
 	}
 	for _, text := range []string{message.Content, message.Refusal} {
 		if text != "" {

@@ -1,8 +1,10 @@
-# Servers of our own at Modal
+# Models at Modal
 
 Five open-weight models, each served by vLLM on a GPU that we rent from [Modal](https://modal.com) by the second. The experiments in [../caching](../caching) send their requests to the first three. Their findings are in [docs/research/prompt-caching-experiments-2026-12-22.md](../../docs/research/prompt-caching-experiments-2026-12-22.md). What was tried on Muse Glimmer 1.0 and Ministral 3 is in [docs/research/open-weight-model-shapes-2026-12-23.md](../../docs/research/open-weight-model-shapes-2026-12-23.md).
 
 A running server costs real money, 2.10 to 2.80 US dollars an hour. It stops by itself after its last request came in: about two minutes after for the two Gemma servers, and about ten for Inkling 2 Mini, Muse Glimmer 1.0, and Ministral 3.
+
+Modal also hosts a sixth model for us, DeepSeek V4.1 Flash 1214, on servers that are not ours. It is paid per token, and has [a section of its own](#deepseek-hosted-by-modal). Everything else here is about our own servers.
 
 ## What is here
 
@@ -12,7 +14,7 @@ A running server costs real money, 2.10 to 2.80 US dollars an hour. It stops by 
 | `gemma4_26b.py` | `samsin-gemma4-26b` | `google/gemma-4-26B-A4B-it` | A100, 80 GB | 2.69 |
 | `inkling2_mini.py` | `samsin-inkling2-mini` | `thinkingmachines/Inkling-2-Mini` | L40S, 48 GB | 1.99 |
 | `glimmer1.py` | `samsin-glimmer1` | `meta-models/Muse-Glimmer-30B` | A100, 80 GB | 2.69 |
-| `mistral_ministral3.py` | `samsin-mistral-ministral3` | `mistralai/Ministral-3-3B-Reasoning-2512` | L40S, 48 GB | 1.99 |
+| `mistral_ministral3.py` | `samsin-mistral-ministral3` | `mistralai/Ministral-3-14B-Reasoning-2512` | L40S, 48 GB | 1.99 |
 
 Each file is a Modal app of its own, with a volume of the same name for the weights and for what vLLM compiles. All five use the image of vLLM 0.35.0, pinned by its digest, on one GPU. Each file pins the revision of its model. The weights of Gemma 4 26B A4B are 52 GB and those of Muse Glimmer 1.0 are 60 GB, more than an L40S holds, so they run on an A100 with 80 GB. The image for Gemma 4 12B also has the packages that vLLM needs to take sound; the other models take none.
 
@@ -71,6 +73,7 @@ MODAL_GEMMA4_26B_URL=https://<address that deploy printed>
 MODAL_INKLING2_MINI_URL=https://<address that deploy printed>
 MODAL_GLIMMER1_URL=https://<address that deploy printed>
 MODAL_MINISTRAL3_URL=https://<address that deploy printed>
+MODAL_DEEPSEEK_FLASH_1214_URL=https://<service_url of the endpoint>
 ```
 
 An address is given without the path.
@@ -105,6 +108,17 @@ The L40S costs 1.99 US dollars an hour, and about 2.10 with the processor and th
 modal billing report --for today -r h --show-resources
 ```
 
+## DeepSeek, hosted by Modal
+
+DeepSeek V4.1 Flash 1214 is 510 GB, too large for a single GPU. Modal's hosted endpoint, `samsin-deepseek-flash-1214`, has it for 0.25 US dollars per million tokens in, 0.005 cached, and 1.00 out. There is nothing to deploy, start, or keep warm, and it costs nothing when it is not used. Modal says that the credits in a plan do not pay for it.
+
+```sh
+modal endpoint create --shared --name samsin-deepseek-flash-1214 --model deepseek-ai/DeepSeek-V4.1-Flash-1214
+modal endpoint info samsin-deepseek-flash-1214 --json
+```
+
+The second command shows its address, `service_url`. It takes the same proxy token as our servers. To remove it: `modal endpoint stop samsin-deepseek-flash-1214`.
+
 ## Logs
 
 ```sh
@@ -123,9 +137,10 @@ The experiments' results hold for what is pinned. A new model revision, a new im
 
 ## How to remove everything
 
-Stop the apps, delete the volumes, and delete the token:
+Stop the endpoint and the apps, delete the volumes, and delete the token:
 
 ```sh
+modal endpoint stop samsin-deepseek-flash-1214
 modal app stop samsin-gemma4
 modal app stop samsin-gemma4-26b
 modal app stop samsin-inkling2-mini
@@ -140,4 +155,4 @@ modal workspace proxy-tokens list
 modal workspace proxy-tokens delete <token ID of samsin-experiments>
 ```
 
-Then remove the six lines from `.env`.
+Then remove the seven lines from `.env`.
