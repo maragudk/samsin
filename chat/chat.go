@@ -1,0 +1,550 @@
+// Package chat holds a conversation with an assistant in the terminal. All it keeps is in the assistant's Space.
+package chat
+
+import (
+	"bufio"
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"maragu.dev/samsin/llm"
+	"maragu.dev/samsin/space"
+	"maragu.dev/samsin/tool"
+)
+
+type Options struct {
+	Account *space.Account
+	// Models to choose from. There is at least one.
+	Models []llm.Model
+	Tools  []tool.Tool
+
+	// Assistant to talk to, by name. It is made if there is none. If empty, it is the only one there is, or asked for.
+	Assistant string
+	// Person is the name for a new persona. If empty, it is asked for.
+	Person string
+	// Model to start with, by name. If empty, it is the one that gave the last answer in the conversation, or else the
+	// first.
+	Model string
+
+	In  io.Reader
+	Out io.Writer
+}
+
+type terminal struct {
+	Options
+	in *bufio.Reader
+
+	space        *space.Space
+	conversation *space.Conversation
+	model        llm.Model
+	listed       []space.Summary // As last shown to the person.
+}
+
+// Run until the person leaves, or In ends.
+func Run(ctx context.Context, opts Options) error {
+	t := &terminal{Options: opts, in: bufio.NewReader(opts.In), model: opts.Models[0]}
+
+	if err := t.openSpace(ctx); err != nil {
+		return err
+	}
+	if err := t.openLatest(ctx); err != nil {
+		return err
+	}
+	if opts.Model != "" {
+		if err := t.switchModel(opts.Model); err != nil {
+			return err
+		}
+	}
+
+	t.printf("account       %v, %v\n", t.Account.Handle, t.Account.DID)
+	t.printf("Space         %v\n", t.space.Address)
+	t.printf("assistant     %v\n", t.space.AssistantName)
+	t.printf("you           %v\n", t.space.PersonName)
+	t.printConversation()
+	t.printModel()
+	t.printf("\nType a message, or /help.\n")
+
+	for {
+		t.printf("\n> ")
+		line, err := t.readLine()
+		if errors.Is(err, io.EOF) {
+			t.printf("\n")
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		quit, err := t.do(ctx, line)
+		if err != nil {
+			t.printf("error: %v\n", err)
+		}
+		if quit {
+			return nil
+		}
+	}
+}
+
+const help = `Type a message to send it. A line that starts with / is a command:
+
+/file <path> [message]   send a file, such as an image, and a message with it
+/again                   ask for an answer when there is none, for example after an error
+/save <path>             save the last file from the assistant
+/model [name]            list the models, or go on with another one
+/new [title]             start another conversation
+/list                    list the conversations
+/open <number or key>    go on with another conversation
+/raw                     show the records of this conversation
+/quit                    leave
+`
+
+// do what the line says, and report whether the person wants to leave.
+func (t *terminal) do(ctx context.Context, line string) (bool, error) {
+	if !strings.HasPrefix(line, "/") {
+		return false, t.exchange().say(ctx, llm.Content{Text: line})
+	}
+
+	command, args, _ := strings.Cut(line, " ")
+	args = strings.TrimSpace(args)
+	switch command {
+	case "/file":
+		path, message := splitPath(args)
+		if path == "" {
+			return false, errors.New("which file? For example: /file photo.jpg What is this?")
+		}
+		file, err := readFile(path)
+		if err != nil {
+			return false, err
+		}
+		contents := []llm.Content{{File: &file}}
+		if message != "" {
+			contents = append(contents, llm.Content{Text: message})
+		}
+		return false, t.exchange().say(ctx, contents...)
+
+	case "/again":
+		parts := t.conversation.Parts()
+		if n := len(parts); n == 0 || !parts[n-1].ByPerson && parts[n-1].Kind != llm.ToolCall && parts[n-1].Kind != llm.ToolResult {
+			return false, errors.New("there is nothing to answer")
+		}
+		return false, t.exchange().answer(ctx)
+
+	case "/save":
+		return false, t.save(args)
+
+	case "/model":
+		if args == "" {
+			for _, m := range t.Models {
+				mark := " "
+				if m == t.model {
+					mark = "*"
+				}
+				t.printf("%v %v\n", mark, describe(m.Info()))
+			}
+			return false, nil
+		}
+		if err := t.switchModel(args); err != nil {
+			return false, err
+		}
+		t.printModel()
+		return false, nil
+
+	case "/new":
+		c, err := t.space.StartConversation(ctx, args)
+		if err != nil {
+			return false, err
+		}
+		t.conversation = c
+		t.printConversation()
+		return false, nil
+
+	case "/list":
+		var err error
+		if t.listed, err = t.space.Conversations(ctx); err != nil {
+			return false, err
+		}
+		for i, s := range t.listed {
+			mark := " "
+			if s.Key == t.conversation.Key {
+				mark = "*"
+			}
+			t.printf("%v %3v  %v  %4v parts  %v\n", mark, i+1, s.Key, s.Parts, clean(shorten(oneLine(titleOf(s)), 60)))
+		}
+		return false, nil
+
+	case "/open":
+		key := args
+		if i, err := strconv.Atoi(args); err == nil && i >= 1 && i <= len(t.listed) {
+			key = t.listed[i-1].Key
+		}
+		if key == "" {
+			return false, errors.New("which conversation? /list shows them")
+		}
+		if err := t.open(ctx, key); err != nil {
+			return false, err
+		}
+		t.printConversation()
+		t.printModel()
+		return false, nil
+
+	case "/raw":
+		records, err := t.conversation.Records(ctx)
+		if err != nil {
+			return false, err
+		}
+		b, err := json.Marshal(records, jsontext.WithIndent("  "))
+		if err != nil {
+			return false, fmt.Errorf("error encoding records: %w", err)
+		}
+		t.printf("%s\n", b)
+		return false, nil
+
+	case "/help":
+		t.printf("%v", help)
+		return false, nil
+
+	case "/quit":
+		return true, nil
+	}
+	return false, fmt.Errorf("there is no command %v. /help lists them", command)
+}
+
+func (t *terminal) exchange() *exchange {
+	return &exchange{
+		conversation: t.conversation,
+		model:        t.model,
+		tools:        t.Tools,
+		show:         t.show,
+		note:         func(s string) { t.printf("(%v)\n", s) },
+	}
+}
+
+// openSpace of the assistant, after making what is missing.
+func (t *terminal) openSpace(ctx context.Context) error {
+	spaces, err := t.Account.Spaces(ctx)
+	if err != nil {
+		return err
+	}
+
+	// A Space without an assistant was left by a first use that did not get far.
+	var unfinished *space.Space
+	var assistants []*space.Space
+	for _, s := range spaces {
+		if s.AssistantName == "" {
+			unfinished = s
+			continue
+		}
+		assistants = append(assistants, s)
+	}
+
+	name := t.Assistant
+	switch {
+	case name == "" && len(assistants) == 1:
+		t.space = assistants[0]
+	case name == "" && len(assistants) == 0:
+		if name, err = t.ask("What is your assistant called? "); err != nil {
+			return err
+		}
+	case name == "":
+		t.printf("Your assistants:\n")
+		for _, s := range assistants {
+			t.printf("  %v\n", clean(s.AssistantName))
+		}
+		if name, err = t.ask("Who do you want to talk to? A new name makes a new assistant. "); err != nil {
+			return err
+		}
+	}
+
+	if t.space == nil {
+		var named []*space.Space
+		for _, s := range assistants {
+			if s.AssistantName == name {
+				named = append(named, s)
+			}
+		}
+		switch len(named) {
+		case 0:
+			if t.space = unfinished; t.space == nil {
+				if t.space, err = t.Account.CreateSpace(ctx); err != nil {
+					return err
+				}
+			}
+			if err := t.space.CreateAssistant(ctx, name); err != nil {
+				return err
+			}
+		case 1:
+			t.space = named[0]
+		default:
+			return fmt.Errorf("there are %v assistants named %v, and I cannot tell which one you mean", len(named), name)
+		}
+	}
+
+	if t.space.PersonName == "" {
+		name := t.Person
+		if name == "" {
+			if name, err = t.ask(fmt.Sprintf("What should %v call you? ", clean(t.space.AssistantName))); err != nil {
+				return err
+			}
+		}
+		if err := t.space.CreatePersona(ctx, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// openLatest conversation, or start the first.
+func (t *terminal) openLatest(ctx context.Context) error {
+	conversations, err := t.space.Conversations(ctx)
+	if err != nil {
+		return err
+	}
+	if len(conversations) > 0 {
+		return t.open(ctx, conversations[0].Key)
+	}
+	t.conversation, err = t.space.StartConversation(ctx, "")
+	return err
+}
+
+// open a conversation, and go on with the model that gave its last answer.
+func (t *terminal) open(ctx context.Context, key string) error {
+	c, err := t.space.OpenConversation(ctx, key)
+	if err != nil {
+		return err
+	}
+	t.conversation = c
+
+	parts := c.Parts()
+	const shown = 10
+	if len(parts) > shown {
+		t.printf("(%v earlier parts)\n", len(parts)-shown)
+	}
+	for _, p := range parts[max(0, len(parts)-shown):] {
+		t.show(p)
+	}
+	if len(parts) > 0 {
+		t.printf("\n")
+	}
+	if c.Ends > 1 {
+		t.printf("(This conversation has %v branches. Going on from the end of the one written to last.)\n", c.Ends)
+	}
+	for _, p := range parts {
+		switch p.Kind {
+		case llm.Message, llm.Thought, llm.ToolCall, llm.ToolResult:
+		default:
+			t.printf("(The part %v is of a kind I do not know, %v. No model is sent it.)\n", p.Key, clean(string(p.Kind)))
+		}
+	}
+
+	for _, p := range slices.Backward(parts) {
+		if p.ByPerson {
+			continue
+		}
+		for _, m := range t.Models {
+			if m.Info().Name == p.Model.Name && m.Info().Provider == p.Model.Provider {
+				t.model = m
+				return nil
+			}
+		}
+		t.printf("(The last answer was by %v, which I cannot reach.)\n", describe(p.Model))
+		return nil
+	}
+	return nil
+}
+
+func (t *terminal) switchModel(name string) error {
+	for _, m := range t.Models {
+		if m.Info().Name != name {
+			continue
+		}
+		if mimeType := llm.Untakable(m, t.conversation.Parts()); mimeType != "" {
+			return fmt.Errorf("%v cannot go on with this conversation, since it cannot take a file of type %v", name, mimeType)
+		}
+		t.model = m
+		return nil
+	}
+	return fmt.Errorf("there is no model %v. /model lists them", name)
+}
+
+// save the last file from the assistant.
+func (t *terminal) save(path string) error {
+	if path == "" {
+		return errors.New("where to? For example: /save drawing.png")
+	}
+	path, _ = splitPath(path)
+	for _, p := range slices.Backward(t.conversation.Parts()) {
+		if p.ByPerson || p.Clear == nil || p.Clear.File == nil {
+			continue
+		}
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return fmt.Errorf("error saving: %w", err)
+		}
+		_, err = f.Write(p.Clear.File.Data)
+		if err := errors.Join(err, f.Close()); err != nil {
+			return fmt.Errorf("error saving: %w", err)
+		}
+		t.printf("Saved %v bytes of %v to %v\n", len(p.Clear.File.Data), clean(p.Clear.File.MIMEType), path)
+		return nil
+	}
+	return errors.New("the assistant has not sent a file")
+}
+
+func (t *terminal) ask(question string) (string, error) {
+	for {
+		t.printf("%v", question)
+		line, err := t.readLine()
+		if err != nil {
+			return "", fmt.Errorf("error reading an answer: %w", err)
+		}
+		if name := strings.TrimSpace(line); name != "" {
+			return name, nil
+		}
+	}
+}
+
+// readLine without the line break. The last line need not have one.
+func (t *terminal) readLine() (string, error) {
+	line, err := t.in.ReadString('\n')
+	if errors.Is(err, io.EOF) && line != "" {
+		err = nil
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"), err
+}
+
+// readFile at the path, with its MIME type by its name, or else by its first bytes.
+func readFile(path string) (llm.File, error) {
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return llm.File{}, fmt.Errorf("error reading the file: %w", err)
+		}
+		path = filepath.Join(home, rest)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return llm.File{}, fmt.Errorf("error reading the file: %w", err)
+	}
+	mimeType := mime.TypeByExtension(filepath.Ext(path))
+	if mimeType == "" {
+		mimeType = http.DetectContentType(data)
+	}
+	mimeType, _, err = mime.ParseMediaType(mimeType)
+	if err != nil {
+		return llm.File{}, fmt.Errorf("error reading the type of the file: %w", err)
+	}
+	return llm.File{MIMEType: mimeType, Data: data}, nil
+}
+
+// splitPath from what follows it. A path with spaces is in quotes, or has a backslash before each space.
+func splitPath(s string) (string, string) {
+	if s != "" && (s[0] == '"' || s[0] == '\'') {
+		if path, rest, ok := strings.Cut(s[1:], s[:1]); ok {
+			return path, strings.TrimSpace(rest)
+		}
+	}
+	var path strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '\\' && i+1 < len(s):
+			i++
+			path.WriteByte(s[i])
+		case s[i] == ' ':
+			return path.String(), strings.TrimSpace(s[i:])
+		default:
+			path.WriteByte(s[i])
+		}
+	}
+	return path.String(), ""
+}
+
+// show a part of the conversation.
+func (t *terminal) show(p llm.Part) {
+	var text string
+	switch {
+	case p.Clear == nil:
+		text = fmt.Sprintf("[%v bytes that only %v can read]", len(p.Opaque), p.Model.Provider)
+	case p.Clear.File != nil:
+		text = fmt.Sprintf("[a file of type %v, %v bytes]", p.Clear.File.MIMEType, len(p.Clear.File.Data))
+	default:
+		text = p.Clear.Text
+	}
+
+	switch {
+	case p.ByPerson:
+		t.printf("%v: %v\n", clean(t.space.PersonName), clean(text))
+	case p.Kind == llm.Message:
+		t.printf("%v: %v\n", clean(t.space.AssistantName), clean(text))
+	case p.Kind == llm.Thought:
+		t.printf("  thought: %v\n", clean(text))
+	case p.Kind == llm.ToolCall:
+		t.printf("  tool call: %v %v\n", clean(p.Tool), clean(shorten(oneLine(text), 300)))
+	case p.Kind == llm.ToolResult && p.Failed:
+		t.printf("  tool failed: %v: %v\n", clean(p.Tool), clean(shorten(oneLine(text), 300)))
+	case p.Kind == llm.ToolResult:
+		t.printf("  tool result: %v: %v\n", clean(p.Tool), clean(shorten(oneLine(text), 300)))
+	}
+}
+
+func (t *terminal) printConversation() {
+	t.printf("conversation  %v, %v parts", t.conversation.Key, len(t.conversation.Parts()))
+	if t.conversation.Title != "" {
+		t.printf(", %v", clean(t.conversation.Title))
+	}
+	t.printf("\n")
+}
+
+func (t *terminal) printModel() {
+	t.printf("model         %v\n", describe(t.model.Info()))
+}
+
+func (t *terminal) printf(format string, args ...any) {
+	// There is nowhere to report that the terminal cannot be written to.
+	_, _ = fmt.Fprintf(t.Out, format, args...)
+}
+
+func describe(info llm.Info) string {
+	return clean(fmt.Sprintf("%v, from %v", info.Name, info.Provider))
+}
+
+func titleOf(s space.Summary) string {
+	if s.Title != "" {
+		return s.Title
+	}
+	return s.Start
+}
+
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func shorten(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return fmt.Sprintf("%v… (%v bytes in all)", string(runes[:maxRunes]), len(s))
+}
+
+// clean text of what could control the terminal, such as escape sequences.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return unicode.ReplacementChar
+		}
+		return r
+	}, s)
+}
