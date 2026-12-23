@@ -11,7 +11,8 @@
 // A model is named as provider:name, such as anthropic:claude-haiku-5-5, with any name that the provider knows. The keys
 // are given in the environment:
 //
-//	ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_API_KEY, HETZNER_API_KEY
+//	ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_API_KEY
+//	DEEPSEEK_API_KEY, MISTRAL_API_KEY, HETZNER_API_KEY
 //	MODAL_SAMSIN_TOKEN  the token for our own servers at Modal
 //	MODAL_<MODEL>_URL   the address of each of them
 //
@@ -48,7 +49,7 @@ func run(ctx context.Context) error {
 	password := flag.String("password", "", "password of the account. Default: $SAMSIN_PASSWORD, which other users of the machine cannot see")
 	assistant := flag.String("assistant", "", "name of the assistant to talk to, which is made if there is none. Default: the only one, or asked for")
 	person := flag.String("person", "", "what a new assistant calls you. Default: asked for")
-	model := flag.String("model", "", "model to start with, as provider:name, from anthropic, openai, google, hetzner, or modal. Default: the one that answered last, or a scripted stand-in")
+	model := flag.String("model", "", "model to start with, as provider:name, from anthropic, openai, google, deepseek, mistral, hetzner, or modal. Default: the one that answered last, or a scripted stand-in")
 	script := flag.String("script", "", "file with a script for the stand-in models. Default: one for trying things out")
 	modelLog := flag.String("model-log", "", "file to add each request for an answer to, exactly as sent to the model, one after another. It is never read")
 	debug := flag.Bool("debug", false, "log each request to the PDS, what the stand-ins are sent, and how many tokens each request to another model took. Never credentials")
