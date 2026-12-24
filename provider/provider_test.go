@@ -339,7 +339,7 @@ func TestModel_Answer(t *testing.T) {
 		w = &wire{responses: []response{{status: http.StatusOK, broken: errors.New("gemma4.example hung up on key-of-modal")}}}
 		is.Equal(t, "error reading the answer of modal: [address] hung up on [key]", ask(t, open(t, w, model)).Error())
 
-		err = ask(t, open(t, &wire{responses: []response{{status: http.StatusNotFound, body: "nothing at gemma4.example"}}}, model))
+		err = ask(t, open(t, &wire{responses: []response{{status: http.StatusNotFound, body: "nothing at Gemma4.example"}}}, model))
 		is.Equal(t, "the provider answered with status 404: nothing at [address]", err.Error())
 	})
 

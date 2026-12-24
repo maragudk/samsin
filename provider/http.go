@@ -128,10 +128,10 @@ func (m *Model) clean(err error) error {
 
 // hideHost of a server at Modal.
 func (m *Model) hideHost(s string) string {
-	if m.hiddenHost == "" {
+	if m.hiddenHost == nil {
 		return s
 	}
-	return strings.ReplaceAll(s, m.hiddenHost, "[address]")
+	return m.hiddenHost.ReplaceAllString(s, "[address]")
 }
 
 // redact the key, and each of its parts, since a token for Modal is an ID and a secret with a dot between.

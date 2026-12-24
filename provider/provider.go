@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -99,7 +100,12 @@ func Open(ctx context.Context, opts Options) (*Model, error) {
 			return nil, err
 		}
 		open = func(_ context.Context, m *Model) error {
-			m.hiddenHost, _, _ = strings.Cut(strings.TrimPrefix(address, "https://"), ":")
+			u, err := url.Parse(address)
+			if err != nil {
+				return err
+			}
+			// The name can come back in another case.
+			m.hiddenHost = regexp.MustCompile("(?i)" + regexp.QuoteMeta(u.Hostname()))
 			return openModal(m, address)
 		}
 	default:
@@ -169,7 +175,7 @@ func modalAddress(environ []string, model string) (string, error) {
 	if u, err := url.Parse(address); err != nil || u.Host == "" || address != "https://"+u.Host {
 		return "", fmt.Errorf("MODAL_%v_URL is not just https:// and a host", best)
 	}
-	return strings.ToLower(address), nil
+	return address, nil
 }
 
 // settings that not every model takes.
@@ -205,7 +211,7 @@ type Model struct {
 	// starts is set if the server may have to start first, and answers 503 until it has.
 	starts bool
 	// hiddenHost is the name of the host of a server at Modal, without its port. It is left out of errors.
-	hiddenHost string
+	hiddenHost *regexp.Regexp
 
 	mu       sync.Mutex
 	settings settings
