@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -59,6 +60,12 @@ func openModal(m *Model, address string) error {
 		)
 		format.callsLast = true
 		m.settings.effort = false
+		// It sometimes begins a tool call by mistake, and then thinks in the place of the tool's name until the limit. This
+		// makes the server allow only a call of a tool on offer. The prompt is the same with and without it.
+		format.strict = true
+		// It can also think in circles. The server writes at least 18 tokens a second, so this many within the client's
+		// timeout. The answer is then cut off, which is a reason to ask again, and a timeout is not.
+		format.maxOutput = 10_000
 	}
 	openChat(m, address+"/v1/", format)
 	return nil
@@ -74,6 +81,10 @@ type chatFormat struct {
 	textApart bool
 	// callsLast puts what comes after a call before it, since the provider refuses it between the call and its result.
 	callsLast bool
+	// strict asks the server to let the model write only calls that fit the tools on offer.
+	strict bool
+	// maxOutput is the most tokens in an answer, or zero for the usual [maxOutput].
+	maxOutput int
 }
 
 func openChat(m *Model, base string, format chatFormat) {
@@ -163,16 +174,19 @@ func (f chatFormat) build(name string, req llm.Request, s settings) (raw, error)
 		}
 	}
 
-	var tools, limit, effort raw
+	var tools, limit, effort, strict raw
+	if f.strict {
+		strict = "true"
+	}
 	if len(req.Tools) > 0 {
 		var list []raw
 		for _, t := range req.Tools {
-			list = append(list, obj(member{"type", str("function")}, member{"function", obj(member{"name", str(t.Name)}, member{"description", optional(t.Description)}, member{"parameters", raw(t.Schema)})}))
+			list = append(list, obj(member{"type", str("function")}, member{"function", obj(member{"name", str(t.Name)}, member{"description", optional(t.Description)}, member{"parameters", raw(t.Schema)}, member{"strict", strict})}))
 		}
 		tools = arr(list...)
 	}
 	if s.limit {
-		limit = num(maxOutput)
+		limit = num(cmp.Or(f.maxOutput, maxOutput))
 	}
 	if s.effort {
 		// Not every one of these models knows a medium effort.

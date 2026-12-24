@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -50,6 +51,7 @@ func ok(body string) response { return response{status: http.StatusOK, body: bod
 // wire stands in for the network. It gives each response once, and keeps the requests.
 type wire struct {
 	lookUp    string
+	failure   error // If set, no request gets through.
 	hosts     []string
 	responses []response
 	requests  []*http.Request
@@ -58,6 +60,9 @@ type wire struct {
 
 func (w *wire) RoundTrip(req *http.Request) (*http.Response, error) {
 	w.hosts = append(w.hosts, req.URL.Host)
+	if w.failure != nil {
+		return nil, w.failure
+	}
 	res := ok(w.lookUp)
 	if req.Method == http.MethodPost {
 		b, err := io.ReadAll(req.Body)
@@ -307,6 +312,17 @@ func TestModel_Answer(t *testing.T) {
 			Environ: []string{"MODAL_SAMSIN_TOKEN=wk-kettle12.ws-secret34", "MODAL_TEA_POT_URL=https://pot.example"}})
 		is.NotError(t, err)
 		is.Equal(t, "the provider answered with status 400: No [key] and no [key]", ask(t, m).Error())
+	})
+
+	t.Run("never repeats the address of a server at Modal", func(t *testing.T) {
+		const model = "modal:google/gemma-4-12B-it"
+		w := &wire{failure: &net.DNSError{Err: "no such host", Name: "gemma4.example"}}
+		err := ask(t, open(t, w, model))
+		is.Equal(t, `error reaching modal: Post "https://[address]/v1/chat/completions": lookup [address]: no such host`, err.Error())
+		is.Error(t, w.failure, err)
+
+		err = ask(t, open(t, &wire{responses: []response{{status: http.StatusNotFound, body: "nothing at gemma4.example"}}}, model))
+		is.Equal(t, "the provider answered with status 404: nothing at [address]", err.Error())
 	})
 
 	t.Run("keeps nothing of an answer that has the key in it", func(t *testing.T) {

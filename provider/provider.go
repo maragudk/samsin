@@ -98,7 +98,10 @@ func Open(ctx context.Context, opts Options) (*Model, error) {
 		if err != nil {
 			return nil, err
 		}
-		open = func(_ context.Context, m *Model) error { return openModal(m, address) }
+		open = func(_ context.Context, m *Model) error {
+			m.hiddenHost = strings.TrimPrefix(address, "https://")
+			return openModal(m, address)
+		}
 	default:
 		return nil, fmt.Errorf("there is no provider %q. There are %v", opts.Provider, strings.Join(Names(), ", "))
 	}
@@ -201,6 +204,8 @@ type Model struct {
 	askImages bool
 	// starts is set if the server may have to start first, and answers 503 until it has.
 	starts bool
+	// hiddenHost is the host of a server at Modal, which is left out of errors since it is nobody else's business.
+	hiddenHost string
 
 	mu       sync.Mutex
 	settings settings

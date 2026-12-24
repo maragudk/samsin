@@ -128,6 +128,33 @@ func TestChat(t *testing.T) {
 		}
 	})
 
+	t.Run("has the server hold Ministral 3 to the tools on offer, since it can otherwise think in place of a tool's name without end", func(t *testing.T) {
+		for name, want := range map[string]string{
+			"modal:mistralai/Ministral-3-14B-Reasoning-2512": `"parameters":{"type":"object"},"strict":true}}],`,
+			"modal:google/gemma-4-12B-it":                    `"parameters":{"type":"object"}}}],`,
+		} {
+			w := &wire{responses: []response{ok(chatHello)}}
+			m := open(t, w, name)
+			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), history(), tools))
+			is.NotError(t, err)
+			is.True(t, strings.Contains(w.bodies[0], want), w.bodies[0])
+			is.Equal(t, strings.Count(want, "strict")*len(tools), strings.Count(w.bodies[0], `"strict":true`))
+		}
+	})
+
+	t.Run("lets Ministral 3 write no more than its server can in the time that the client waits", func(t *testing.T) {
+		for name, want := range map[string]string{
+			"modal:mistralai/Ministral-3-14B-Reasoning-2512": `"max_tokens":10000,`,
+			"modal:google/gemma-4-12B-it":                    `"max_tokens":16000,`,
+		} {
+			w := &wire{responses: []response{ok(chatHello)}}
+			m := open(t, w, name)
+			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), history(), nil))
+			is.NotError(t, err)
+			is.True(t, strings.Contains(w.bodies[0], want), w.bodies[0])
+		}
+	})
+
 	t.Run("gives the pieces of an answer, byte for byte", func(t *testing.T) {
 		pieces, err := answers(t, kettle, `{"choices":[{"finish_reason":"tool_calls","message":{
 			"role":"assistant","refusal":null,"annotations":[],"reasoning":" Hm.\n","content":" \u00e9\n",

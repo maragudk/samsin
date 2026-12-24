@@ -74,7 +74,7 @@ func (m *Model) do(ctx context.Context, method, url string, body []byte) ([]byte
 	m.authorize(req.Header, m.key)
 	res, err := m.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("error reaching %v: %w", m.info.Provider, err)
+		return nil, fmt.Errorf("error reaching %v: %w", m.info.Provider, &reachError{message: m.hideHost(err.Error()), err: err})
 	}
 	defer func() { _ = res.Body.Close() }()
 	b, err := io.ReadAll(res.Body)
@@ -104,11 +104,29 @@ func (m *Model) do(ctx context.Context, method, url string, body []byte) ([]byte
 	if json.Unmarshal(b, &failure) == nil && failure.Error.Message != "" {
 		message = failure.Error.Message
 	}
-	message = strings.Join(strings.Fields(m.redact(message)), " ")
+	message = strings.Join(strings.Fields(m.hideHost(m.redact(message))), " ")
 	if runes := []rune(message); len(runes) > 500 {
 		message = string(runes[:500]) + "…"
 	}
 	return nil, &apiError{status: res.StatusCode, message: message}
+}
+
+// reachError is why a provider was not reached, with a message that can be shown.
+type reachError struct {
+	message string
+	err     error
+}
+
+func (e *reachError) Error() string { return e.message }
+
+func (e *reachError) Unwrap() error { return e.err }
+
+// hideHost of a server at Modal.
+func (m *Model) hideHost(s string) string {
+	if m.hiddenHost == "" {
+		return s
+	}
+	return strings.ReplaceAll(s, m.hiddenHost, "[address]")
 }
 
 // redact the key, and each of its parts, since a token for Modal is an ID and a secret with a dot between.
