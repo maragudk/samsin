@@ -90,10 +90,6 @@ func sayOK(model string) error {
 	_, err = m.Answer(context.Background(), llm.Request{Messages: []llm.ConversationMessage{
 		{Role: llm.RolePerson, Parts: []llm.Part{{Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Say ok."}}}},
 	}})
-	if errors.Is(err, llm.ErrCutOff) {
-		// The server has started, which is all that this is for.
-		return nil
-	}
 	return err
 }
 
@@ -228,8 +224,8 @@ func jsonString(t *testing.T, s string) string {
 }
 
 // checkRequest that was sent to the model when the chain was as given: the IDs in it are the record keys of the calls, on
-// each call and each result, in the order of the chain. It has all the opaque data of the model's own provider, and none
-// of another's.
+// each call and each result, in the order of the chain. Each result has its text beside the ID, and each text by the
+// person is there. It has all the opaque data of the model's own provider, and none of another's.
 func checkRequest(t *testing.T, a pdstest.Account, space string, records map[string]record, chain []record, model, request string) {
 	t.Helper()
 	providerName, _, _ := strings.Cut(model, ":")
@@ -239,7 +235,15 @@ func checkRequest(t *testing.T, a pdstest.Account, space string, records map[str
 			keys = append(keys, r.RKey)
 		}
 		if r.Kind.Call != nil {
-			keys = append(keys, r.Kind.Call.URI[strings.LastIndex(r.Kind.Call.URI, "/")+1:])
+			key := r.Kind.Call.URI[strings.LastIndex(r.Kind.Call.URI, "/")+1:]
+			keys = append(keys, key)
+			// The call comes first, so the last place with the ID is the result. Google has the tool's name in between.
+			result := request[strings.LastIndex(request, `"`+key+`"`)+1:]
+			beforeText := regexp.MustCompile(`^\w+",(?:"name":"[^"]*","response":\{)?"\w+":`).FindString(result)
+			is.True(t, beforeText != "" && strings.HasPrefix(result[len(beforeText):], jsonString(t, stored(t, a, space, r.ClearContent))), "the result of a call was not sent as it is")
+		}
+		if records[r.Model.URI].Provider == "human" && r.ClearContent != nil && r.ClearContent.Text != "" {
+			is.True(t, strings.Contains(request, jsonString(t, r.ClearContent.Text)), "a text by the person was not sent as it is")
 		}
 		opaque := stored(t, a, space, r.OpaqueContent)
 		if opaque == "" {
@@ -341,32 +345,32 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 					" Give me three lines: the name of my boat, exactly what the calculator returned, and the boat that is second from the left.")
 				_, records, whole := readRecords(t, a)
 				checkLexicons(t, records)
+				// This also checks that the second model was sent the product as the result, the name of the boat, and the question.
+				// Its answer alone does not show that, since a model can work out the product if it thinks for long.
 				checkRequest(t, a, space, records, whole[:len(half)+1], second, between.requests[0])
-				is.True(t, strings.Contains(between.requests[0], `"`+product+`"`), "the result was not sent to the second model")
-				is.True(t, strings.Contains(between.requests[0], "My boat is called Tern."), "the name of the boat was not sent to the second model")
-				if count(whole[len(half):], "#toolCall") > 0 {
+				usedTool := count(whole[len(half):], "#toolCall") > 0
+				secondThoughts, _ := thoughts(whole[len(half):])
+				// Where thoughts are plain text, one that was lost shows in the number of tokens. A token is a byte at least.
+				if name, _, _ := strings.Cut(second, ":"); (name == "hetzner" || name == "modal") && secondThoughts == 0 && !usedTool {
+					text := stored(t, a, space, whole[len(whole)-1].ClearContent)
+					is.True(t, between.usages[len(between.usages)-1].output <= len(text)+20, "the second model wrote more than is stored")
+				}
+				if usedTool {
 					return "the second model used a tool"
 				}
-				// That both were sent is checked above. A model that is not sent the product can work it out if it thinks for long.
-				if said := lastWords(t, whole); !strings.Contains(said, product) || !strings.Contains(said, "Tern") {
+				said := lastWords(t, whole)
+				if !strings.Contains(said, product) || !strings.Contains(said, "Tern") {
 					return fmt.Sprintf("want %v and Tern from the second model, in: %v", product, said)
 				}
 				// The puzzle is there to be thought about, so another answer than the right one does no harm.
-				thirdLine := lastWords(t, whole)[strings.LastIndex(strings.TrimSpace(lastWords(t, whole)), "\n")+1:]
+				thirdLine := said[strings.LastIndex(strings.TrimSpace(said), "\n")+1:]
 				boat := regexp.MustCompile("Auk|Coot|Dunlin|Eider").FindString(thirdLine)
 				if boat == "" {
-					return "there is no boat in: " + lastWords(t, whole)
+					return "there is no boat in: " + said
 				}
-				if secondThoughts, _ := thoughts(whole[len(half):]); secondThoughts == 0 {
-					// Where thoughts are plain text, one that was lost shows in the number of tokens. A token is a byte at least.
-					if name, _, _ := strings.Cut(second, ":"); name == "hetzner" || name == "modal" {
-						text := stored(t, a, space, whole[len(whole)-1].ClearContent)
-						is.True(t, between.usages[len(between.usages)-1].output <= len(text)+20, "the second model wrote more than is stored")
-					}
-					// Muse Glimmer 1.0 often does not think if it is sent no thought, and it is sent none of those with opaque data.
-					if second != glimmer || firstOpaque == 0 {
-						return "the second model had no thought in between"
-					}
+				// Muse Glimmer 1.0 often does not think if it is sent no thought, and it is sent none of those with opaque data.
+				if secondThoughts == 0 && (second != glimmer || firstOpaque == 0) {
+					return "the second model had no thought in between"
 				}
 
 				after := sit(t, a, first, "You may tell me the results now. What did the calculator return, and which boat did the last answer say is second from the left? Take both from what is above, and use no tool.")
@@ -395,9 +399,9 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 				if count(all[len(whole):], "#toolCall") > 0 {
 					return "the first model used a tool"
 				}
-				if said := lastWords(t, all); !strings.Contains(said, product) || !strings.Contains(said, boat) {
+				if last := lastWords(t, all); !strings.Contains(last, product) || !strings.Contains(last, boat) {
 					// It can name the boat that it finds right itself. That both were sent is checked above.
-					return fmt.Sprintf("want %v and %v, from %q, in: %v", product, boat, lastWords(t, whole), said)
+					return fmt.Sprintf("want %v and %v, from %q, in: %v", product, boat, said, last)
 				}
 				return ""
 			})
@@ -579,10 +583,7 @@ func TestLiveAThoughtIsInThePrompt(t *testing.T) {
 					{Key: "3n56a6b22272b", Kind: llm.Message, Model: m.Info(), Clear: &llm.Content{Text: "Hello."}},
 					{Key: "3n56a6b22282b", Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Say ok."}},
 				}, tools))
-				// The size of the prompt is known also if the answer was cut off.
-				if !errors.Is(err, llm.ErrCutOff) {
-					is.NotError(t, err)
-				}
+				is.NotError(t, err)
 			}
 			usages := readUsages(t, model, log.String())
 			is.Equal(t, 2, len(usages))

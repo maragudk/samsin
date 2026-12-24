@@ -46,9 +46,9 @@
 //     that has none gets the text that Google documents for a call by another model, in every request.
 //  16. A text that the assistant said before a tool call goes in one message with the call, or in a message of its own
 //     before it where the model would otherwise not be shown the text. Muse Glimmer 1.0 needs that.
-//  17. There is no system message, since no model here needs one. The spec covers a model that needs one from its maker,
-//     for example to think at all: docs/spec.md, under "Data". It goes with each request to that model, word for word as
-//     the maker publishes it, and is not in the records.
+//  17. There is no system message, but for a model that needs one from its maker, for example to think at all. That one goes
+//     with each request to the model, word for word as the maker publishes it. It is a setting of the request, and is not in
+//     the records. This is agreed in docs/spec.md, under "Data". No model in the prototype needs that.
 //  18. A text or a thought that came after a tool call in the same answer goes before the call, for a provider that refuses
 //     anything between the call and its result. DeepSeek's model at Modal needs that.
 package llm

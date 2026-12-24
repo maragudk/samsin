@@ -275,7 +275,7 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 
 ### Ministral 3 Reasoning on our own vLLM
 
-**Taken out of the prototype on 2026-12-24, and its server at Modal is removed.** Markus decided it: the small Ministral 3 models are probably not representative of open-weight models. They skip tool calls, begin calls by mistake, and think in circles, which made the runs with real models unreliable and expensive. All that was measured stays below. What it says of the server, the client, and the live tests was so until that day. The deployment file, `experiments/modal/mistral_ministral3.py`, is in git at commit `e1909fd`.
+**Taken out of the prototype on 2026-12-24, and its server at Modal is removed.** Markus decided it: the small Ministral 3 models are probably not representative of open-weight models. They skip tool calls, begin calls by mistake, and think in circles, which made the runs with real models unreliable and expensive. All that was measured stays below. What it says of the server, the client, and the live tests was so until that day. The deployment file, `experiments/modal/mistral_ministral3.py`, is in git at commit `e1909fd`, as is what the client did for this model.
 
 Two sizes were tried, both Apache 2.0 and unquantized, on vLLM 0.35.0 with an L40S and Mistral's own tokenizer: `mistralai/Ministral-3-3B-Reasoning-2512`, 7.7 GB, and then `mistralai/Ministral-3-14B-Reasoning-2512`, 28 GB. They share the system message and the format, and the server treats them alike. The server had the 14B last, in the prototype as `modal:mistralai/Ministral-3-14B-Reasoning-2512`. Where two counts are given, the first is the 3B's and the second the 14B's.
 
@@ -331,7 +331,7 @@ So the 14B was only in the live tests that do not need it to call a tool: an ima
 - **It thinks in circles. Verified**: with `strict`, 3 of 400 answers to that request and 1 of 150 to the one about an image had not ended after 4,000 tokens, and none of 450 to three others. One repeated "Okay." without end, and others said again and again that they were about to answer. Two answers in an earlier run, without `strict`, came to 16,000 tokens, after 702 and 706 seconds.
 - **The server stops neither by itself.** It takes `thinking_token_budget`, and ignored it without an error as it is deployed. **Verified**, once. It also has `repetition_detection`, which was not tried, and would not find thinking that goes on in new words.
 
-Samsin then sent `strict` to this model, and a limit of 10,000 tokens instead of 16,000, which the server could write in ten minutes. An answer that reached it was cut off, and the program asked again.
+Samsin then sent `strict` to this model, and a limit of 10,000 tokens instead of 16,000, which the server could write in ten minutes. An answer that reached it was cut off, and the program asks again after any such answer.
 
 The model also misses what is in front of it now and then: in the same runs it said that it had not been told a colour, which was in the text beside a call, in 5 of 150 answers, and once in 150 that it saw no image. The live tests now ask up to three times.
 
