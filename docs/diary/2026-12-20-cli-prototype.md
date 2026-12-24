@@ -1678,3 +1678,70 @@ OpenAI's review also named three things that were there before. I read the code 
 - Gemma 4 26B drops a result without an error if a text stands between it and its call, by its template. Rule 18 is not used for Gemma, which can be opened in the prototype but is in no live test.
 - By rule 4, an unknown part with opaque data holds back all opaque data for its provider. Thoughts of that provider in plain text are still sent. No provider has both today.
 - In `/provider/openai.go`, a plain thought by another model directly before one by OpenAI would go into OpenAI's summary. It needs an answer that is only a thought, and then a change of model within the turn.
+
+## Step 25: Muse Glimmer 1.5, and results in the order of their calls
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-glimmer15/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Run Glimmer 1.5 on a server of our own, on a pinned nightly build of vLLM or else on 0.35.0, make it a member of the live tests, and measure how it differs from 1.0 for stored conversations.
+**Inferred intent:** Find out whether two versions of one family can need opposite things from the same records, and what that asks of an app. Markus chose the nightly build with "Yes, B, A as fallback."
+
+### What I did
+
+`/experiments/modal/glimmer15.py` is the server, a copy of `/experiments/modal/glimmer1.py` with another model and image. The nightly build started at the first try and is what runs.
+
+The prototype needed no code for the model. In `/llm/llm.go`, rule 16 now says what each version of Glimmer needs, and rule 5 is new in one point: the results of an answer's calls go in the order of the calls. In `/provider/provider.go`, a variable such as `MODAL_GLIMMER1_URL` no longer fits the name of 1.5.
+
+In `/cmd/samsin/main_live_test.go` Glimmer 1.5 is in every test that 1.0 is in, and in two pairs with 1.0 itself. Two tests are new. One looks at the prompt that the server made, for a text beside a call. The other stores two results in the other order than their calls, for eight models.
+
+The counts are in `/docs/research/open-weight-model-shapes-2026-12-23.md`, under "Muse Glimmer 1.5 on our own vLLM".
+
+### Why
+
+Glimmer 1.5 sees a text beside a call whether it is sent with the call or apart from it. So asking the model about the text, as the older test does, could not tell right from wrong. What differs is what the model does next: after such texts sent apart it stopped without a call in 8 of 20 tries, and in 0 of 20 when they were sent with the call.
+
+### What worked
+
+Two whole runs of `make test-live` passed, 125 of 125 cases each, in 8 minutes 44 seconds and 6 minutes 29 seconds. One case needed a second attempt in the first, and none in the second. `make test` and `make test-testnet` pass.
+
+vLLM's `/tokenize` and `/detokenize` show the prompt for a request, and `return_token_ids` shows what the model really wrote. Most questions were settled there, and asking the model came second.
+
+### What didn't work
+
+To compare images I put 0.35.0 on the same server for a while. With the flags of 1.0 it never started: `ValueError: No available memory for the cache blocks.` It started over and over for about eight minutes while my probe kept asking, which cost about 0.40 US dollars. It keeps room for video. With `--limit-mm-per-prompt '{"video": 0}'` it started.
+
+The fault with images that was expected on 0.35.0 did not show. After the first 16 grids of letters I had 4 wrong on 0.35.0 and none on the nightly, and thought I had it. With 48 each it was 5 and 4. The model had read every grid right in its thought, and had ended its answer early. The source does show that 0.35.0 ignores the setting.
+
+I left the parentheses of a test filter unquoted in `make test-live TEST_LIVE_FLAGS=...`, and the first planted fault then ran no test at all.
+
+### What I learned
+
+The server loses text. When the model says something between two calls, the answer has both calls and only the first text, 16 of 16. Streamed, all of it came. The prototype does not stream.
+
+GPT-6 Luna, GPT-6.2 Sol, and Inkling 2 Mini also go by the order of results, though they are sent the ID of each. With two results the other way round they gave the wrong one in 10 of 10 answers. I had taken that for a matter of Glimmer, whose prompt has no IDs, and only tested the others because it was cheap.
+
+### What was tricky
+
+Which fix the order needed. I first put it in the format for the two Glimmers. The new test then failed for Luna and Inkling, so it moved to `llm.NewRequest` for all models.
+
+I planted faults and took them out again: the text sent apart from its call, the thought under a name that the server ignores, an empty tool result, and the image left out. Each failed the test that should see it. The older test for a text beside a call passed with the first of them, which is why the new one is there.
+
+Self-review had OpenAI gpt-6.3-astra at xhigh and Claude fable twice, with `.env` out of the worktree. Gemini had no quota left: `Individual quota reached.`
+
+- All three saw that 1.5 went to the server of 1.0 if its own address was missing, that the summary in the research note said the opposite of the measurements, that my first version of the prompt test failed on an answer that was cut off, that rule 16 claimed too much, and that the live tests' cost was out of date.
+- All three saw that the same test read the server's address for itself, and OpenAI alone that it could so send the token somewhere else. OpenAI alone also saw that our own example records have results in the other order.
+- All three saw that a live run across midnight fails, since the date is in Glimmer's prompt. That was so for 1.0 too, and I left it.
+
+### What warrants review
+
+Rule 5 and the end of `NewRequest` in `/llm/llm.go`, since it changes what every provider is sent for a conversation whose results are stored in another order. `modalAddress` in `/provider/provider.go`. To run it: `make testnet-up && make test-live`.
+
+### Future work
+
+- Whether the client should stream, so that no text is lost and the order is kept.
+- Whether the spec should say in which order results are written or sent.
+- A text after a call, or a thought between a text and its call, still goes to Glimmer 1.5 apart from the call. It writes neither without streaming, but records by other models can hold them.
+- When a release of vLLM reads `use_ij_pos_encoding`, the server can move to it.

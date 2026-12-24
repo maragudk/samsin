@@ -327,7 +327,7 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 
 **Cut-off answers** end with `length`, 9 of 9, also within a call, which is then left out of the response.
 
-LIVE
+**In the prototype's tests it passed everything. Verified**, two runs: twelve pairs, two of them with 1.0, six pairs with an image, the restart, and the smaller ones, 22 cases in each run and none in a second attempt. It is a full member of them.
 
 ### Ministral 3 Reasoning on our own vLLM
 
