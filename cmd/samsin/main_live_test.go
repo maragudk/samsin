@@ -133,8 +133,14 @@ type usage struct {
 func sit(t *testing.T, a pdstest.Account, model string, lines ...string) sitting {
 	t.Helper()
 	s := tryToSit(t, a, model, lines...)
-	is.True(t, !strings.Contains(s.output, "error: "), s.output)
+	is.True(t, !showsError(s.output), s.output)
 	return s
+}
+
+// showsError reports whether the program says that something went wrong. It does so at the start of a line, or after its
+// prompt. A model can say "error: " too, in a thought.
+func showsError(output string) bool {
+	return regexp.MustCompile(`(?m)^(> )?error: `).MatchString(output)
 }
 
 // tryToSit is as [sit], but for errors that the program shows. It starts from an empty home directory.
@@ -370,7 +376,8 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 				if firstThoughts == 0 {
 					return "the first model had no thought to be sent again"
 				}
-				if secondThoughts == 0 {
+				// Muse Glimmer 1.0 often does not think if it is sent no thought, and it is sent none of those with opaque data.
+				if secondThoughts == 0 && (second != glimmer || firstOpaque == 0) {
 					return "the second model had no thought in between"
 				}
 				is.True(t, firstOpaque > 0 || providerName == "hetzner" || providerName == "modal", "the first model had no opaque data")
@@ -463,7 +470,7 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 		_, _, half := readRecords(t, a)
 		const textOnly = "hetzner:zai-org/GLM-5.3"
 		refused := tryToSit(t, a, qwen, "/model "+textOnly)
-		is.True(t, strings.Contains(refused.output, "error: ") && strings.Contains(refused.output, "image/png"), refused.output)
+		is.True(t, showsError(refused.output) && strings.Contains(refused.output, "image/png"), refused.output)
 		is.Equal(t, 0, len(refused.requests))
 		_, _, whole := readRecords(t, a)
 		is.Equal(t, len(half), len(whole))
@@ -642,7 +649,7 @@ func sitHere(t *testing.T, a pdstest.Account, model string, r *recorder, lines .
 		Out:       &out,
 	})
 	is.NotError(t, err)
-	is.True(t, !strings.Contains(out.String(), "error: "), out.String())
+	is.True(t, !showsError(out.String()), out.String())
 	if r.replay == nil {
 		readUsages(t, model, log.String())
 	}
