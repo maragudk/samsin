@@ -263,6 +263,14 @@ All fetched on 2026-12-23. Pages marked * were read through a tool that summariz
 
 Markus asked on 2026-12-24 to "check whether Glimmer 1.5 is something we could run". Nothing was deployed and no model was asked anything. Both chat templates were rendered on made-up conversations.
 
+**It was run later the same day**, on the pinned nightly build (option B). What was measured is in [open-weight-model-shapes-2026-12-23.md](open-weight-model-shapes-2026-12-23.md#muse-glimmer-15-on-our-own-vllm). The runs contradict this section in these places, which are left as they were written:
+
+- **vLLM 0.35.0 with the flags of `glimmer1.py` does not start on the A100 with 80 GB.** Video takes the memory for the cache. It starts when it is told to take no video.
+- **Images on 0.35.0 were not seen to be wrong.** It does ignore the setting, but simple images, grids of letters, and the places of discs came out right.
+- **A field named `reasoning_content` is ignored by the server.** The template takes both names, but only `reasoning` reaches it.
+- **A remark stands beside nearly every first call**, not on about 15% of them.
+- **A stream does keep the order** of thoughts, remarks, and calls. Without one, a remark between two calls is lost.
+
 **Yes, today, on the A100 with 80 GB that Glimmer 1.0 uses, for 2.69 US dollars an hour.** For text, the vLLM 0.35.0 image we already pin should do, with the `muse` parsers our server already uses. For images and video it needs a nightly build. Waiting for vLLM 0.36.0 may not help: its release branch does not have the support.
 
 This corrects two things above:

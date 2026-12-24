@@ -14,7 +14,7 @@ Most families match a shape samsin has tested. They either keep all earlier thou
 2. **DeepSeek's own API refuses missing reasoning.** A request with tools gets a 400 if earlier reasoning is not sent back. A turn by a model whose reasoning is opaque has none to send.
 3. **gpt-oss: channels, with code of its own in vLLM.** Sent back, a text beside a call moves in front of the thought. Without streaming, vLLM rewrites the arguments. The date is always in the prompt.
 4. **Mistral: thoughts inside `content`, as a list, and a rule on IDs.** The list is what Mistral's own API returns. vLLM cuts longer IDs to nine characters.
-5. **Cohere and Muse Glimmer 1.0: text beside a call is dropped** when it is sent back. Cohere's models can also return citations.
+5. **Cohere and Muse Glimmer 1.0: text beside a call is dropped** when it is sent back. Muse Glimmer 1.5 keeps it, and only in the same message as the call. Cohere's models can also return citations.
 
 Hetzner has one chat model shape samsin has not run, Bienenelfe 1, and it looks like Gemma's.
 
@@ -226,7 +226,7 @@ These are options, not a decision. The first four each show something nothing te
 
 ## Tried
 
-From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSeek (B), and Mistral (D). He then preferred models at Modal to new accounts at DeepSeek and Mistral. **Verified** here means measured on 2026-12-23 against the running model, with the number of runs. The requests were made as samsin makes them: from stored parts, with record keys as call IDs. There was no system message, but where one is named.
+From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSeek (B), and Mistral (D). Muse Glimmer 1.5 came the day after. He then preferred models at Modal to new accounts at DeepSeek and Mistral. **Verified** here means measured on 2026-12-23, or on the date given, against the running model, with the number of runs. The requests were made as samsin makes them: from stored parts, with record keys as call IDs. There was no system message, but where one is named.
 
 ### Muse Glimmer 1.0 on our own vLLM
 
@@ -272,6 +272,60 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 **Images and cut-off answers.** An image from the person was seen in 3 of 3 answers. A cut-off answer ends with `length`, with the thought in its own field, 3 of 3.
 
 **In the prototype's tests it passed everything. Verified**, three runs: ten pairs, six pairs with an image, and the restart. It is a full member of them.
+
+### Muse Glimmer 1.5 on our own vLLM
+
+`meta-models/Muse-Glimmer-1.5-30B`, unquantized, on a nightly build of vLLM of 2026-12-24 with an A100 of 80 GB, and with the `muse` parsers. Measured on 2026-12-24, with an effort of `low` as the prototype sends, but where another is named. In the prototype it is `modal:meta-models/Muse-Glimmer-1.5-30B`.
+
+**The records hold it as they are, and it needs no code of its own.** It is sent what most models are sent. But the exception that Glimmer 1.0 needs, a text before a call in a message of its own, does harm here.
+
+**Text beside a call**
+
+- **It says something beside nearly every first call. Verified**: in 87 of 91 answers with calls to ordinary questions that did not ask for it, at the efforts `low` and `xhigh`, and in 36 of 36 where it was asked to. It never stopped after such a remark. 1.0 did in 11 of 22.
+- **It comes back as `content` beside `tool_calls`**, with the thought in `reasoning`. **Verified**, the same answers. vLLM 0.35.0 does the same, 36 of 36.
+- **Sent back in the same message it is a remark**, addressed to `commentary`. **Verified** in the rendered prompt. Asked about it later, the model named the colour in it in 16 of 16 answers, with and without a thought in the history.
+- **Sent as a message of its own, as for 1.0, it is an answer to `user` that ended the turn. Verified** in the rendered prompt. The model sees it just as well, 16 of 16. But after three such turns it stopped after its next remark in 8 of 20 tries, with no call, and once more it called a tool after an answer to `user`. With the same history in one message each it stopped in 0 of 20.
+- **A remark between two calls is lost by the server. Verified**, 16 of 16. Told to say which page it reads before each of two calls, the model wrote remark, call, remark, call. The response had both calls and only the first remark, with no error. Streamed, all four came, in their order, 8 of 8. It did not happen in the 91 answers to ordinary questions. The prototype does not stream, so its records then lack the second remark, and nothing in them can tell.
+- **Two remarks in a row come back as one text with nothing between them**, "…as requested.My conclusion is…". **Verified**, on the nightly build.
+- **The order of a thought and a remark can be lost.** The model can write thought, remark, thought, remark, call. The response has one `reasoning` and one `content`, so the records have the whole thought first. **Verified**, in 3 of 72 answers, each to a question that asked for remarks. Streamed, the order is there, **Verified** in 2 answers.
+
+**Calls and results**
+
+- **Several calls in one answer work without being told. Verified**: 50 of 50 questions that needed two to four.
+- **Two calls to the same tool are told apart by order alone. Verified**: with the two results swapped, each still with its right ID, the model gave the wrong page's boat in 6 of 6 answers. In the order of the calls it was right in 6 of 6. The prototype runs the calls in their order and writes the results so.
+- **The call's ID is not in the prompt. Verified**: other IDs give the same cache read, 3 of 3. So do arguments with other spacing, 3 of 3.
+- **Strings that look like numbers stay strings. Verified** with the eleven values that `muse_glimmer` changed for 1.0, 3 runs each. A string with the format's own closing tag in it is cut at the tag, 3 of 3.
+
+**The date and the cache**
+
+- **Today's date is always near the start of the prompt**, before the tools, with or without a system message. **Verified** in the rendered prompt, and the model knew it, 3 of 3.
+- **Another date means that nothing is read from the cache. Verified**, 3 of 3. So the first request after midnight reads nothing, though its bytes are the same. The server puts in its own date, so a request rebuilt from the records on another day has another prompt.
+- **The request can set the date**, with `"chat_template_kwargs": {"current_date": "2026-12-20"}`. **Verified**, 3 of 3. An empty one leaves the date out. The prompt is then the same on every day, and the model answers that it does not know the date, 3 of 3. The prototype sets nothing.
+- **A follow-up reads up to the end of the last prompt**, and not the last answer, 9 of 9, as with 1.0. **Verified**. The rebuilt prompt was the same, token for token, as what the model had been given and had written, 4 of 4. So that is the server, and not the records.
+- **Tools in another order and another effort break it near the start. Verified**, 3 of 3 each: at most 704 of about 1,830 tokens were read. Without the earlier thoughts it read 1,600 of about 1,790, and so not past the first thought (**Likely**, from the lengths).
+
+**Reasoning**
+
+- **`reasoning_effort` works. Verified** in the prompt: `low`, `medium`, `high`, and `xhigh` become a strength of 8, 32, 256, and 512. With none sent it is `xhigh`. Any other, `none`, `minimal`, and `max` too, is refused with a 400. The prototype sends `low`.
+- **It always thought. Verified**, 48 of 48: with thoughts in the history, with none, and with no history. 1.0 often did not without one.
+- **Another model's thought is used as its own. Verified**: a number named only in a made-up thought was given in 8 of 8 answers, and never without it. It is also wary: of a harbour in a made-up thought that had nothing to do with the talk, it said that it did not know, 12 of 12. Its reasoning called it a trap in the two answers whose reasoning was read.
+- **Left out in the middle of a turn, nothing is refused. Verified**, and the next call was right, 6 of 6.
+- **The server takes a thought as `reasoning`, and ignores `reasoning_content` without an error. Verified** in the rendered prompt.
+- **A thought with nothing after it stays as it is**, without the empty answer that 1.0 gets. **Verified** in the rendered prompt.
+
+**Text that is changed.** The template puts a space into `<|`, `<image>`, and `<video>` in any text. **Verified** in the rendered prompt. The records and the request hold the text as it was.
+
+**Images**
+
+- **They are seen rightly on the nightly build. Verified**: the harbour in 36 of 36 answers, the places of six discs in 12 of 12, and 48 grids of letters.
+- **vLLM 0.35.0 ignores the setting that 1.5 has for the place of an image's parts**, `use_ij_pos_encoding`. **Verified** in the source: it swaps height and width in one of the two ways it encodes a place, as 1.0 needs. It gives no error.
+- **No image was misread because of it. Verified**, with the same images and as many answers: the harbour, the grids, and the discs, of which one was placed 0.08 of the picture off instead of at most 0.03. A harder image may show it. So a test that asks what is in an image would not notice a server without the setting.
+- **On both, some answers ended after a few rows of a grid**, 4 of 48 on the nightly and 4 of 48 on 0.35.0. The thoughts had read the whole grid right. That is the model.
+- **0.35.0 does not start on this GPU with the flags of our server. Verified**, several starts: "No available memory for the cache blocks". It starts with `--limit-mm-per-prompt '{"video": 0}'`.
+
+**Cut-off answers** end with `length`, 9 of 9, also within a call, which is then left out of the response.
+
+LIVE
 
 ### Ministral 3 Reasoning on our own vLLM
 
