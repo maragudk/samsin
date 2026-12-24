@@ -13,7 +13,6 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -519,10 +518,7 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 				Sent: func(body []byte) { sent = string(body) }})
 			is.NotError(t, err)
 
-			var tools []llm.Tool
-			for _, tl := range tool.All() {
-				tools = append(tools, tl.Tool)
-			}
+			tools := allTools()
 			text := func(s string) *llm.Content { return &llm.Content{Text: s} }
 			brain := llm.Info{Name: "brain", Provider: "human"}
 			// A made-up thought can come from any model whose thoughts are plain text. Only models that take those are sent it.
@@ -569,48 +565,133 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 
 // Muse Glimmer 1.5 is shown a text beside a tool call as a remark, and not as an answer that ended its turn. It sees the
 // text either way, so asking for it does not show the difference. After such answers it often stops where it should call a
-// tool. The server is asked for the prompt that it makes of the request.
+// tool. So this looks at the prompt that the server made of the request. The history is by Muse Glimmer 1.0, which needs
+// the text apart from the call, so that it is the model that is asked that counts, and not the one that said it.
 func TestLiveATextBesideACallIsARemark(t *testing.T) {
-	startServer(t, glimmer15)
-	providerName, name, _ := strings.Cut(glimmer15, ":")
-	var sent map[string]json.RawMessage
-	m, err := provider.Open(t.Context(), provider.Options{Provider: providerName, Name: name, Environ: liveEnviron(t, glimmer15),
-		Sent: func(body []byte) { is.NotError(t, json.Unmarshal(body, &sent)) }})
-	is.NotError(t, err)
+	t.Run(short(glimmer15), func(t *testing.T) {
+		startServer(t, glimmer15)
+		var r promptReader
+		m := openLive(t, glimmer15, &r)
 
-	text := func(s string) *llm.Content { return &llm.Content{Text: s} }
-	_, err = m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
-		{Key: "3n56a6b22252b", Kind: llm.Message, ByPerson: true, Clear: text("What is 12 * 12?")},
-		{Key: "3n56a6b22254b", Kind: llm.Thought, Model: m.Info(), Clear: text("I need the calculator.")},
-		{Key: "3n56a6b22262b", Kind: llm.Message, Model: m.Info(), Clear: text("I will use the calculator.")},
-		{Key: "3n56a6b22272b", Kind: llm.ToolCall, Model: m.Info(), Tool: "calculate", Clear: text(`{"expression":"12 * 12"}`)},
-		{Key: "3n56a6b22322b", Kind: llm.ToolResult, Model: m.Info(), Tool: "calculate", Call: "3n56a6b22272b", Clear: text("144")},
-	}, nil))
-	is.NotError(t, err)
-
-	post := func(path string, body, into any) {
-		t.Helper()
-		b, err := json.Marshal(body)
-		is.NotError(t, err)
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, strings.TrimRight(os.Getenv("MODAL_GLIMMER15_URL"), "/")+path, bytes.NewReader(b))
-		is.True(t, err == nil, "the address of the server is not one")
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+os.Getenv("MODAL_SAMSIN_TOKEN"))
-		res, err := http.DefaultClient.Do(req)
-		if failed, ok := errors.AsType[*url.Error](err); ok {
-			// Without the address.
-			err = failed.Err
+		_, old, _ := strings.Cut(glimmer, ":")
+		assistant := llm.Info{Name: old, Provider: "modal"}
+		_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
+			{Key: "3n56a6b22252b", Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "What is 12 * 12?"}},
+			{Key: "3n56a6b22254b", Kind: llm.Thought, Model: assistant, Clear: &llm.Content{Text: "I need the calculator."}},
+			{Key: "3n56a6b22262b", Kind: llm.Message, Model: assistant, Clear: &llm.Content{Text: "I will use the calculator."}},
+			{Key: "3n56a6b22272b", Kind: llm.ToolCall, Model: assistant, Tool: "calculate", Clear: &llm.Content{Text: `{"expression":"12 * 12"}`}},
+			{Key: "3n56a6b22322b", Kind: llm.ToolResult, Model: assistant, Tool: "calculate", Call: "3n56a6b22272b", Clear: &llm.Content{Text: "144"}},
+		}, allTools()))
+		// What it answers does not count.
+		if !errors.Is(err, llm.ErrCutOff) {
+			is.NotError(t, err)
 		}
-		is.NotError(t, err)
-		defer func() { _ = res.Body.Close() }()
-		is.Equal(t, http.StatusOK, res.StatusCode)
-		is.NotError(t, json.NewDecoder(res.Body).Decode(into))
+		is.True(t, strings.Contains(r.prompt, "assistant to=commentary<|message|>I will use the calculator.<|eom|><|start|>assistant to=calculate<|message|>"), r.prompt)
+	})
+}
+
+// promptReader asks a vLLM server for the prompt that it makes of each request for an answer, and keeps the last one.
+type promptReader struct {
+	prompt string
+}
+
+func (r *promptReader) RoundTrip(req *http.Request) (*http.Response, error) {
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		return nil, err
 	}
-	var tokens struct{ Tokens []int }
-	post("/tokenize", map[string]any{"model": name, "messages": sent["messages"]}, &tokens)
-	var prompt struct{ Prompt string }
-	post("/detokenize", map[string]any{"model": name, "tokens": tokens.Tokens}, &prompt)
-	is.True(t, strings.Contains(prompt.Prompt, "assistant to=commentary<|message|>I will use the calculator.<|eom|><|start|>assistant to=calculate<|message|>"), prompt.Prompt)
+	send := func(path string, body []byte) (*http.Response, []byte, error) {
+		req := req.Clone(req.Context())
+		req.URL.Path = path
+		req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+		res, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, err := io.ReadAll(res.Body)
+		res.Body = io.NopCloser(bytes.NewReader(b))
+		return res, b, err
+	}
+
+	res, answer, err := send(req.URL.Path, append([]byte(`{"return_token_ids":true,`), body[1:]...))
+	if err != nil || res.StatusCode != http.StatusOK {
+		return res, err
+	}
+	var prompt struct {
+		Tokens []int `json:"prompt_token_ids"`
+	}
+	if err := json.Unmarshal(answer, &prompt); err != nil {
+		return nil, err
+	}
+	tokens, err := json.Marshal(map[string]any{"tokens": prompt.Tokens})
+	if err != nil {
+		return nil, err
+	}
+	detokenized, text, err := send("/detokenize", tokens)
+	if err != nil {
+		return nil, err
+	}
+	if detokenized.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the server did not give the prompt, but status %v", detokenized.StatusCode)
+	}
+	return res, json.Unmarshal(text, &struct{ Prompt *string }{&r.prompt})
+}
+
+// openLive model, with the transport between it and the provider.
+func openLive(t *testing.T, model string, transport http.RoundTripper) *provider.Model {
+	t.Helper()
+	providerName, name, _ := strings.Cut(model, ":")
+	m, err := provider.Open(t.Context(), provider.Options{Provider: providerName, Name: name, Environ: liveEnviron(t, model), Transport: transport})
+	is.NotError(t, err)
+	return m
+}
+
+// allTools of the prototype, as a model is offered them.
+func allTools() []llm.Tool {
+	var tools []llm.Tool
+	for _, tl := range tool.All() {
+		tools = append(tools, tl.Tool)
+	}
+	return tools
+}
+
+// The results of two calls to the same tool can come in another order than the calls, since a part is written when a
+// result is there. The model is told which is which. Some are not shown the calls' IDs, but only the order.
+func TestLiveResultsBelongToTheirCalls(t *testing.T) {
+	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, glimmer15, deepseek} {
+		t.Run(short(model), func(t *testing.T) {
+			t.Parallel()
+			startServer(t, model)
+			m := openLive(t, model, nil)
+			tools := []llm.Tool{{Name: "read_page", Description: "Read a page of the logbook.", Schema: `{"type":"object","properties":{"page":{"type":"integer"}},"required":["page"]}`}}
+			// By another model, so that Google does not want opaque data of its own.
+			by := llm.Info{Name: "clockwork-7b", Provider: "local"}
+			parts := []llm.Part{
+				{Key: "3n56a6b22252b", Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Read pages 1 and 2 of the logbook. Which boat is on page 1? Answer with its name only."}},
+				{Key: "3n56a6b22262b", Kind: llm.ToolCall, Model: by, Tool: "read_page", Clear: &llm.Content{Text: `{"page":1}`}},
+				{Key: "3n56a6b22272b", Kind: llm.ToolCall, Model: by, Tool: "read_page", Clear: &llm.Content{Text: `{"page":2}`}},
+				{Key: "3n56a6b22322b", Kind: llm.ToolResult, Model: by, Tool: "read_page", Call: "3n56a6b22272b", Clear: &llm.Content{Text: "The boat is the Coot."}},
+				{Key: "3n56a6b22332b", Kind: llm.ToolResult, Model: by, Tool: "read_page", Call: "3n56a6b22262b", Clear: &llm.Content{Text: "The boat is the Auk."}},
+			}
+			try(t, func() string {
+				pieces, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), parts, tools))
+				is.NotError(t, err)
+				answer := ""
+				for _, p := range pieces {
+					if p.Kind == llm.Message && p.Clear != nil {
+						answer += p.Clear.Text
+					}
+				}
+				// The other boat is never a slip of the model to try again for: it was given the wrong result.
+				is.True(t, !strings.Contains(answer, "Coot"), answer)
+				if strings.Contains(answer, "Auk") {
+					return ""
+				}
+				return fmt.Sprintf("no boat in %q", answer)
+			})
+		})
+	}
 }
 
 // A thought in plain text is in the prompt when it is sent back. A server can leave it out without an error, for example
@@ -626,10 +707,7 @@ func TestLiveAThoughtIsInThePrompt(t *testing.T) {
 				Log: slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))})
 			is.NotError(t, err)
 
-			var tools []llm.Tool
-			for _, tl := range tool.All() {
-				tools = append(tools, tl.Tool)
-			}
+			tools := allTools()
 			for _, thought := range []string{"Hello.", strings.Repeat("They say hello, so I say hello. ", 50)} {
 				_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
 					{Key: "3n56a6b22252b", Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Hello."}},

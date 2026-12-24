@@ -20,7 +20,7 @@ Each file is a Modal app of its own, with a volume of the same name for the weig
 
 The servers speak the OpenAI Chat Completions API, at `/v1/chat/completions`. They take prompts of up to 65,536 tokens, return the model's thoughts apart from its answer, and report what they read from the prompt cache.
 
-Muse Glimmer 1.5 is on a nightly build because vLLM 0.35.0 ignores one of the model's settings for images, `use_ij_pos_encoding`, and gives no error. On this GPU 0.35.0 also does not start with the same flags: video takes the memory that the cache needs. It starts with `--limit-mm-per-prompt '{"video": 0}'`. Before you move to a release, check that its source reads that setting.
+Muse Glimmer 1.5 is on a nightly build because vLLM 0.35.0 ignores one of the model's settings for images, `use_ij_pos_encoding`, and gives no error. With this model, 0.35.0 also runs out of the GPU's memory while it starts, since it keeps room for video. It starts with `--limit-mm-per-prompt '{"video": 0}'`. Before you move to a release, check that its source reads that setting.
 
 ## What you need
 
@@ -88,7 +88,7 @@ A server scales to zero. Some time after the last request came in, its container
 
 That time is `scaledown_window`: two minutes for the two Gemma servers, and ten for Inkling 2 Mini and the two Muse Glimmer servers, which are for the tests with real models and have to stay warm through a run. The ten idle minutes cost about 0.35 US dollars each time on an L40S, and about 0.45 on the A100 that each Muse Glimmer has.
 
-A start took 76 to 138 seconds for Gemma 4 12B and Inkling 2 Mini, and 96 to 219 seconds for Gemma 4 26B A4B. The first start of Muse Glimmer 1.5 took 202.
+A start took 76 to 138 seconds for Gemma 4 12B and Inkling 2 Mini, and 96 to 219 seconds for Gemma 4 26B A4B. The first start of Muse Glimmer 1.5 took 202 seconds.
 
 Modal counts that time from the moment a request comes in, also while the server is still answering it. Without a grace period, an answer that takes longer, with no other request coming in, is lost. With two minutes, the container stopped, and the client got a 502 between 127 and 171 seconds after it asked. Each server therefore sets `exit_grace_period` to five minutes, so that a stopping container first finishes what it is answering. That was tested on Gemma 4 26B only. It worked for answers that took up to 234 seconds. The end of an answer of 145 kB, 34,000 tokens, was still lost. Gemma 4 12B writes about 26 tokens a second, so a long answer takes it up to four minutes, and 13 tries at one were lost in one run of the experiments, before its server had the setting.
 

@@ -9,7 +9,7 @@
 // and a [Model] follows 7 to 18 when it writes the request in its provider's own format. A [Part] has the text of a blob
 // that is text by rule 9, so a model sees a [File] only for the others.
 //
-//  1. The parts go in the order of the chain. None is moved.
+//  1. The parts go in the order of the chain. None is moved, but the results in rule 5, and what rules 12 and 18 name.
 //  2. A part's opaque data goes only to the provider of the model that produced the part. For all others it is left out.
 //  3. A thought goes only to the provider it came from if it has opaque data, or if it came from Anthropic, OpenAI, or
 //     Google. For all others the whole thought is left out, since its readable text is then at most a summary. Google puts
@@ -20,7 +20,9 @@
 //     a provider gets all the reasoning that came from it, or none. Rules 2 and 3 then go for that provider too. The same
 //     goes for opaque data in a form that this app cannot put back in its place.
 //  5. After that, consecutive parts with the same [Role] make one message. A message by the person ends where the
-//     assistant's begins, and the results of tools are a message of their own.
+//     assistant's begins, and the results of tools are a message of their own. In it they go in the order of their calls,
+//     also where they are stored in another. Some models go by the order and not by the ID, and take the result of one
+//     call for that of another to the same tool: those of OpenAI, Inkling 2 Mini, and both versions of Muse Glimmer.
 //  6. The tool set is the one on offer now, with its tools in the order of the record.
 //  7. A tool call's ID is the record key of its part, and its result carries the same ID. The provider's own ID is not
 //     stored, and never sent.
@@ -44,10 +46,10 @@
 //     take text but read it as JSON.
 //  15. Google refuses a tool call without opaque data of its own in a turn that is not finished. The first call of a message
 //     that has none gets the text that Google documents for a call by another model, in every request.
-//  16. A text that the assistant said before a tool call goes in one message with the call. Muse Glimmer 1.5 needs that: it
-//     takes a text in a message of its own for the end of a turn, and then often stops where it should call a tool. Only
-//     where the model would otherwise not be shown the text does it go in a message of its own before the call. Muse
-//     Glimmer 1.0 needs that.
+//  16. A text that the assistant said directly before a tool call goes in one message with the call, where the provider has
+//     such messages. Muse Glimmer 1.5 needs that: it takes a text in a message of its own for the end of a turn, and then
+//     often stops where it should call a tool. Only where the model would otherwise not be shown the text does it go in a
+//     message of its own before the call. Muse Glimmer 1.0 needs that.
 //  17. There is no system message, but for a model that needs one from its maker, for example to think at all. That one goes
 //     with each request to the model, word for word as the maker publishes it. It is a setting of the request, and is not in
 //     the records. This is agreed in docs/spec.md, under "Data". No model in the prototype needs that.
@@ -79,8 +81,9 @@ type Model interface {
 	// request, which can fail.
 	Takes(ctx context.Context, mimeType string) (bool, error)
 
-	// Answer the request. The pieces are in the order the model produced them, each with its text and opaque data exactly
-	// as the provider sent them. An answer that holds tool calls is followed by another request, with their results.
+	// Answer the request. The pieces are in the order the model produced them, as far as the provider tells it, each with its
+	// text and opaque data exactly as the provider sent them. An answer that holds tool calls is followed by another
+	// request, with their results.
 	//
 	// The error is [ErrCutOff] if the provider stopped the answer before its end, for example at a limit on its length.
 	// The pieces are then of no use. It is a [RefusedError] if the provider stopped the answer, or did not let it begin,
@@ -234,6 +237,19 @@ func NewRequest(model Info, parts []Part, tools []Tool) Request {
 		}
 		last := &req.Messages[len(req.Messages)-1]
 		last.Parts = append(last.Parts, p)
+	}
+
+	// order of each call, by its ID.
+	order := map[string]int{}
+	for _, m := range req.Messages {
+		for _, p := range m.Parts {
+			if p.Kind == ToolCall {
+				order[p.Key] = len(order)
+			}
+		}
+		if m.Role == RoleTools {
+			slices.SortStableFunc(m.Parts, func(a, b Part) int { return order[a.Call] - order[b.Call] })
+		}
 	}
 	return req
 }

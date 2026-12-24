@@ -110,6 +110,19 @@ func TestNewRequest(t *testing.T) {
 		is.Equal(t, "person:12 assistant:3(sealed)4(signed)5 tools:6 assistant:78 ", show(llm.NewRequest(anvil, withDance, nil)))
 	})
 
+	t.Run("puts the results of an answer's calls in the order of the calls", func(t *testing.T) {
+		call := func(key string) llm.Part { return llm.Part{Key: key, Kind: llm.ToolCall, Model: teapot} }
+		result := func(key, call string) llm.Part {
+			return llm.Part{Key: key, Kind: llm.ToolResult, Model: teapot, Call: call}
+		}
+		parts := []llm.Part{
+			call("1"), call("2"), call("3"), result("c", "3"), result("a", "1"), result("b", "2"),
+			call("4"), call("5"), result("e", "5"), result("d", "4"),
+		}
+		is.Equal(t, "assistant:123 tools:abc assistant:45 tools:de ", show(llm.NewRequest(teapot, parts, nil)))
+		is.Equal(t, "c", parts[3].Key, "the parts it was given are not changed")
+	})
+
 	t.Run("passes the tools on in their order", func(t *testing.T) {
 		req := llm.NewRequest(anvil, parts, []llm.Tool{{Name: "saw"}, {Name: "axe"}})
 		is.Equal(t, 2, len(req.Tools))

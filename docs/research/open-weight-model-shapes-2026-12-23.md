@@ -1,6 +1,6 @@
 # Open-weight models by shape
 
-Markus asked on 2026-12-23 for "a broad open weight representation to see if they differ from our perspective". This note compares the current open-weight chat models by how their answers map onto stored records and back into a request. How well they perform is left out. For the survey itself no model was run. Three of its candidates were run afterwards, and the section [Tried](#tried) says what was measured.
+Markus asked on 2026-12-23 for "a broad open weight representation to see if they differ from our perspective". This note compares the current open-weight chat models by how their answers map onto stored records and back into a request. How well they perform is left out. For the survey itself no model was run. Four of its candidates were run afterwards, and the section [Tried](#tried) says what was measured.
 
 **How it was done.** About 70 models' metadata, cards, and chat templates were downloaded from Hugging Face. The Jinja templates were run on one made-up conversation: a turn with a single call and then two calls at once, an answer, a second question, and an open turn, with a thought in every answer. Kimi K3, Qwen4, and ERNIE have Python encoders instead, which were read and not run. The source of vLLM 0.35.0 was read where a server does more than fill in the template.
 
@@ -14,7 +14,7 @@ Most families match a shape samsin has tested. They either keep all earlier thou
 2. **DeepSeek's own API refuses missing reasoning.** A request with tools gets a 400 if earlier reasoning is not sent back. A turn by a model whose reasoning is opaque has none to send.
 3. **gpt-oss: channels, with code of its own in vLLM.** Sent back, a text beside a call moves in front of the thought. Without streaming, vLLM rewrites the arguments. The date is always in the prompt.
 4. **Mistral: thoughts inside `content`, as a list, and a rule on IDs.** The list is what Mistral's own API returns. vLLM cuts longer IDs to nine characters.
-5. **Cohere and Muse Glimmer 1.0: text beside a call is dropped** when it is sent back. Muse Glimmer 1.5 keeps it, and only in the same message as the call. Cohere's models can also return citations.
+5. **Cohere and Muse Glimmer 1.0: text beside a call is dropped** when it is sent back. Muse Glimmer 1.5 keeps it, but takes it for the end of a turn if it is not in the same message as the call. Cohere's models can also return citations.
 
 Hetzner has one chat model shape samsin has not run, Bienenelfe 1, and it looks like Gemma's.
 
@@ -277,11 +277,11 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 
 `meta-models/Muse-Glimmer-1.5-30B`, unquantized, on a nightly build of vLLM of 2026-12-24 with an A100 of 80 GB, and with the `muse` parsers. Measured on 2026-12-24, with an effort of `low` as the prototype sends, but where another is named. In the prototype it is `modal:meta-models/Muse-Glimmer-1.5-30B`.
 
-**The records hold it as they are, and it needs no code of its own.** It is sent what most models are sent. But the exception that Glimmer 1.0 needs, a text before a call in a message of its own, does harm here.
+**The records hold what the server gives as they are, and it needs no code of its own.** It is sent what most models are sent. What the server leaves out is under "Text beside a call". But the exception that Glimmer 1.0 needs, a text before a call in a message of its own, does harm here.
 
 **Text beside a call**
 
-- **It says something beside nearly every first call. Verified**: in 87 of 91 answers with calls to ordinary questions that did not ask for it, at the efforts `low` and `xhigh`, and in 36 of 36 where it was asked to. It never stopped after such a remark. 1.0 did in 11 of 22.
+- **It says something beside nearly every first call. Verified**: in 87 of 91 answers with calls to ordinary questions that did not ask for it, at the efforts `low` and `xhigh`, and in 36 of 36 where it was asked to. In none of these did it stop after the remark. 1.0 did in 11 of 22.
 - **It comes back as `content` beside `tool_calls`**, with the thought in `reasoning`. **Verified**, the same answers. vLLM 0.35.0 does the same, 36 of 36.
 - **Sent back in the same message it is a remark**, addressed to `commentary`. **Verified** in the rendered prompt. Asked about it later, the model named the colour in it in 16 of 16 answers, with and without a thought in the history.
 - **Sent as a message of its own, as for 1.0, it is an answer to `user` that ended the turn. Verified** in the rendered prompt. The model sees it just as well, 16 of 16. But after three such turns it stopped after its next remark in 8 of 20 tries, with no call, and once more it called a tool after an answer to `user`. With the same history in one message each it stopped in 0 of 20.
@@ -292,9 +292,11 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 **Calls and results**
 
 - **Several calls in one answer work without being told. Verified**: 50 of 50 questions that needed two to four.
-- **Two calls to the same tool are told apart by order alone. Verified**: with the two results swapped, each still with its right ID, the model gave the wrong page's boat in 6 of 6 answers. In the order of the calls it was right in 6 of 6. The prototype runs the calls in their order and writes the results so.
+- **Two calls to the same tool are told apart by order alone. Verified**: with the two results swapped, each still with its right ID, the model gave the wrong page's boat in 6 of 6 answers. In the order of the calls it was right in 6 of 6.
+- **That is not only Glimmer. Verified**, 10 answers each through the prototype's client, with the results stored in the other order: GPT-6 Luna, GPT-6.2 Sol, and Inkling 2 Mini gave the wrong page's boat in 10 of 10. For the two from OpenAI it was the same with IDs that look like OpenAI's own. Claude Haiku 5.5, Claude Sonnet 5.6, Gemini Helium, Qwen4 35B, and DeepSeek V4.1 Flash were right in 10 of 10. In the order of the calls all eight were right, 10 of 10. The first three get the ID and go by the order all the same.
+- **So the prototype now sends results in the order of their calls**, to every model. It also runs the calls in their order and writes the results so, but the spec does not say that an app must, and the example records in `examples/` have the later call's result first.
 - **The call's ID is not in the prompt. Verified**: other IDs give the same cache read, 3 of 3. So do arguments with other spacing, 3 of 3.
-- **Strings that look like numbers stay strings. Verified** with the eleven values that `muse_glimmer` changed for 1.0, 3 runs each. A string with the format's own closing tag in it is cut at the tag, 3 of 3.
+- **Strings that look like numbers stay strings. Verified** with the eleven values that were tried on 1.0, 3 runs each. A string with the format's own closing tag in it is cut at the tag, 3 of 3.
 
 **The date and the cache**
 

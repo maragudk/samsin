@@ -21,9 +21,9 @@ app = modal.App(NAME)
 volume = modal.Volume.from_name(NAME, create_if_missing=True)
 
 image = (
-    # vllm/vllm-openai:nightly-82b5942db880fba1fd35c972430a595aee493556, of 2026-12-24. The latest release, 0.35.0, ignores
-    # the model's setting for where the parts of an image are, use_ij_pos_encoding, without an error. On this GPU it also
-    # has no memory left for the cache, unless it is told to take no video.
+    # vllm/vllm-openai:nightly-82b5942db880fba1fd35c972430a595aee493556, of 2026-12-24. Release 0.35.0 ignores the
+    # model's setting for where the parts of an image are, use_ij_pos_encoding, without an error. With this model and these
+    # flags it also runs out of the GPU's memory while it starts, unless it is told to take no video.
     modal.Image.from_registry(
         "vllm/vllm-openai@sha256:b1c67f3e2b6921e829381cb6ba65cb1e3a781eed5f4cd73d71af134b4a64e52e",
         setup_dockerfile_commands=["RUN ln -sf /usr/bin/python3 /usr/local/bin/python"],

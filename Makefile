@@ -37,7 +37,7 @@ testnet-example:
 
 # Check the prototype with real models, against the running test network. It needs the keys in .env, takes
 # about ten minutes, and a few more if the servers at Modal have to start, and costs about half a dollar at the
-# providers and one to two dollars at Modal.
+# providers and two to three dollars at Modal.
 .PHONY: test-live
 test-live:
 	set -a && . ./.env && set +a && go test -count 1 -shuffle on -timeout 60m -tags testnet,live -run Live $(TEST_LIVE_FLAGS) ./cmd/samsin

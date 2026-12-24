@@ -238,6 +238,8 @@ func TestOpen(t *testing.T) {
 		is.True(t, openWith(provider.Options{Provider: "modal", Name: "Qwen/Qwen4", Environ: environ}) != nil)
 		is.True(t, openWith(provider.Options{Provider: "modal", Name: "thinkingmachines/Inkling-2-Mini",
 			Environ: []string{"MODAL_SAMSIN_TOKEN=x", "MODAL_INKLING21_MINI_URL=https://inkling21-mini.example"}}) != nil, "that is another version")
+		is.True(t, openWith(provider.Options{Provider: "modal", Name: "meta-models/Muse-Glimmer-1.5-30B",
+			Environ: []string{"MODAL_SAMSIN_TOKEN=x", "MODAL_GLIMMER1_URL=https://glimmer1.example"}}) != nil, "that is version 1.0")
 	})
 
 	t.Run("does not repeat an address at Modal that is not one", func(t *testing.T) {

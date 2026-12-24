@@ -130,8 +130,9 @@ func getenv(environ []string, name string) string {
 }
 
 // modalAddress of the server for the model. Each address at Modal has one model, and a variable named
-// MODAL_<MODEL>_URL. The variable is the model's if each word of <MODEL> is in the model's name, both without their
-// punctuation. The one with the most letters is taken, so MODAL_GEMMA4_26B_URL goes before MODAL_GEMMA4_URL.
+// MODAL_<MODEL>_URL. The variable is the model's if each word of <MODEL> is in the model's name, whatever punctuation the
+// name has in between. A word that ends in a number has to have all of it, so GLIMMER1 is not in Muse-Glimmer-1.5. The
+// variable with the most letters is taken, so MODAL_GEMMA4_26B_URL goes before MODAL_GEMMA4_URL.
 func modalAddress(environ []string, model string) (string, error) {
 	letters := func(s string) string {
 		return strings.Map(func(r rune) rune {
@@ -142,10 +143,18 @@ func modalAddress(environ []string, model string) (string, error) {
 		}, s)
 	}
 
-	fullName := letters(model)
+	fullName := model
 	if model == "meta-models/Muse-Glimmer-30B" {
 		// This is Muse Glimmer 1.0, whose name leaves out the version. The variable has it: MODAL_GLIMMER1_URL.
-		fullName = letters("meta-models/Muse-Glimmer-1.0-30B")
+		fullName = "meta-models/Muse-Glimmer-1-30B"
+	}
+	has := func(word string) bool {
+		word = letters(word)
+		pattern := `(?i)` + strings.Join(strings.Split(word, ""), `[^\pL\pN]*`)
+		if strings.TrimRight(word, "0123456789") != word {
+			pattern += `([^\pN.]|$)`
+		}
+		return regexp.MustCompile(pattern).MatchString(fullName)
 	}
 
 	var names []string
@@ -161,7 +170,7 @@ func modalAddress(environ []string, model string) (string, error) {
 		}
 		names = append(names, name)
 		fits := !slices.ContainsFunc(strings.Split(words, "_"), func(word string) bool {
-			return !strings.Contains(fullName, letters(word))
+			return !has(word)
 		})
 		if fits && len(letters(words)) > len(letters(best)) {
 			best, address = words, value
