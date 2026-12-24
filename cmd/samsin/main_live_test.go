@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -43,8 +44,7 @@ const (
 	inkling = "modal:thinkingmachines/Inkling-2-Mini"
 	glimmer = "modal:meta-models/Muse-Glimmer-30B"
 
-	// This one is only in the tests that it always passes. It often does not call a tool when it is asked to, and can think for
-	// more than ten minutes.
+	// This one is only in the tests that do not need it to call a tool, since it often does not when it is asked to.
 	ministral = "modal:mistralai/Ministral-3-14B-Reasoning-2512"
 	deepseek  = "modal:deepseek-ai/DeepSeek-V4.1-Flash-1214" // Hosted by Modal, not on a server of ours.
 
@@ -94,8 +94,16 @@ func sayOK(model string) error {
 	_, err = m.Answer(context.Background(), llm.Request{Messages: []llm.ConversationMessage{
 		{Role: llm.RolePerson, Parts: []llm.Part{{Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Say ok."}}}},
 	}})
+	if errors.Is(err, llm.ErrCutOff) {
+		// The server has started, which is all that this is for.
+		return nil
+	}
 	return err
 }
+
+// attempts that a model has at a question whose right answer it can only have from what it was sent. A model can miss
+// what is in front of it, which is no fault of the program. If it was not sent, no attempt helps.
+const attempts = 3
 
 // sitting is what came of one run of the program with a real model.
 type sitting struct {
@@ -152,6 +160,23 @@ func tryToSit(t *testing.T, a pdstest.Account, model string, lines ...string) si
 	s.usages = readUsages(t, model, s.output)
 	is.True(t, len(s.requests) == 0 || len(s.usages) > 0, "the log does not say how many tokens were used")
 	return s
+}
+
+// sitUntil the model says one of the words. It is as [sit] with the line, and then with the other line for each further
+// attempt. It returns the first sitting.
+func sitUntil(t *testing.T, a pdstest.Account, model, line, again string, words ...string) sitting {
+	t.Helper()
+	first := sit(t, a, model, line)
+	for attempt := 1; ; attempt++ {
+		_, _, chain := readRecords(t, a)
+		said := strings.ToLower(lastWords(t, chain))
+		if slices.ContainsFunc(words, func(word string) bool { return strings.Contains(said, word) }) {
+			return first
+		}
+		is.True(t, attempt < attempts, said)
+		t.Logf("%v did not get it right in attempt %v: %v", model, attempt, said)
+		sit(t, a, model, again)
+	}
 }
 
 // readUsages from the log, and check that the provider used all that it was sent.
@@ -395,13 +420,10 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 		t.Run(short(pair[0])+" then "+short(pair[1]), func(t *testing.T) {
 			t.Parallel()
 			a := pdstest.NewAccount(t)
-			before := sit(t, a, pair[0], fmt.Sprintf("/file %q How many boats are there? Answer with a number only.", harbour))
-			_, _, half := readRecords(t, a)
-			is.True(t, strings.Contains(strings.ToLower(lastWords(t, half)), "3") || strings.Contains(strings.ToLower(lastWords(t, half)), "three"), lastWords(t, half))
-
-			after := sit(t, a, pair[1], lighthouse)
-			_, records, whole := readRecords(t, a)
-			is.True(t, strings.Contains(strings.ToLower(lastWords(t, whole)), "yellow"), lastWords(t, whole))
+			before := sitUntil(t, a, pair[0], fmt.Sprintf("/file %q How many boats are there? Answer with a number only.", harbour),
+				"Look at the picture and count the boats again. Answer with a number only.", "3", "three")
+			after := sitUntil(t, a, pair[1], lighthouse, "Look at the picture again. "+lighthouse, "yellow")
+			_, records, _ := readRecords(t, a)
 			for _, request := range []string{before.requests[0], after.requests[0]} {
 				is.True(t, strings.Contains(request, sent), "the image was not sent as it is")
 			}
@@ -455,15 +477,24 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 			if isAfter {
 				parts[2], parts[3] = parts[3], parts[2]
 			}
-			pieces, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), parts, tools))
-			is.NotError(t, err)
-			answer := ""
-			for _, p := range pieces {
-				if p.Kind == llm.Message && p.Clear != nil {
-					answer += p.Clear.Text
+			for attempt := 1; ; attempt++ {
+				pieces, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), parts, tools))
+				if !errors.Is(err, llm.ErrCutOff) {
+					is.NotError(t, err)
 				}
+				answer := ""
+				for _, p := range pieces {
+					if p.Kind == llm.Message && p.Clear != nil {
+						answer += p.Clear.Text
+					}
+				}
+				if strings.Contains(strings.ToLower(answer), "purple") {
+					return
+				}
+				said := fmt.Sprintf("attempt %v: %q of %v pieces, error %v", attempt, answer, len(pieces), err)
+				is.True(t, attempt < attempts, said)
+				t.Log(said)
 			}
-			is.True(t, strings.Contains(strings.ToLower(answer), "purple"), fmt.Sprintf("%q of %v pieces", answer, len(pieces)))
 		}
 		t.Run(short(model), func(t *testing.T) { ask(t, false) })
 		if model == ministral || model == deepseek {
@@ -497,7 +528,10 @@ func TestLiveAThoughtIsInThePrompt(t *testing.T) {
 					{Key: "3n56a6b22272b", Kind: llm.Message, Model: m.Info(), Clear: &llm.Content{Text: "Hello."}},
 					{Key: "3n56a6b22282b", Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Say ok."}},
 				}, tools))
-				is.NotError(t, err)
+				// The size of the prompt is known also if the answer was cut off.
+				if !errors.Is(err, llm.ErrCutOff) {
+					is.NotError(t, err)
+				}
 			}
 			usages := readUsages(t, model, log.String())
 			is.True(t, usages[1].input > usages[0].input+200, "the longer thought is not in the prompt")
