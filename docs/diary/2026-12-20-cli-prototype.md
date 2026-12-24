@@ -1558,3 +1558,67 @@ Rules 16 to 18 in `/llm/llm.go`, and rule 17 first, since it is not agreed. `ope
 ### Future work
 
 Rule 17 needs a decision, and perhaps a sentence in the spec. The model Lexicon's known values still lack `hetzner` and `modal`. What DeepSeek's and Mistral's own APIs do stays unverified. The Modal credits end on 2026-12-31, and the servers should be looked at again then.
+
+## Step 23: Answers from Ministral 3 that do not end
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-liveflake/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** `make test-live` failed once in ten minutes of waiting for Ministral 3 14B. Find out why with measurements, fix it in the right place, and show that it holds, without a test that hides a fault of ours.
+**Inferred intent:** Real-model runs that can be trusted: a failure should mean something.
+
+### What I did
+
+The log of the server still had the failed request, so I began there. Then I sent the exact requests of the live tests many times, and read the raw tokens.
+
+In `/provider/chat.go`, Ministral 3 now gets `"strict": true` on each tool, and a limit of 10,000 tokens instead of 16,000. In `/provider/http.go`, no error has the host of a server at Modal any more. In `/cmd/samsin/main_live_test.go`, a check has three attempts where a model may not do its part, and a cut-off answer is no failure where only the size of the prompt counts. What was sent is now looked at directly in more places, and a miss there fails at once. The counts are in `/docs/research/open-weight-model-shapes-2026-12-23.md`, under "Answers that do not end".
+
+### Why
+
+The server was warm, and wrote about 16,000 tokens at 25.5 to 27.9 a second until the client gave up. Usually the model had begun a tool call by mistake, and did its thinking where the tool's name should be. Only the server can stop that, and `strict` makes it do so. Thinking in circles is rarer, and `strict` does not stop it. There the limit has to come before the timeout, because the program asks again after a cut-off answer and not after a timeout.
+
+### What worked
+
+Asking for the raw tokens with `return_token_ids` showed the cause at once. In 25 of 150 answers the first token was `[TOOL_CALLS]`. With `strict`, 85 of 550 answers still began so, and all of them ended.
+
+### What didn't work
+
+My first probe did not stream, and its connections were cut without a word after about six and nine minutes. Go's client keeps its connections alive, so samsin does not have this. Streaming then gave `The read operation timed out` after two minutes with nothing received, because the server's parser holds back a tool's name until it ends. I took both for faults of the server until I looked at the tokens.
+
+`thinking_token_budget` looked like the right tool. The server took it and ignored it.
+
+The whole of `make test-live` ran six times and failed three times, never with Ministral. Each time it was another weakness of the tests:
+
+- Muse Glimmer 1.0 did not think about a puzzle, `the second model had no thought in between`. With three attempts it still missed twice in a row once, so the test no longer asks it for a thought where it is sent none.
+- Qwen4 wrote "Maybe I made an error: the dunlin" in a thought, and the test took `error: ` anywhere in the output for an error of the program.
+- GPT-6 Luna named the boat that it found right itself, and not the one that the last answer had said.
+
+The sixth run passed 120 of 120, none of them in a second attempt. After it a second review led to stricter tests, and those had only cheaper runs of 73 of the 120 cases, without most of the pairs with Gemini, Claude Sonnet, and GPT-6.2 Sol, since the ceiling for the providers was near. Its first try failed once: Qwen4 would not say the result, because the first question had told it not to. The later questions now say that it may.
+
+My first version of the attempts asked the image question again in the same conversation. All three reviewers disliked something about it: a model that is told to count again knows that its number was wrong.
+
+### What I learned
+
+A field that vLLM accepts is not a field that it obeys.
+
+The model also makes plain mistakes: in 5 of 150 answers it said that it had not been told the colour of the lamp, with the text in its prompt. So the test for a text beside a call would have failed now and then without any answer that did not end.
+
+### What was tricky
+
+More attempts must not let a fault of ours pass, and once they did. I sent the result of a tool as an empty text, and the test passed in its second attempt: Glimmer had worked out the product of the two long numbers in a thought of four minutes. So the test now looks for the result in the request, and a wrong product from the second model gets no other attempt.
+
+The other planted faults were caught: the thought left out, the text beside a call left out, the image left out, the image's bytes in the request where the model is not shown them, the thought dropped from an answer, an error in reading an answer, and the second model's answer not sent.
+
+Self-review had Claude fable, OpenAI gpt-6.3-astra at xhigh, and Gemini through `agy`, with `.env` out of the worktree. They agreed on the attempts, on a comment in `/provider/chat.go` that told what callers do, on a host with a port that was not hidden, and on errors while reading an answer. Two found the limit close to the timeout. I kept it: in nine hours of the server's log the slowest was 18.2 tokens a second, with eleven requests at once, and 25 alone. OpenAI alone saw that a missing size of the first prompt would let the thought test pass.
+
+A second round, by OpenAI and Gemini, was on the final tests. Both saw that some checks of our own code came after a reason to try again, so that a fault could cost one attempt and be gone in the next. They come first now. A thought that is lost also shows, since the model then wrote more tokens than the answer that is stored. I left one point: a model that begins a line of its own with `error: ` still fails the test.
+
+### What warrants review
+
+`openModal` in `/provider/chat.go`, and whether each test in `/cmd/samsin/main_live_test.go` still fails when it should. To run only the cases with Ministral: `make test-live TEST_LIVE_FLAGS="-run Live/Ministral"`.
+
+### Future work
+
+An answer of more than 10,000 tokens from Ministral 3 is now cut off, and the puzzles in Step 22 came close to that. A longer wait would need the server's `exit_grace_period` to be longer too. With `strict` the model still calls a tool that nobody asked for, about one time in seven for one request, and such a call is stored like any other.

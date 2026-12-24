@@ -264,7 +264,7 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 
 - **Earlier thoughts are in the prompt, those of finished turns too. Verified** in the rendered prompt.
 - **`reasoning_effort` does nothing. Verified** in the prompt, which said "Reasoning strength: high" all the same. The template reads `reasoning_strength` from `chat_template_kwargs`. The server gives no error. Samsin sends Glimmer no effort.
-- **It can skip its reasoning. Verified**: after a short history without any thought it answered an easy question without thinking in 14 of 17 tries. With a thought in the history it always thought, 16 of 16, and for a puzzle too, 24 of 24. So a conversation begun with Claude or GPT, whose thoughts are left out, can get fewer thoughts from Glimmer.
+- **It can skip its reasoning. Verified**: after a short history without any thought it answered an easy question without thinking in 14 of 17 tries. With a thought in the history it always thought, 16 of 16, and for a puzzle too, 24 of 24. **Corrected on 2026-12-24**: for the second puzzle of the live tests, after Claude, GPT, or Gemini, it did not think in 7 of 26 tries, and answered right all the same. The live tests no longer ask for a thought there. So a conversation begun with Claude or GPT, whose thoughts are left out, can get fewer thoughts from Glimmer.
 - **Another model's thought is used as its own. Verified**: a harbour named only in a made-up thought was given in 5 of 6 answers, and never without the thought, 6 of 6.
 - **Left out in the middle of a turn, nothing is refused. Verified**, and the answer was right in 8 of 8, as it was with its own reasoning and with another model's. Inkling did the same.
 - **A thought with nothing after it gets an empty answer behind it in the prompt. Verified** in the rendered prompt. It would take an answer that is only a thought.
@@ -332,6 +332,8 @@ So the 14B is only in the live tests that do not need it to call a tool: an imag
 Samsin now sends `strict` to this model, and a limit of 10,000 tokens instead of 16,000, which the server can write in ten minutes. An answer that reaches it was cut off, and the program asks again.
 
 The model also misses what is in front of it now and then: in the same runs it said that it had not been told a colour, which was in the text beside a call, in 5 of 150 answers, and once in 150 that it saw no image. The live tests now ask up to three times.
+
+**The live tests with it since then. Verified**: ten runs of its nine cases, and six of the whole suite, 144 of 144. No answer was cut off in them, and none needed a second attempt.
 
 ### DeepSeek V4.1 Flash 1214, hosted by Modal
 
