@@ -40,7 +40,8 @@ func openModal(m *Model, address string) error {
 		format.callsLast = true
 		m.starts = false
 	case "meta-models/Muse-Glimmer-30B":
-		// It is not shown the text of a message that has calls. An effort does nothing.
+		// This is 1.0, and none of it goes for 1.5. It is not shown the text of a message that has calls. An effort does
+		// nothing.
 		format.textApart = true
 		m.settings.effort = false
 	}

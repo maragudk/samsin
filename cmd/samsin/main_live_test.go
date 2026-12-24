@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,13 +38,14 @@ import (
 // Each test here asks real models, and costs money.
 
 const (
-	haiku    = "anthropic:claude-haiku-5-5"
-	luna     = "openai:gpt-6-luna"
-	helium   = "google:gemini-helium"
-	qwen     = "hetzner:Qwen/Qwen4-35B-A3B"
-	inkling  = "modal:thinkingmachines/Inkling-2-Mini"
-	glimmer  = "modal:meta-models/Muse-Glimmer-30B"
-	deepseek = "modal:deepseek-ai/DeepSeek-V4.1-Flash-1214" // Hosted by Modal, not on a server of ours.
+	haiku     = "anthropic:claude-haiku-5-5"
+	luna      = "openai:gpt-6-luna"
+	helium    = "google:gemini-helium"
+	qwen      = "hetzner:Qwen/Qwen4-35B-A3B"
+	inkling   = "modal:thinkingmachines/Inkling-2-Mini"
+	glimmer   = "modal:meta-models/Muse-Glimmer-30B" // This is 1.0.
+	glimmer15 = "modal:meta-models/Muse-Glimmer-1.5-30B"
+	deepseek  = "modal:deepseek-ai/DeepSeek-V4.1-Flash-1214" // Hosted by Modal, not on a server of ours.
 
 	// These two check whether the earlier part of a conversation is as they left it, and haiku and luna do not.
 	sonnet = "anthropic:claude-sonnet-5-6"
@@ -77,8 +79,9 @@ func startServer(t *testing.T, model string) {
 
 // servers of ours, by model. They are kept from test to test, so that each is asked to start only once.
 var servers = map[string]func() error{
-	inkling: sync.OnceValue(func() error { return sayOK(inkling) }),
-	glimmer: sync.OnceValue(func() error { return sayOK(glimmer) }),
+	inkling:   sync.OnceValue(func() error { return sayOK(inkling) }),
+	glimmer:   sync.OnceValue(func() error { return sayOK(glimmer) }),
+	glimmer15: sync.OnceValue(func() error { return sayOK(glimmer15) }),
 }
 
 func sayOK(model string) error {
@@ -286,6 +289,10 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 		{inkling, haiku}, {inkling, luna}, {inkling, helium}, {inkling, qwen},
 		{glimmer, haiku}, {glimmer, luna}, {glimmer, helium}, {glimmer, qwen}, {glimmer, inkling},
 		{haiku, glimmer}, {luna, glimmer}, {helium, glimmer}, {qwen, glimmer}, {inkling, glimmer},
+		{glimmer15, haiku}, {glimmer15, luna}, {glimmer15, helium}, {glimmer15, qwen}, {glimmer15, inkling},
+		{haiku, glimmer15}, {luna, glimmer15}, {helium, glimmer15}, {qwen, glimmer15}, {inkling, glimmer15},
+		// They are sent a text beside a call in opposite ways, from the same records.
+		{glimmer, glimmer15}, {glimmer15, glimmer},
 		{deepseek, haiku}, {deepseek, luna}, {deepseek, helium}, {deepseek, qwen}, {deepseek, inkling},
 		{haiku, deepseek}, {luna, deepseek}, {helium, deepseek}, {qwen, deepseek}, {inkling, deepseek},
 		{sonnet, sol}, {sol, sonnet}, {sonnet, inkling}, {sol, inkling}, {sonnet, helium}, {sol, helium},
@@ -458,6 +465,7 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 		{haiku, inkling}, {luna, inkling}, {helium, inkling}, {qwen, inkling},
 		{inkling, haiku}, {inkling, luna}, {inkling, helium}, {inkling, qwen},
 		{glimmer, haiku}, {glimmer, qwen}, {luna, glimmer}, {helium, glimmer}, {inkling, glimmer}, {glimmer, inkling},
+		{glimmer15, haiku}, {glimmer15, qwen}, {luna, glimmer15}, {helium, glimmer15}, {inkling, glimmer15}, {glimmer15, inkling},
 		{deepseek, haiku}, {deepseek, qwen}, {luna, deepseek}, {helium, deepseek}, {inkling, deepseek}, {deepseek, inkling},
 	} {
 		t.Run(short(pair[0])+" then "+short(pair[1]), func(t *testing.T) {
@@ -501,7 +509,7 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 // A text that the assistant said beside a tool call is seen again by the model, though some servers leave it out of the
 // prompt. The history is made up, since a model does not always say something before it calls a tool.
 func TestLiveATextBesideACallIsSeen(t *testing.T) {
-	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, deepseek} {
+	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, glimmer15, deepseek} {
 		ask := func(t *testing.T, isAfter bool) {
 			t.Parallel()
 			startServer(t, model)
@@ -518,7 +526,7 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 			text := func(s string) *llm.Content { return &llm.Content{Text: s} }
 			brain := llm.Info{Name: "brain", Provider: "human"}
 			// A made-up thought can come from any model whose thoughts are plain text. Only models that take those are sent it.
-			// Without one, Glimmer often does not think, and then does not look back.
+			// Without one, Muse Glimmer 1.0 often does not think, and then does not look back.
 			thinker := llm.Info{Name: "Qwen/Qwen4-35B-A3B", Provider: "hetzner"}
 			parts := []llm.Part{
 				{Key: "3n56a6b22252b", Kind: llm.Message, ByPerson: true, Model: brain, Clear: text("What is 12 * 12? Say first what you do.")},
@@ -559,10 +567,56 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 	}
 }
 
+// Muse Glimmer 1.5 is shown a text beside a tool call as a remark, and not as an answer that ended its turn. It sees the
+// text either way, so asking for it does not show the difference. After such answers it often stops where it should call a
+// tool. The server is asked for the prompt that it makes of the request.
+func TestLiveATextBesideACallIsARemark(t *testing.T) {
+	startServer(t, glimmer15)
+	providerName, name, _ := strings.Cut(glimmer15, ":")
+	var sent map[string]json.RawMessage
+	m, err := provider.Open(t.Context(), provider.Options{Provider: providerName, Name: name, Environ: liveEnviron(t, glimmer15),
+		Sent: func(body []byte) { is.NotError(t, json.Unmarshal(body, &sent)) }})
+	is.NotError(t, err)
+
+	text := func(s string) *llm.Content { return &llm.Content{Text: s} }
+	_, err = m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
+		{Key: "3n56a6b22252b", Kind: llm.Message, ByPerson: true, Clear: text("What is 12 * 12?")},
+		{Key: "3n56a6b22254b", Kind: llm.Thought, Model: m.Info(), Clear: text("I need the calculator.")},
+		{Key: "3n56a6b22262b", Kind: llm.Message, Model: m.Info(), Clear: text("I will use the calculator.")},
+		{Key: "3n56a6b22272b", Kind: llm.ToolCall, Model: m.Info(), Tool: "calculate", Clear: text(`{"expression":"12 * 12"}`)},
+		{Key: "3n56a6b22322b", Kind: llm.ToolResult, Model: m.Info(), Tool: "calculate", Call: "3n56a6b22272b", Clear: text("144")},
+	}, nil))
+	is.NotError(t, err)
+
+	post := func(path string, body, into any) {
+		t.Helper()
+		b, err := json.Marshal(body)
+		is.NotError(t, err)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, strings.TrimRight(os.Getenv("MODAL_GLIMMER15_URL"), "/")+path, bytes.NewReader(b))
+		is.True(t, err == nil, "the address of the server is not one")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+os.Getenv("MODAL_SAMSIN_TOKEN"))
+		res, err := http.DefaultClient.Do(req)
+		if failed, ok := errors.AsType[*url.Error](err); ok {
+			// Without the address.
+			err = failed.Err
+		}
+		is.NotError(t, err)
+		defer func() { _ = res.Body.Close() }()
+		is.Equal(t, http.StatusOK, res.StatusCode)
+		is.NotError(t, json.NewDecoder(res.Body).Decode(into))
+	}
+	var tokens struct{ Tokens []int }
+	post("/tokenize", map[string]any{"model": name, "messages": sent["messages"]}, &tokens)
+	var prompt struct{ Prompt string }
+	post("/detokenize", map[string]any{"model": name, "tokens": tokens.Tokens}, &prompt)
+	is.True(t, strings.Contains(prompt.Prompt, "assistant to=commentary<|message|>I will use the calculator.<|eom|><|start|>assistant to=calculate<|message|>"), prompt.Prompt)
+}
+
 // A thought in plain text is in the prompt when it is sent back. A server can leave it out without an error, for example
 // if it knows the thought by another name, and a model seldom shows whether it saw one. The size of the prompt does.
 func TestLiveAThoughtIsInThePrompt(t *testing.T) {
-	for _, model := range []string{qwen, inkling, glimmer, deepseek} {
+	for _, model := range []string{qwen, inkling, glimmer, glimmer15, deepseek} {
 		t.Run(short(model), func(t *testing.T) {
 			t.Parallel()
 			startServer(t, model)
@@ -690,7 +744,7 @@ func TestLiveRecordsAreTheOnlyState(t *testing.T) {
 		puzzle,
 		"Use the calculator to add 1 to that product.",
 	}
-	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, deepseek, sonnet, sol} {
+	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, glimmer15, deepseek, sonnet, sol} {
 		t.Run(short(model), func(t *testing.T) {
 			t.Parallel()
 			var live recorder

@@ -30,6 +30,7 @@ var environ = []string{
 	"MODAL_GEMMA4_26B_URL=https://gemma4-26b.example/",
 	"MODAL_INKLING2_MINI_URL=https://inkling2-mini.example",
 	"MODAL_GLIMMER1_URL=https://glimmer1.example",
+	"MODAL_GLIMMER15_URL=https://glimmer15.example",
 	"MODAL_DEEPSEEK_FLASH_1214_URL=https://deepseek.example",
 }
 
@@ -225,6 +226,7 @@ func TestOpen(t *testing.T) {
 			"google/gemma-4-26B-A4B-it":            "gemma4-26b.example",
 			"thinkingmachines/Inkling-2-Mini":      "inkling2-mini.example",
 			"meta-models/Muse-Glimmer-30B":         "glimmer1.example",
+			"meta-models/Muse-Glimmer-1.5-30B":     "glimmer15.example",
 			"deepseek-ai/DeepSeek-V4.1-Flash-1214": "deepseek.example",
 		} {
 			w := &wire{responses: []response{ok(chatHello)}}

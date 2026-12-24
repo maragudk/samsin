@@ -44,8 +44,10 @@
 //     take text but read it as JSON.
 //  15. Google refuses a tool call without opaque data of its own in a turn that is not finished. The first call of a message
 //     that has none gets the text that Google documents for a call by another model, in every request.
-//  16. A text that the assistant said before a tool call goes in one message with the call, or in a message of its own
-//     before it where the model would otherwise not be shown the text. Muse Glimmer 1.0 needs that.
+//  16. A text that the assistant said before a tool call goes in one message with the call. Muse Glimmer 1.5 needs that: it
+//     takes a text in a message of its own for the end of a turn, and then often stops where it should call a tool. Only
+//     where the model would otherwise not be shown the text does it go in a message of its own before the call. Muse
+//     Glimmer 1.0 needs that.
 //  17. There is no system message, but for a model that needs one from its maker, for example to think at all. That one goes
 //     with each request to the model, word for word as the maker publishes it. It is a setting of the request, and is not in
 //     the records. This is agreed in docs/spec.md, under "Data". No model in the prototype needs that.

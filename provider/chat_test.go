@@ -47,10 +47,11 @@ func TestChat(t *testing.T) {
 			`{"role":"assistant","reasoning":"4","tool_calls":[{"id":"{}","type":"function","function":{"name":"boil","arguments":"{}"}}]},{"role":"assistant","content":"5"}]}`), w.bodies[0])
 	})
 
-	t.Run("puts a text in a message before its calls for Muse Glimmer 1.0, which is not shown a text beside a call", func(t *testing.T) {
+	t.Run("puts a text in a message before its calls for Muse Glimmer 1.0, which is not shown a text beside a call, and not for 1.5, which takes such a message for the end of a turn", func(t *testing.T) {
 		for name, want := range map[string]string{
-			"modal:meta-models/Muse-Glimmer-30B": `{"role":"assistant","reasoning":"1","content":"2"},{"role":"assistant","tool_calls":[{"id":"{}",`,
-			"modal:google/gemma-4-12B-it":        `{"role":"assistant","reasoning":"1","content":"2","tool_calls":[{"id":"{}",`,
+			"modal:meta-models/Muse-Glimmer-30B":     `{"role":"assistant","reasoning":"1","content":"2"},{"role":"assistant","tool_calls":[{"id":"{}",`,
+			"modal:meta-models/Muse-Glimmer-1.5-30B": `{"role":"assistant","reasoning":"1","content":"2","tool_calls":[{"id":"{}",`,
+			"modal:google/gemma-4-12B-it":            `{"role":"assistant","reasoning":"1","content":"2","tool_calls":[{"id":"{}",`,
 		} {
 			w := &wire{responses: []response{ok(chatHello)}}
 			m := open(t, w, name)
@@ -94,8 +95,9 @@ func TestChat(t *testing.T) {
 
 	t.Run("sends no effort to a model that does nothing with it", func(t *testing.T) {
 		for name, want := range map[string]bool{
-			"modal:meta-models/Muse-Glimmer-30B": false,
-			"modal:google/gemma-4-12B-it":        true,
+			"modal:meta-models/Muse-Glimmer-30B":     false,
+			"modal:meta-models/Muse-Glimmer-1.5-30B": true,
+			"modal:google/gemma-4-12B-it":            true,
 		} {
 			w := &wire{responses: []response{ok(chatHello)}}
 			m := open(t, w, name)

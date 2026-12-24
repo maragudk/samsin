@@ -36,7 +36,7 @@ testnet-example:
 	./testnet/example.sh
 
 # Check the prototype with real models, against the running test network. It needs the keys in .env, takes
-# about eight minutes, and a few more if the servers at Modal have to start, and costs about half a dollar at the
+# about ten minutes, and a few more if the servers at Modal have to start, and costs about half a dollar at the
 # providers and one to two dollars at Modal.
 .PHONY: test-live
 test-live:
