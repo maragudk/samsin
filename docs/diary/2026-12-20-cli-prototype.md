@@ -1745,3 +1745,45 @@ Rule 5 and the end of `NewRequest` in `/llm/llm.go`, since it changes what every
 - Whether the spec should say in which order results are written or sent.
 - A text after a call, or a thought between a text and its call, still goes to Glimmer 1.5 apart from the call. It writes neither without streaming, but records by other models can hold them.
 - When a release of vLLM reads `use_ij_pos_encoding`, the server can move to it.
+
+## Step 26: Check 7, the trial, as a page
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** "Yes, start the survey. I won't be running the CLI." Then, offered a page in place of running it himself: "yes, Artifact". Then, having opened the page: "Yes, looks good."
+**Interpretation:** Check 7 of the agreed verification is Markus's own trial, ending with a look at the raw records, and it fails if the records look wrong to him. He would not run the command-line program, so the trial was run for him with real models and shown on a private Artifact page, with the raw records beside the conversation.
+**Inferred intent:** To judge the records, which he designed field by field, without spending his time on the terminal.
+
+### What I did
+
+A sub-agent ran the trial on 2026-12-24 against the local test network, in one account and two processes: Claude Haiku 5.5 with the calculator and `/testdata/media/harbour.png`; then, from the records alone, GPT-6 Luna, Google's image model drawing an apple, and Inkling 2 Mini on our server at Modal. It fetched the records over the PDS's own API, validated them with `lexicons.Validate`, `lexicons.ValidateKey`, and `lexicons.CheckRules`, and published one private page: the conversation by following each part's `parent`, every raw record, the other records in full, both terminal transcripts, and a list of things to look at. It changed nothing in the repository. I relayed what the page points out and asked whether the records look right.
+
+### Why
+
+All seven checks of the Verification at the top of this diary have to pass before the Goal is met. Checks 1 to 6 are run by `make test`, `make test-testnet`, `make test-live`, and the independent reader of Step 20's follow-up. Check 7 is a person's judgement and cannot be automated.
+
+### What worked
+
+Every step of the trial worked on the first run. There were 25 records: 16 parts (11 messages, 3 thoughts, 1 tool call, 1 result) in one unbranched chain, 5 models, and one each of tool set, persona, conversation meta, and assistant. All 25 validated, and all 42 strong links matched the record they name. Markus answered "Yes, looks good." With that, all seven checks have passed.
+
+### What didn't work
+
+Nothing failed. Google refused the thinking-level setting once, and the prototype asked again without it, as it is built to.
+
+### What I learned
+
+The page showed things the tests do not put in front of a reader: one `/file` line becomes two parts with the same `createdAt`; two things are sent that are in no record (a placeholder signature that Google needs on another model's call, and the sentence "This file is from you, the assistant:" before the assistant's own image); Google's signature on its image was 625,796 bytes beside an image of 236,030; two models had no `displayName`; the conversation had no title; and the PDS returns shorter field names first, so `$type` is not on top.
+
+### What was tricky
+
+The trial ran while a builder used the same worktree and test network, so the sub-agent was told to write only to the scratch folder, to start the network if needed, and never to stop it.
+
+### What warrants review
+
+The trial did not send opaque data back, since no model was asked again after producing any; the live tests cover that. It had no text beside a tool call, failed result, branch, or cut-off answer. Opaque text over 80 characters is cut on the page, so those records are not shown whole there. The page is private to Markus and is not in the repository.
+
+### Future work
+
+The design questions that the prototype raised are still to be settled one at a time: the order of results, text beside a call for a model the app does not know, refusals, summaries of thoughts, the known providers, long text in a blob, slow tools, and the rest of `/docs/TODO.md`.
