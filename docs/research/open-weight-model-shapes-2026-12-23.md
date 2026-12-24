@@ -317,10 +317,21 @@ Two sizes were tried, both Apache 2.0 and unquantized, on vLLM 0.35.0 with an L4
 
 - **The 3B** did not give the calculator the right numbers, or did not call it, in 4 of its 8 failures of the first check. In the other 4 it did not give what was asked from the conversation. The text beside a call is in its prompt, but it found it in only 11 of 24 further answers, and in 16 of 24 when the text was sent as a message of its own.
 - **The 14B reads a conversation well, and often does not call a tool.** As the second model it passed 14 of 15. As the first it passed 7 of 15: in 7 the calculator was not called with the right numbers, and in 1 there was no answer within the ten minutes that the prototype waits. The restart check failed twice because there were too few calls to check, and once for the ten minutes. The text beside a call was found in 24 of 24 further answers.
-- **It is slow.** It often wrote 4,000 to 10,000 tokens of thought for the puzzles in the test, at 18 to 25 tokens a second. The temperature of 0.7 that Mistral recommends made it worse: 9 of 12 puzzles were not done after 6,000 tokens, against 4 of 12 at the server's 1.0.
+- **It is slow.** On 2026-12-24 one answer alone was written at 25.5 to 27.9 tokens a second, and one among up to 24 at 22 to 23. It often wrote 4,000 to 10,000 tokens of thought for the puzzles in the test, at 18 to 25 tokens a second. The temperature of 0.7 that Mistral recommends made it worse: 9 of 12 puzzles were not done after 6,000 tokens, against 4 of 12 at the server's 1.0.
 - **No failure came from the records or from the form of a request.** When a model did its part, all checks passed: the IDs, the same start of the conversation byte for byte, and the cache.
 
-So the 14B is only in the live tests that it always passes: an image, a text beside a call, and a thought in the prompt.
+So the 14B is only in the live tests that do not need it to call a tool: an image, a text beside a call, and a thought in the prompt.
+
+**Answers that do not end, measured on 2026-12-24.** The live test for a thought in the prompt failed once: no answer within the ten minutes that the client waits. The server had started, and wrote at 25.5 to 27.9 tokens a second all that time, about 16,000 tokens. The very requests of the live tests were then sent again, many times each. There are two causes, and both are the model.
+
+- **It begins a call by mistake, and thinks where the tool's name should be. Verified**: in 25 of 150 answers to the request that failed, the first token was `[TOOL_CALLS]` and not `[THINK]`, and then came the thinking, as plain text. None of the 25 had ended after 600 tokens. The server's parser takes all of it as the name of a tool, and streams nothing. The model gives that first token a probability of 0.14 for this request, 0.008 for the same one with a long thought, 0.003 for a later question about an image, and next to nothing for a first question, with tools or without.
+- **With `"strict": true` on each tool this does not happen. Verified**: vLLM then allows only the names and arguments of the tools on offer. For the same request, 85 of 550 answers still began with a call, and every one was a real call that ended. The prompt is the same with and without it, token for token, and so is the cache. The model still calls a tool that nobody asked for.
+- **It thinks in circles. Verified**: with `strict`, 3 of 400 answers to that request and 1 of 150 to the one about an image had not ended after 4,000 tokens, and none of 450 to three others. One repeated "Okay." without end, and others said again and again that they were about to answer. Two answers in an earlier run, without `strict`, came to 16,000 tokens, after 702 and 706 seconds.
+- **The server stops neither by itself.** It takes `thinking_token_budget`, and ignored it without an error as it is deployed. **Verified**, once. It also has `repetition_detection`, which was not tried, and would not find thinking that goes on in new words.
+
+Samsin now sends `strict` to this model, and a limit of 10,000 tokens instead of 16,000, which the server can write in ten minutes. An answer that reaches it was cut off, and the program asks again.
+
+The model also misses what is in front of it now and then: in the same runs it said that it had not been told a colour, which was in the text beside a call, in 5 of 150 answers, and once in 150 that it saw no image. The live tests now ask up to three times.
 
 ### DeepSeek V4.1 Flash 1214, hosted by Modal
 
