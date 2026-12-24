@@ -335,6 +335,8 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 				after := sit(t, a, first, "What did the calculator return, and which boat did the last answer say is second from the left? Take both from what is above, and use no tool.")
 				_, records, all := readRecords(t, a)
 				checkRequest(t, a, space, records, all[:len(whole)+1], first, after.requests[0])
+				answer := jsonString(t, stored(t, a, space, whole[len(whole)-1].ClearContent))
+				is.True(t, strings.Contains(after.requests[0], answer), "the second model's answer was not sent to the first")
 
 				providerName, _, _ := strings.Cut(first, ":")
 				// All of what the first model was sent before is sent again, byte for byte, with more after it.
@@ -358,7 +360,10 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 					return "the first model used a tool"
 				}
 				is.True(t, strings.Contains(lastWords(t, all), product), "want "+product+" in: "+lastWords(t, all))
-				is.True(t, strings.Contains(lastWords(t, all), boat), "want "+boat+" in: "+lastWords(t, all))
+				if !strings.Contains(lastWords(t, all), boat) {
+					// It can name the boat that it finds right itself.
+					return fmt.Sprintf("want %v, from %q, in: %v", boat, lastWords(t, whole), lastWords(t, all))
+				}
 				thoughts := func(chain []record) (thoughts, opaque int) {
 					for _, r := range chain {
 						if r.Kind.Type == partNSID+"#thought" {
