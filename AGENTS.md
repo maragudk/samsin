@@ -49,3 +49,7 @@ Keep details of the web app out of this repository: its code, design, plans, and
 ### Inkling 2 Mini on Modal is part of every real-model test
 
 When a test or experiment runs against real models, include Inkling 2 Mini on our own Modal server (`experiments/modal/`, app `samsin-inkling2-mini` in the `maragu` workspace) beside the paid providers. On 2026-12-23 Markus said: "I think we should always try Inkling 2 on Modal as part of all tests. Maybe set cooldown a little longer. I have 400 USD Modal credits that expire end of month." maragubot's reading: a model we run ourselves is the case the hosted providers cannot show, so it belongs in every run; the apps must still scale to zero; and the freedom to spend GPU time ends with those credits on 2026-12-31, so ask again after that.
+
+### Only frontier open-weight models are worth testing
+
+When proposing open-weight models to test, propose current frontier ones only, and leave out older or small models even when their format is unusual. On 2026-12-24, offered gpt-oss-20b for its channel format, Markus said: "I don't want gpt-oss, way too old. I'm interested in frontier open weight models only." The same day he had Ministral 3 removed as "not representative", and declined more models at Fireworks: "I don't think we would learn much new." maragubot's reading: the aim is to know how the models people will actually use differ for stored conversations, so a quirk of an old or weak model is not a reason to test it.
