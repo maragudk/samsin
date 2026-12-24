@@ -162,23 +162,6 @@ func tryToSit(t *testing.T, a pdstest.Account, model string, lines ...string) si
 	return s
 }
 
-// sitUntil the model says one of the words. It is as [sit] with the line, and then with the other line for each further
-// attempt. It returns the first sitting.
-func sitUntil(t *testing.T, a pdstest.Account, model, line, again string, words ...string) sitting {
-	t.Helper()
-	first := sit(t, a, model, line)
-	for attempt := 1; ; attempt++ {
-		_, _, chain := readRecords(t, a)
-		said := strings.ToLower(lastWords(t, chain))
-		if slices.ContainsFunc(words, func(word string) bool { return strings.Contains(said, word) }) {
-			return first
-		}
-		is.True(t, attempt < attempts, said)
-		t.Logf("%v did not get it right in attempt %v: %v", model, attempt, said)
-		sit(t, a, model, again)
-	}
-}
-
 // readUsages from the log, and check that the provider used all that it was sent.
 func readUsages(t *testing.T, model, log string) []usage {
 	t.Helper()
@@ -419,15 +402,27 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 	} {
 		t.Run(short(pair[0])+" then "+short(pair[1]), func(t *testing.T) {
 			t.Parallel()
-			a := pdstest.NewAccount(t)
-			before := sitUntil(t, a, pair[0], fmt.Sprintf("/file %q How many boats are there? Answer with a number only.", harbour),
-				"Look at the picture and count the boats again. Answer with a number only.", "3", "three")
-			after := sitUntil(t, a, pair[1], lighthouse, "Look at the picture again. "+lighthouse, "yellow")
-			_, records, _ := readRecords(t, a)
-			for _, request := range []string{before.requests[0], after.requests[0]} {
-				is.True(t, strings.Contains(request, sent), "the image was not sent as it is")
+			// Each attempt is a new conversation, so that no wrong answer leads to the next one.
+			for attempt := 1; ; attempt++ {
+				a := pdstest.NewAccount(t)
+				before := sit(t, a, pair[0], fmt.Sprintf("/file %q How many boats are there? Answer with a number only.", harbour))
+				_, _, half := readRecords(t, a)
+				boats := strings.ToLower(lastWords(t, half))
+				after := sit(t, a, pair[1], lighthouse)
+				_, records, whole := readRecords(t, a)
+				colour := strings.ToLower(lastWords(t, whole))
+				for _, request := range []string{before.requests[0], after.requests[0]} {
+					is.True(t, strings.Contains(request, sent), "the image was not sent as it is")
+				}
+				checkLexicons(t, records)
+
+				if (strings.Contains(boats, "3") || strings.Contains(boats, "three")) && strings.Contains(colour, "yellow") {
+					return
+				}
+				said := fmt.Sprintf("attempt %v: %q boats, and %q", attempt, boats, colour)
+				is.True(t, attempt < attempts, said)
+				t.Log(said)
 			}
-			checkLexicons(t, records)
 		})
 	}
 
@@ -534,6 +529,8 @@ func TestLiveAThoughtIsInThePrompt(t *testing.T) {
 				}
 			}
 			usages := readUsages(t, model, log.String())
+			is.Equal(t, 2, len(usages))
+			is.True(t, usages[0].input > 0, "the size of the prompt is not known")
 			is.True(t, usages[1].input > usages[0].input+200, "the longer thought is not in the prompt")
 		})
 	}
