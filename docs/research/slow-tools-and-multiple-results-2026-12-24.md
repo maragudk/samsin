@@ -43,7 +43,7 @@ Quotes:
 - **Google**: "When the API returns parallel function calls 'FC1 + signature, FC2', the user response expected is 'FC1+ signature, FC2, FR1, FR2'. If you have them interleaved as 'FC1 + signature, FR1, FC2, FR2' the API will return a 400 error."
 - **DeepSeek, Anthropic format**: "the immediately following message must have the `user` role and include a `tool_result` for every tool call".
 
-**Text after a call in the same answer.** With an OpenAI async tool this is the point: "The response can contain both the async call and an answer." **Verified** [o-async]. For ordinary calls no provider's rule was found. Samsin's rule 18 moves such a text before the call for Mistral's and DeepSeek's models at Modal, and leaves it in place for the others.
+**Text after a call in the same answer.** With an OpenAI async tool this is the point: "The response can contain both the async call and an answer." **Verified** [o-async]. For ordinary calls no provider's rule was found. Samsin's rule 18 moves such a text before the call for DeepSeek's model at Modal, as it did for Ministral 3 until that was taken out of the prototype on 2026-12-24, and leaves it in place for the others.
 
 ### Open-weight models
 

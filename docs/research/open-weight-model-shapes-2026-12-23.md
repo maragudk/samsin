@@ -275,9 +275,11 @@ From the short list above Markus chose three: Muse Glimmer 1.0 (from E), DeepSee
 
 ### Ministral 3 Reasoning on our own vLLM
 
-Two sizes were tried, both Apache 2.0 and unquantized, on vLLM 0.35.0 with an L40S and Mistral's own tokenizer: `mistralai/Ministral-3-3B-Reasoning-2512`, 7.7 GB, and then `mistralai/Ministral-3-14B-Reasoning-2512`, 28 GB. They share the system message and the format, and the server treats them alike. The server now has the 14B, in the prototype as `modal:mistralai/Ministral-3-14B-Reasoning-2512`. Where two counts are given, the first is the 3B's and the second the 14B's.
+**Taken out of the prototype on 2026-12-24, and its server at Modal is removed.** Markus decided it: the small Ministral 3 models are probably not representative of open-weight models. They skip tool calls, begin calls by mistake, and think in circles, which made the runs with real models unreliable and expensive. All that was measured stays below. What it says of the server, the client, and the live tests was so until that day. The deployment file, `experiments/modal/mistral_ministral3.py`, is in git at commit `e1909fd`.
 
-**It differs in one way that matters: it thinks only if a system message tells it to.** The records hold everything as they are. Two rules for building a request were added, 17 and 18. The other expected difference, the IDs, does no harm. **Neither size is reliable enough to be in every live test.**
+Two sizes were tried, both Apache 2.0 and unquantized, on vLLM 0.35.0 with an L40S and Mistral's own tokenizer: `mistralai/Ministral-3-3B-Reasoning-2512`, 7.7 GB, and then `mistralai/Ministral-3-14B-Reasoning-2512`, 28 GB. They share the system message and the format, and the server treats them alike. The server had the 14B last, in the prototype as `modal:mistralai/Ministral-3-14B-Reasoning-2512`. Where two counts are given, the first is the 3B's and the second the 14B's.
+
+**It differs in one way that matters: it thinks only if a system message tells it to.** The records hold everything as they are. Two rules for building a request were added for it, 17 and 18. The other expected difference, the IDs, does no harm. **Neither size is reliable enough to be in every live test.**
 
 **The system message**
 
@@ -285,14 +287,14 @@ Two sizes were tried, both Apache 2.0 and unquantized, on vLLM 0.35.0 with an L4
 - **With the one that Mistral publishes beside the weights it does. Verified**: 130 of 130 and 180 of 180 first answers, with the example thought sent as a chunk of type `thinking`. As plain text with `[THINK]` in it, 11 of 12 each.
 - **With it, the model calls tools less often. Verified**: asked for two calls at once, it made none in 8 of 30 and 14 of 30 answers. Without it, or with "You are helpful.", it made both in 13 of 13 and 13 of 13.
 - **There is no setting for it.** Every `reasoning_effort`, `none` too, is refused with a 400. **Verified**, once for each of four values with each size.
-- **UNDECIDED.** Samsin sends Mistral's message to this model, word for word, in every request, and does not store it. This is rule 17 in `llm/llm.go`. It was built to be able to test, and is not agreed yet. Whatever is decided, all apps have to do the same: one that sent another message, or none, would get no thoughts and lose the whole cache: 0 tokens read of about 1,690, 3 of 3.
+- **Samsin sent Mistral's message to this model, word for word, in every request, and did not store it.** The spec has since settled it so for any model that needs such a message from its maker. No model in the prototype needs one now, as rule 17 in `llm/llm.go` says. All apps have to do the same: one that sent another message, or none, would get no thoughts and lose the whole cache: 0 tokens read of about 1,690, 3 of 3.
 
 **Calls and IDs**
 
 - **vLLM cuts an ID to its last nine characters, and the result still belongs to its call. Verified**: two results sent in the wrong order were put in the order of their calls in the prompt.
 - **The model sees no ID. Verified** in the rendered prompt. Other IDs give the same prompt and the same cache read, 3 of 3.
 - **Two calls whose IDs end in the same nine characters are refused. Verified**, once with each size: 400, "Duplicate tool call id". Record keys cannot do that within one answer. They are times in microseconds, and the last nine characters come round again only after about nine and a half hours.
-- **A message by the assistant between a call and its result is refused. Verified**, twice with each size: 400, "Not the same number of function calls and responses". A model can say something after a call in the same answer. Samsin now puts that before the call for this model (rule 18), and the model saw it, 3 of 3.
+- **A message by the assistant between a call and its result is refused. Verified**, twice with each size: 400, "Not the same number of function calls and responses". A model can say something after a call in the same answer. Samsin put that before the call for this model (rule 18), and the model saw it, 3 of 3.
 - **Two calls in one answer work. Verified**: 21 of 30 and 14 of 30 when asked for two at once. In 8 and 14 it made none, and in 1 and 2 it made one.
 - **String arguments stay strings. Verified**: eleven values that look like something else, 3 runs each. There was a call in 25 and 32 of the 33 answers, and never did a string become a number, a boolean, or an object. The model often copied more or less than the value, which is the model.
 
@@ -320,7 +322,7 @@ Two sizes were tried, both Apache 2.0 and unquantized, on vLLM 0.35.0 with an L4
 - **It is slow.** On 2026-12-24 one answer alone was written at 25.5 to 27.9 tokens a second, and one among up to 24 at 22 to 23. It often wrote 4,000 to 10,000 tokens of thought for the puzzles in the test, at 18 to 25 tokens a second. The temperature of 0.7 that Mistral recommends made it worse: 9 of 12 puzzles were not done after 6,000 tokens, against 4 of 12 at the server's 1.0.
 - **No failure came from the records or from the form of a request.** When a model did its part, all checks passed: the IDs, the same start of the conversation byte for byte, and the cache.
 
-So the 14B is only in the live tests that do not need it to call a tool: an image, a text beside a call, and a thought in the prompt.
+So the 14B was only in the live tests that do not need it to call a tool: an image, a text beside a call, and a thought in the prompt.
 
 **Answers that do not end, measured on 2026-12-24.** The live test for a thought in the prompt failed once: no answer within the ten minutes that the client waits. The server had started, and wrote at 25.5 to 27.9 tokens a second all that time, about 16,000 tokens. The very requests of the live tests were then sent again, many times each. There are two causes, and both are the model.
 
@@ -329,11 +331,11 @@ So the 14B is only in the live tests that do not need it to call a tool: an imag
 - **It thinks in circles. Verified**: with `strict`, 3 of 400 answers to that request and 1 of 150 to the one about an image had not ended after 4,000 tokens, and none of 450 to three others. One repeated "Okay." without end, and others said again and again that they were about to answer. Two answers in an earlier run, without `strict`, came to 16,000 tokens, after 702 and 706 seconds.
 - **The server stops neither by itself.** It takes `thinking_token_budget`, and ignored it without an error as it is deployed. **Verified**, once. It also has `repetition_detection`, which was not tried, and would not find thinking that goes on in new words.
 
-Samsin now sends `strict` to this model, and a limit of 10,000 tokens instead of 16,000, which the server can write in ten minutes. An answer that reaches it was cut off, and the program asks again.
+Samsin then sent `strict` to this model, and a limit of 10,000 tokens instead of 16,000, which the server could write in ten minutes. An answer that reached it was cut off, and the program asked again.
 
 The model also misses what is in front of it now and then: in the same runs it said that it had not been told a colour, which was in the text beside a call, in 5 of 150 answers, and once in 150 that it saw no image. The live tests now ask up to three times.
 
-**The live tests with it since then. Verified**: ten runs of its nine cases, and six of the whole suite, 144 of 144. No answer was cut off in them, and none needed a second attempt.
+**The live tests with it after that. Verified**: ten runs of its nine cases, and six of the whole suite, 144 of 144. No answer was cut off in them, and none needed a second attempt.
 
 ### DeepSeek V4.1 Flash 1214, hosted by Modal
 
@@ -343,7 +345,7 @@ The model also misses what is in front of it now and then: in the same runs it s
 
 **Reasoning**
 
-- **A thought comes back as `reasoning_content`, and only goes back as `reasoning_content`. Verified**, 3 runs in each of four cases. A long thought sent as `reasoning`, the name that vLLM uses, gave a prompt of 437 tokens, the same as without it. As `reasoning_content` it gave 609. An app that has the name wrong loses every thought and is told nothing. A new live test compares the two sizes for Qwen4, Inkling 2 Mini, Glimmer, Ministral 3, and this one.
+- **A thought comes back as `reasoning_content`, and only goes back as `reasoning_content`. Verified**, 3 runs in each of four cases. A long thought sent as `reasoning`, the name that vLLM uses, gave a prompt of 437 tokens, the same as without it. As `reasoning_content` it gave 609. An app that has the name wrong loses every thought and is told nothing. A live test compares the two sizes for Qwen4, Inkling 2 Mini, Glimmer, and this one.
 - **Earlier reasoning is not required. Verified**: left out, empty, or `null`, with and without tools, in the middle of a turn and after it, 3 of 3 in each of twelve cases. All 36 answers were right.
 - **A conversation begun with another model goes on. Verified**, 15 of 15, after Haiku 5.5, Luna, Helium, Qwen4, and Inkling 2 Mini. The first three have no reasoning that could be sent.
 - **With tools, all earlier reasoning is in the prompt. Without tools, none of it is**, not even in the middle of a turn. **Verified** by the size of the prompt. Samsin always offers tools. An app that stops offering them changes the prompt from the first thought on.

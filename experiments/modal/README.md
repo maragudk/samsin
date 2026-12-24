@@ -1,10 +1,10 @@
 # Models at Modal
 
-Five open-weight models, each served by vLLM on a GPU that we rent from [Modal](https://modal.com) by the second. The experiments in [../caching](../caching) send their requests to the first three. Their findings are in [docs/research/prompt-caching-experiments-2026-12-22.md](../../docs/research/prompt-caching-experiments-2026-12-22.md). What was tried on Muse Glimmer 1.0 and Ministral 3 is in [docs/research/open-weight-model-shapes-2026-12-23.md](../../docs/research/open-weight-model-shapes-2026-12-23.md).
+Four open-weight models, each served by vLLM on a GPU that we rent from [Modal](https://modal.com) by the second. The experiments in [../caching](../caching) send their requests to the first three. Their findings are in [docs/research/prompt-caching-experiments-2026-12-22.md](../../docs/research/prompt-caching-experiments-2026-12-22.md). What was tried on Muse Glimmer 1.0 is in [docs/research/open-weight-model-shapes-2026-12-23.md](../../docs/research/open-weight-model-shapes-2026-12-23.md), with what was tried on Ministral 3, whose server was removed on 2026-12-24.
 
-A running server costs real money, 2.10 to 2.80 US dollars an hour. It stops by itself after its last request came in: about two minutes after for the two Gemma servers, and about ten for Inkling 2 Mini, Muse Glimmer 1.0, and Ministral 3.
+A running server costs real money, 2.10 to 2.80 US dollars an hour. It stops by itself after its last request came in: about two minutes after for the two Gemma servers, and about ten for Inkling 2 Mini and Muse Glimmer 1.0.
 
-Modal also hosts a sixth model for us, DeepSeek V4.1 Flash 1214, on servers that are not ours. It is paid per token, and has [a section of its own](#deepseek-hosted-by-modal). Everything else here is about our own servers.
+Modal also hosts a fifth model for us, DeepSeek V4.1 Flash 1214, on servers that are not ours. It is paid per token, and has [a section of its own](#deepseek-hosted-by-modal). Everything else here is about our own servers.
 
 ## What is here
 
@@ -14,11 +14,10 @@ Modal also hosts a sixth model for us, DeepSeek V4.1 Flash 1214, on servers that
 | `gemma4_26b.py` | `samsin-gemma4-26b` | `google/gemma-4-26B-A4B-it` | A100, 80 GB | 2.69 |
 | `inkling2_mini.py` | `samsin-inkling2-mini` | `thinkingmachines/Inkling-2-Mini` | L40S, 48 GB | 1.99 |
 | `glimmer1.py` | `samsin-glimmer1` | `meta-models/Muse-Glimmer-30B` | A100, 80 GB | 2.69 |
-| `mistral_ministral3.py` | `samsin-mistral-ministral3` | `mistralai/Ministral-3-14B-Reasoning-2512` | L40S, 48 GB | 1.99 |
 
-Each file is a Modal app of its own, with a volume of the same name for the weights and for what vLLM compiles. All five use the image of vLLM 0.35.0, pinned by its digest, on one GPU. Each file pins the revision of its model. The weights of Gemma 4 26B A4B are 52 GB and those of Muse Glimmer 1.0 are 60 GB, more than an L40S holds, so they run on an A100 with 80 GB. The image for Gemma 4 12B also has the packages that vLLM needs to take sound; the other models take none.
+Each file is a Modal app of its own, with a volume of the same name for the weights and for what vLLM compiles. All four use the image of vLLM 0.35.0, pinned by its digest, on one GPU. Each file pins the revision of its model. The weights of Gemma 4 26B A4B are 52 GB and those of Muse Glimmer 1.0 are 60 GB, more than an L40S holds, so they run on an A100 with 80 GB. The image for Gemma 4 12B also has the packages that vLLM needs to take sound; the other models take none.
 
-The servers speak the OpenAI Chat Completions API, at `/v1/chat/completions`. They take prompts of up to 65,536 tokens, return the model's thoughts apart from its answer, and report what they read from the prompt cache. Ministral 3 thinks only when a system message tells it to. The prototype sends the one that Mistral publishes with the weights.
+The servers speak the OpenAI Chat Completions API, at `/v1/chat/completions`. They take prompts of up to 65,536 tokens, return the model's thoughts apart from its answer, and report what they read from the prompt cache.
 
 ## What you need
 
@@ -36,7 +35,7 @@ modal run experiments/modal/gemma4.py::download
 modal deploy experiments/modal/gemma4.py
 ```
 
-The first command puts the weights in the volume. It runs on a machine without a GPU, takes two to five minutes, and is needed once. The second deploys the server and prints its address. Do the same with `gemma4_26b.py`, `inkling2_mini.py`, `glimmer1.py`, and `mistral_ministral3.py`.
+The first command puts the weights in the volume. It runs on a machine without a GPU, takes two to five minutes, and is needed once. The second deploys the server and prints its address. Do the same with `gemma4_26b.py`, `inkling2_mini.py`, and `glimmer1.py`.
 
 Each download ends with `volume.commit()`. Without it the app can stop before the weights are in the volume, as happened with the 26B's largest file, of 50 GB. The server then fails to start, about once a minute for as long as requests come in.
 
@@ -72,7 +71,6 @@ MODAL_GEMMA4_URL=https://<address that deploy printed>
 MODAL_GEMMA4_26B_URL=https://<address that deploy printed>
 MODAL_INKLING2_MINI_URL=https://<address that deploy printed>
 MODAL_GLIMMER1_URL=https://<address that deploy printed>
-MODAL_MINISTRAL3_URL=https://<address that deploy printed>
 MODAL_DEEPSEEK_FLASH_1214_URL=https://<service_url of the endpoint>
 ```
 
@@ -84,7 +82,7 @@ To a request with no token, or a wrong one, the proxy itself answers 401, `{"err
 
 A server scales to zero. Some time after the last request came in, its container stops, and the next request starts a new one. There is one container at most. Add no setting that keeps one warm for good.
 
-That time is `scaledown_window`: two minutes for the two Gemma servers, and ten for Inkling 2 Mini, Muse Glimmer 1.0, and Ministral 3, which are for the tests with real models and have to stay warm through a run. The ten idle minutes cost about 0.35 US dollars each time on an L40S, and about 0.45 on the A100 that Muse Glimmer 1.0 has.
+That time is `scaledown_window`: two minutes for the two Gemma servers, and ten for Inkling 2 Mini and Muse Glimmer 1.0, which are for the tests with real models and have to stay warm through a run. The ten idle minutes cost about 0.35 US dollars each time on an L40S, and about 0.45 on the A100 that Muse Glimmer 1.0 has.
 
 A start took 76 to 138 seconds for Gemma 4 12B and Inkling 2 Mini, and 96 to 219 seconds for Gemma 4 26B A4B.
 
@@ -126,10 +124,9 @@ modal server logs samsin-gemma4/Server
 modal server logs samsin-gemma4-26b/Server
 modal server logs samsin-inkling2-mini/Server
 modal server logs samsin-glimmer1/Server
-modal server logs samsin-mistral-ministral3/Server
 ```
 
-vLLM logs no prompts by default, and nothing in the five files turns that on.
+vLLM logs no prompts by default, and nothing in the four files turns that on.
 
 ## Changing a server
 
@@ -145,14 +142,12 @@ modal app stop samsin-gemma4
 modal app stop samsin-gemma4-26b
 modal app stop samsin-inkling2-mini
 modal app stop samsin-glimmer1
-modal app stop samsin-mistral-ministral3
 modal volume delete samsin-gemma4
 modal volume delete samsin-gemma4-26b
 modal volume delete samsin-inkling2-mini
 modal volume delete samsin-glimmer1
-modal volume delete samsin-mistral-ministral3
 modal workspace proxy-tokens list
 modal workspace proxy-tokens delete <token ID of samsin-experiments>
 ```
 
-Then remove the seven lines from `.env`.
+Then remove the six lines from `.env`.
