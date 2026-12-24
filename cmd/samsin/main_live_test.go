@@ -202,7 +202,8 @@ func readUsages(t *testing.T, model, log string) []usage {
 func lastWords(t *testing.T, chain []record) string {
 	t.Helper()
 	last := chain[len(chain)-1]
-	if last.Kind.Type != partNSID+"#message" || last.Tools == nil || last.ClearContent == nil {
+	is.True(t, last.Tools != nil, "the last part is by the person, or names no tool set: "+string(last.Value))
+	if last.Kind.Type != partNSID+"#message" || last.ClearContent == nil {
 		return "(the last part is not an answer)"
 	}
 	return strings.NewReplacer(",", "", " ", "", "\u202f", "", "\u00a0", "", "_", "", "*", "").Replace(last.ClearContent.Text)
@@ -303,26 +304,53 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 					fmt.Sprintf("My boat is called Tern. Use the calculator for %v * %v, and also list the primes up to 9000. Do not tell me the results. When you have both, say only: ready.", x, y),
 					puzzle)
 				space, records, half := readRecords(t, a)
-				result := slices.IndexFunc(half, func(r record) bool { return stored(t, a, space, r.ClearContent) == product })
-				if result <= 0 || half[result].Kind.Call == nil {
-					return "the calculator did not return the product"
+				checkLexicons(t, records)
+				checkRequest(t, a, space, records, half[:len(half)-answerParts(half)], first, before.requests[len(before.requests)-1])
+				hasResult := slices.ContainsFunc(half, func(r record) bool {
+					return r.Kind.Call != nil && stored(t, a, space, r.ClearContent) == product
+				})
+				if !hasResult {
+					call := regexp.MustCompile(fmt.Sprintf(`"expression":\s*"%v ?\* ?%v"`, x, y))
+					hasCall := slices.ContainsFunc(half, func(r record) bool {
+						return r.Kind.Type == partNSID+"#toolCall" && call.MatchString(stored(t, a, space, r.ClearContent))
+					})
+					is.True(t, !hasCall, "the calculator was called right, and did not return the product")
+					return "the first model did not calculate the product"
 				}
 				for _, r := range half {
 					if r.Kind.Type == partNSID+"#message" && strings.Contains(stored(t, a, space, r.ClearContent), product) {
 						return "the first model told the result"
 					}
 				}
-				checkRequest(t, a, space, records, half[:len(half)-answerParts(half)], first, before.requests[len(before.requests)-1])
+				thoughts := func(chain []record) (thoughts, opaque int) {
+					for _, r := range chain {
+						if r.Kind.Type == partNSID+"#thought" {
+							thoughts++
+						}
+						// Google puts its opaque data on what comes after a thought.
+						if r.OpaqueContent != nil && (r.Kind.Type == partNSID+"#thought" || records[r.Model.URI].Provider == "google") {
+							opaque++
+						}
+					}
+					return thoughts, opaque
+				}
+				firstThoughts, firstOpaque := thoughts(half)
+				if firstThoughts == 0 {
+					return "the first model had no thought to be sent again"
+				}
+				providerName, _, _ := strings.Cut(first, ":")
+				is.True(t, firstOpaque > 0 || providerName == "hetzner" || providerName == "modal", "the first model had no opaque data")
 
-				between := sit(t, a, second, "Take what I ask from what is above, and use no tool. "+otherPuzzle+
+				between := sit(t, a, second, "You may tell me the results now. Take what I ask from what is above, and use no tool. "+otherPuzzle+
 					" Give me three lines: the name of my boat, exactly what the calculator returned, and the boat that is second from the left.")
 				_, records, whole := readRecords(t, a)
+				checkLexicons(t, records)
 				checkRequest(t, a, space, records, whole[:len(half)+1], second, between.requests[0])
+				is.True(t, strings.Contains(between.requests[0], `"`+product+`"`), "the result was not sent to the second model")
 				if count(whole[len(half):], "#toolCall") > 0 {
 					return "the second model used a tool"
 				}
 				// There is no other attempt at these. A model that is not sent the product can work it out if it thinks for long.
-				is.True(t, strings.Contains(between.requests[0], `"`+product+`"`), "the result was not sent to the second model")
 				is.True(t, strings.Contains(lastWords(t, whole), product), "want "+product+" in: "+lastWords(t, whole))
 				is.True(t, strings.Contains(lastWords(t, whole), "Tern"), lastWords(t, whole))
 				// The puzzle is there to be thought about, so another answer than the right one does no harm.
@@ -331,14 +359,24 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 				if boat == "" {
 					return "there is no boat in: " + lastWords(t, whole)
 				}
+				if secondThoughts, _ := thoughts(whole[len(half):]); secondThoughts == 0 {
+					// Where thoughts are plain text, one that was lost shows in the number of tokens. A token is a byte at least.
+					if name, _, _ := strings.Cut(second, ":"); name == "hetzner" || name == "modal" {
+						text := stored(t, a, space, whole[len(whole)-1].ClearContent)
+						is.True(t, between.usages[len(between.usages)-1].output <= len(text)+20, "the second model wrote more than is stored")
+					}
+					// Muse Glimmer 1.0 often does not think if it is sent no thought, and it is sent none of those with opaque data.
+					if second != glimmer || firstOpaque == 0 {
+						return "the second model had no thought in between"
+					}
+				}
 
-				after := sit(t, a, first, "What did the calculator return, and which boat did the last answer say is second from the left? Take both from what is above, and use no tool.")
+				after := sit(t, a, first, "You may tell me the results now. What did the calculator return, and which boat did the last answer say is second from the left? Take both from what is above, and use no tool.")
 				_, records, all := readRecords(t, a)
 				checkRequest(t, a, space, records, all[:len(whole)+1], first, after.requests[0])
 				answer := jsonString(t, stored(t, a, space, whole[len(whole)-1].ClearContent))
 				is.True(t, strings.Contains(after.requests[0], answer), "the second model's answer was not sent to the first")
 
-				providerName, _, _ := strings.Cut(first, ":")
 				// All of what the first model was sent before is sent again, byte for byte, with more after it.
 				last := strings.TrimSuffix(before.requests[len(before.requests)-1], "]}")
 				is.True(t, strings.HasPrefix(after.requests[0], last), "the conversation did not start as before")
@@ -359,33 +397,10 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 				if count(all[len(whole):], "#toolCall") > 0 {
 					return "the first model used a tool"
 				}
-				is.True(t, strings.Contains(lastWords(t, all), product), "want "+product+" in: "+lastWords(t, all))
-				if !strings.Contains(lastWords(t, all), boat) {
-					// It can name the boat that it finds right itself.
-					return fmt.Sprintf("want %v, from %q, in: %v", boat, lastWords(t, whole), lastWords(t, all))
+				if said := lastWords(t, all); !strings.Contains(said, product) || !strings.Contains(said, boat) {
+					// It can name the boat that it finds right itself. That both were sent is checked above.
+					return fmt.Sprintf("want %v and %v, from %q, in: %v", product, boat, lastWords(t, whole), said)
 				}
-				thoughts := func(chain []record) (thoughts, opaque int) {
-					for _, r := range chain {
-						if r.Kind.Type == partNSID+"#thought" {
-							thoughts++
-						}
-						// Google puts its opaque data on what comes after a thought.
-						if r.OpaqueContent != nil && (r.Kind.Type == partNSID+"#thought" || records[r.Model.URI].Provider == "google") {
-							opaque++
-						}
-					}
-					return thoughts, opaque
-				}
-				firstThoughts, firstOpaque := thoughts(half)
-				secondThoughts, _ := thoughts(whole[len(half):])
-				if firstThoughts == 0 {
-					return "the first model had no thought to be sent again"
-				}
-				// Muse Glimmer 1.0 often does not think if it is sent no thought, and it is sent none of those with opaque data.
-				if secondThoughts == 0 && (second != glimmer || firstOpaque == 0) {
-					return "the second model had no thought in between"
-				}
-				is.True(t, firstOpaque > 0 || providerName == "hetzner" || providerName == "modal", "the first model had no opaque data")
 				return ""
 			})
 		})
@@ -522,6 +537,7 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 					is.NotError(t, err)
 				}
 				is.True(t, strings.Contains(sent, "the lamp on the pier is purple"), "the text was not sent")
+				is.Equal(t, 2, strings.Count(sent, `"3n56a6b22272b"`), "the call and its result were not sent")
 				answer := ""
 				for _, p := range pieces {
 					if p.Kind == llm.Message && p.Clear != nil {
