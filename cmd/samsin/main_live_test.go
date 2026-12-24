@@ -343,12 +343,14 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 				checkLexicons(t, records)
 				checkRequest(t, a, space, records, whole[:len(half)+1], second, between.requests[0])
 				is.True(t, strings.Contains(between.requests[0], `"`+product+`"`), "the result was not sent to the second model")
+				is.True(t, strings.Contains(between.requests[0], "My boat is called Tern."), "the name of the boat was not sent to the second model")
 				if count(whole[len(half):], "#toolCall") > 0 {
 					return "the second model used a tool"
 				}
-				// There is no other attempt at these. A model that is not sent the product can work it out if it thinks for long.
-				is.True(t, strings.Contains(lastWords(t, whole), product), "want "+product+" in: "+lastWords(t, whole))
-				is.True(t, strings.Contains(lastWords(t, whole), "Tern"), lastWords(t, whole))
+				// That both were sent is checked above. A model that is not sent the product can work it out if it thinks for long.
+				if said := lastWords(t, whole); !strings.Contains(said, product) || !strings.Contains(said, "Tern") {
+					return fmt.Sprintf("want %v and Tern from the second model, in: %v", product, said)
+				}
 				// The puzzle is there to be thought about, so another answer than the right one does no harm.
 				thirdLine := lastWords(t, whole)[strings.LastIndex(strings.TrimSpace(lastWords(t, whole)), "\n")+1:]
 				boat := regexp.MustCompile("Auk|Coot|Dunlin|Eider").FindString(thirdLine)
