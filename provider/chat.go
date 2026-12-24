@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -44,28 +43,6 @@ func openModal(m *Model, address string) error {
 		// It is not shown the text of a message that has calls. An effort does nothing.
 		format.textApart = true
 		m.settings.effort = false
-	case "mistralai/Ministral-3-14B-Reasoning-2512":
-		// This is SYSTEM_PROMPT.txt, which Mistral publishes with the weights. The model thinks only if it is told to, and
-		// refuses every effort. The thought is not one the model had, but shows it the form.
-		// UNDECIDED: whether an app sends such a message is not agreed yet, see rule 17 in [llm].
-		format.system = arr(
-			obj(member{"type", str("text")}, member{"text", str("# HOW YOU SHOULD THINK AND ANSWER\n\n" +
-				"First draft your thinking process (inner monologue) until you arrive at a response. " +
-				"Format your response using Markdown, and use LaTeX for any mathematical equations. " +
-				"Write both your thoughts and the response in the same language as the input.\n\n" +
-				"Your thinking process must follow the template below:")}),
-			obj(member{"type", str("thinking")}, member{"thinking", str("Your thoughts or/and draft, like working through an exercise on scratch paper. " +
-				"Be as casual and as long as you want until you are confident to generate the response to the user.")}),
-			obj(member{"type", str("text")}, member{"text", str("Here, provide a self-contained response.")}),
-		)
-		format.callsLast = true
-		m.settings.effort = false
-		// It sometimes begins a tool call by mistake, and then thinks in the place of the tool's name until the limit. This
-		// makes the server allow only a call of a tool on offer.
-		format.strict = true
-		// It can also think in circles. The server writes at least 18 tokens a second for each of many requests, so it gets
-		// to this limit within the client's timeout, and the error is [llm.ErrCutOff].
-		format.maxOutput = 10_000
 	}
 	openChat(m, address+"/v1/", format)
 	return nil
@@ -75,16 +52,10 @@ func openModal(m *Model, address string) error {
 type chatFormat struct {
 	// reasoning is the member of a message that holds a thought.
 	reasoning string
-	// system is the content of the system message that the model needs in order to think, if it needs one.
-	system raw
 	// textApart puts a text that comes before a call in a message of its own.
 	textApart bool
 	// callsLast puts what comes after a call before it, since the provider refuses it between the call and its result.
 	callsLast bool
-	// strict asks the server to let the model write only calls that fit the tools on offer.
-	strict bool
-	// maxOutput is the most tokens in an answer, or zero for the usual [maxOutput].
-	maxOutput int
 }
 
 func openChat(m *Model, base string, format chatFormat) {
@@ -99,9 +70,6 @@ func openChat(m *Model, base string, format chatFormat) {
 // one text, and then calls, so parts in another order start another message. With textApart, so does a call after a text.
 func (f chatFormat) build(name string, req llm.Request, s settings) (raw, error) {
 	var messages []raw
-	if f.system != "" {
-		messages = append(messages, obj(member{"role", str("system")}, member{"content", f.system}))
-	}
 	for _, m := range withFilesByPerson(req.Messages) {
 		switch m.Role {
 		case llm.RolePerson:
@@ -174,19 +142,16 @@ func (f chatFormat) build(name string, req llm.Request, s settings) (raw, error)
 		}
 	}
 
-	var tools, limit, effort, strict raw
-	if f.strict {
-		strict = "true"
-	}
+	var tools, limit, effort raw
 	if len(req.Tools) > 0 {
 		var list []raw
 		for _, t := range req.Tools {
-			list = append(list, obj(member{"type", str("function")}, member{"function", obj(member{"name", str(t.Name)}, member{"description", optional(t.Description)}, member{"parameters", raw(t.Schema)}, member{"strict", strict})}))
+			list = append(list, obj(member{"type", str("function")}, member{"function", obj(member{"name", str(t.Name)}, member{"description", optional(t.Description)}, member{"parameters", raw(t.Schema)})}))
 		}
 		tools = arr(list...)
 	}
 	if s.limit {
-		limit = num(cmp.Or(f.maxOutput, maxOutput))
+		limit = num(maxOutput)
 	}
 	if s.effort {
 		// Not every one of these models knows a medium effort.

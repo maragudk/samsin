@@ -30,7 +30,6 @@ var environ = []string{
 	"MODAL_GEMMA4_26B_URL=https://gemma4-26b.example/",
 	"MODAL_INKLING2_MINI_URL=https://inkling2-mini.example",
 	"MODAL_GLIMMER1_URL=https://glimmer1.example",
-	"MODAL_MINISTRAL3_URL=https://ministral3.example",
 	"MODAL_DEEPSEEK_FLASH_1214_URL=https://deepseek.example",
 }
 
@@ -222,12 +221,11 @@ func TestOpen(t *testing.T) {
 
 	t.Run("finds the server at Modal whose variable has the most of the model's name", func(t *testing.T) {
 		for name, host := range map[string]string{
-			"google/gemma-4-12B-it":                    "gemma4.example",
-			"google/gemma-4-26B-A4B-it":                "gemma4-26b.example",
-			"thinkingmachines/Inkling-2-Mini":          "inkling2-mini.example",
-			"meta-models/Muse-Glimmer-30B":             "glimmer1.example",
-			"mistralai/Ministral-3-14B-Reasoning-2512": "ministral3.example",
-			"deepseek-ai/DeepSeek-V4.1-Flash-1214":     "deepseek.example",
+			"google/gemma-4-12B-it":                "gemma4.example",
+			"google/gemma-4-26B-A4B-it":            "gemma4-26b.example",
+			"thinkingmachines/Inkling-2-Mini":      "inkling2-mini.example",
+			"meta-models/Muse-Glimmer-30B":         "glimmer1.example",
+			"deepseek-ai/DeepSeek-V4.1-Flash-1214": "deepseek.example",
 		} {
 			w := &wire{responses: []response{ok(chatHello)}}
 			m := open(t, w, "modal:"+name)

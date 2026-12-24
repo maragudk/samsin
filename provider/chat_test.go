@@ -66,9 +66,8 @@ func TestChat(t *testing.T) {
 	t.Run("puts what was said after a call before it, for a model that refuses it between the call and its result", func(t *testing.T) {
 		said, called := `{"role":"assistant","content":"2"`, `"tool_calls":[{"id":"1","type":"function","function":{"name":"boil","arguments":"{}"}}]}`
 		for name, want := range map[string]string{
-			"modal:deepseek-ai/DeepSeek-V4.1-Flash-1214":     said + "," + called,
-			"modal:mistralai/Ministral-3-14B-Reasoning-2512": said + "," + called,
-			"modal:google/gemma-4-12B-it":                    `{"role":"assistant",` + called + "," + said + "}",
+			"modal:deepseek-ai/DeepSeek-V4.1-Flash-1214": said + "," + called,
+			"modal:google/gemma-4-12B-it":                `{"role":"assistant",` + called + "," + said + "}",
 		} {
 			w := &wire{responses: []response{ok(chatHello)}}
 			m := open(t, w, name)
@@ -93,65 +92,16 @@ func TestChat(t *testing.T) {
 		is.True(t, strings.Contains(w.bodies[0], `"messages":[{"role":"assistant","reasoning_content":"Tea.","content":"Tea?"}]`), w.bodies[0])
 	})
 
-	t.Run("starts with the system message that Ministral 3 needs in order to think, and sends no other model one", func(t *testing.T) {
-		for name, want := range map[string]string{
-			"modal:mistralai/Ministral-3-14B-Reasoning-2512": `[{"role":"system","content":[` +
-				`{"type":"text","text":"# HOW YOU SHOULD THINK AND ANSWER\n\nFirst draft your thinking process (inner monologue) until you arrive at a response. ` +
-				`Format your response using Markdown, and use LaTeX for any mathematical equations. Write both your thoughts and the response in the same language as the input.` +
-				`\n\nYour thinking process must follow the template below:"},` +
-				`{"type":"thinking","thinking":"Your thoughts or/and draft, like working through an exercise on scratch paper. ` +
-				`Be as casual and as long as you want until you are confident to generate the response to the user."},` +
-				`{"type":"text","text":"Here, provide a self-contained response."}]},{"role":"user",`,
-			"modal:google/gemma-4-12B-it": `[{"role":"user",`,
-		} {
-			w := &wire{responses: []response{ok(chatHello)}}
-			m := open(t, w, name)
-			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{{Key: "1", Kind: llm.Message, ByPerson: true, Clear: text("Tea?")}}, nil))
-			is.NotError(t, err)
-			_, messages, _ := strings.Cut(w.bodies[0], `"messages":`)
-			is.True(t, strings.HasPrefix(messages, want), w.bodies[0])
-			is.True(t, strings.HasSuffix(messages, `{"role":"user","content":[{"type":"text","text":"Tea?"}]}]}`), w.bodies[0])
-		}
-	})
-
-	t.Run("sends no effort to a model that refuses it or does nothing with it", func(t *testing.T) {
+	t.Run("sends no effort to a model that does nothing with it", func(t *testing.T) {
 		for name, want := range map[string]bool{
-			"modal:mistralai/Ministral-3-14B-Reasoning-2512": false,
-			"modal:meta-models/Muse-Glimmer-30B":             false,
-			"modal:google/gemma-4-12B-it":                    true,
+			"modal:meta-models/Muse-Glimmer-30B": false,
+			"modal:google/gemma-4-12B-it":        true,
 		} {
 			w := &wire{responses: []response{ok(chatHello)}}
 			m := open(t, w, name)
 			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), history(), nil))
 			is.NotError(t, err)
 			is.Equal(t, want, strings.Contains(w.bodies[0], `"reasoning_effort":`), w.bodies[0])
-		}
-	})
-
-	t.Run("has the server hold Ministral 3 to the tools on offer, since it can otherwise think in place of a tool's name without end", func(t *testing.T) {
-		for name, want := range map[string]string{
-			"modal:mistralai/Ministral-3-14B-Reasoning-2512": `"parameters":{"type":"object"},"strict":true}}],`,
-			"modal:google/gemma-4-12B-it":                    `"parameters":{"type":"object"}}}],`,
-		} {
-			w := &wire{responses: []response{ok(chatHello)}}
-			m := open(t, w, name)
-			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), history(), tools))
-			is.NotError(t, err)
-			is.True(t, strings.Contains(w.bodies[0], want), w.bodies[0])
-			is.Equal(t, strings.Count(want, "strict")*len(tools), strings.Count(w.bodies[0], `"strict":true`))
-		}
-	})
-
-	t.Run("lets Ministral 3 write no more than its server can in the time that the client waits", func(t *testing.T) {
-		for name, want := range map[string]string{
-			"modal:mistralai/Ministral-3-14B-Reasoning-2512": `"max_tokens":10000,`,
-			"modal:google/gemma-4-12B-it":                    `"max_tokens":16000,`,
-		} {
-			w := &wire{responses: []response{ok(chatHello)}}
-			m := open(t, w, name)
-			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), history(), nil))
-			is.NotError(t, err)
-			is.True(t, strings.Contains(w.bodies[0], want), w.bodies[0])
 		}
 	})
 

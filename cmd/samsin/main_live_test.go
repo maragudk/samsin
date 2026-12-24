@@ -37,16 +37,13 @@ import (
 // Each test here asks real models, and costs money.
 
 const (
-	haiku   = "anthropic:claude-haiku-5-5"
-	luna    = "openai:gpt-6-luna"
-	helium  = "google:gemini-helium"
-	qwen    = "hetzner:Qwen/Qwen4-35B-A3B"
-	inkling = "modal:thinkingmachines/Inkling-2-Mini"
-	glimmer = "modal:meta-models/Muse-Glimmer-30B"
-
-	// This one is only in the tests that do not need it to call a tool, since it often does not when it is asked to.
-	ministral = "modal:mistralai/Ministral-3-14B-Reasoning-2512"
-	deepseek  = "modal:deepseek-ai/DeepSeek-V4.1-Flash-1214" // Hosted by Modal, not on a server of ours.
+	haiku    = "anthropic:claude-haiku-5-5"
+	luna     = "openai:gpt-6-luna"
+	helium   = "google:gemini-helium"
+	qwen     = "hetzner:Qwen/Qwen4-35B-A3B"
+	inkling  = "modal:thinkingmachines/Inkling-2-Mini"
+	glimmer  = "modal:meta-models/Muse-Glimmer-30B"
+	deepseek = "modal:deepseek-ai/DeepSeek-V4.1-Flash-1214" // Hosted by Modal, not on a server of ours.
 
 	// These two check whether the earlier part of a conversation is as they left it, and haiku and luna do not.
 	sonnet = "anthropic:claude-sonnet-5-6"
@@ -80,9 +77,8 @@ func startServer(t *testing.T, model string) {
 
 // servers of ours, by model. They are kept from test to test, so that each is asked to start only once.
 var servers = map[string]func() error{
-	inkling:   sync.OnceValue(func() error { return sayOK(inkling) }),
-	glimmer:   sync.OnceValue(func() error { return sayOK(glimmer) }),
-	ministral: sync.OnceValue(func() error { return sayOK(ministral) }),
+	inkling: sync.OnceValue(func() error { return sayOK(inkling) }),
+	glimmer: sync.OnceValue(func() error { return sayOK(glimmer) }),
 }
 
 func sayOK(model string) error {
@@ -456,7 +452,6 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 		{haiku, inkling}, {luna, inkling}, {helium, inkling}, {qwen, inkling},
 		{inkling, haiku}, {inkling, luna}, {inkling, helium}, {inkling, qwen},
 		{glimmer, haiku}, {glimmer, qwen}, {luna, glimmer}, {helium, glimmer}, {inkling, glimmer}, {glimmer, inkling},
-		{ministral, haiku}, {ministral, qwen}, {luna, ministral}, {helium, ministral}, {inkling, ministral}, {ministral, inkling},
 		{deepseek, haiku}, {deepseek, qwen}, {luna, deepseek}, {helium, deepseek}, {inkling, deepseek}, {deepseek, inkling},
 	} {
 		t.Run(short(pair[0])+" then "+short(pair[1]), func(t *testing.T) {
@@ -500,7 +495,7 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 // A text that the assistant said beside a tool call is seen again by the model, though some servers leave it out of the
 // prompt. The history is made up, since a model does not always say something before it calls a tool.
 func TestLiveATextBesideACallIsSeen(t *testing.T) {
-	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, ministral, deepseek} {
+	for _, model := range []string{haiku, luna, helium, qwen, inkling, glimmer, deepseek} {
 		ask := func(t *testing.T, isAfter bool) {
 			t.Parallel()
 			startServer(t, model)
@@ -551,8 +546,8 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 			})
 		}
 		t.Run(short(model), func(t *testing.T) { ask(t, false) })
-		if model == ministral || model == deepseek {
-			// These refuse a text between the call and its result, so it goes before the call.
+		if model == deepseek {
+			// It refuses a text between the call and its result, so the text goes before the call.
 			t.Run(short(model)+" after the call", func(t *testing.T) { ask(t, true) })
 		}
 	}
@@ -561,7 +556,7 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 // A thought in plain text is in the prompt when it is sent back. A server can leave it out without an error, for example
 // if it knows the thought by another name, and a model seldom shows whether it saw one. The size of the prompt does.
 func TestLiveAThoughtIsInThePrompt(t *testing.T) {
-	for _, model := range []string{qwen, inkling, glimmer, ministral, deepseek} {
+	for _, model := range []string{qwen, inkling, glimmer, deepseek} {
 		t.Run(short(model), func(t *testing.T) {
 			t.Parallel()
 			startServer(t, model)

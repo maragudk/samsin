@@ -6,7 +6,7 @@
 // A provider keeps nothing between requests, so each request holds the whole conversation. Two apps that continue the
 // same conversation must build the same request from the same records. Otherwise the provider's prompt cache misses, and
 // some providers refuse a request whose earlier content has changed. These are the rules. [NewRequest] follows 1 to 6,
-// and a [Model] follows 7 to 17 when it writes the request in its provider's own format. A [Part] has the text of a blob
+// and a [Model] follows 7 to 18 when it writes the request in its provider's own format. A [Part] has the text of a blob
 // that is text by rule 9, so a model sees a [File] only for the others.
 //
 //  1. The parts go in the order of the chain. None is moved.
@@ -46,11 +46,11 @@
 //     that has none gets the text that Google documents for a call by another model, in every request.
 //  16. A text that the assistant said before a tool call goes in one message with the call, or in a message of its own
 //     before it where the model would otherwise not be shown the text. Muse Glimmer 1.0 needs that.
-//  17. There is no system message, but for a model that thinks only if one tells it to. It is then sent the one that its
-//     maker publishes, word for word, in every request. Like how much to think, this is taken as a setting of the
-//     request, and is not in the records. Ministral 3 needs that. UNDECIDED: this rule is not agreed yet, only tried.
+//  17. There is no system message, since no model here needs one. The spec covers a model that needs one from its maker,
+//     for example to think at all: docs/spec.md, under "Data". It goes with each request to that model, word for word as
+//     the maker publishes it, and is not in the records.
 //  18. A text or a thought that came after a tool call in the same answer goes before the call, for a provider that refuses
-//     anything between the call and its result. Mistral's and DeepSeek's models at Modal need that.
+//     anything between the call and its result. DeepSeek's model at Modal needs that.
 package llm
 
 import (
