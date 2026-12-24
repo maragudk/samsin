@@ -101,9 +101,22 @@ func sayOK(model string) error {
 	return err
 }
 
-// attempts that a model has at a question whose right answer it can only have from what it was sent. A model can miss
-// what is in front of it, which is no fault of the program. If it was not sent, no attempt helps.
-const attempts = 3
+// try the check until the models do their part in it, at most three times, each from the start. The check returns what a
+// model did not do, or nothing. A model can miss what is in front of it, or not think, which is no fault of the program. If
+// it was not sent what it needs, no attempt may help. What the program can get wrong fails the test in any attempt.
+func try(t *testing.T, check func() string) {
+	t.Helper()
+	const attempts = 3
+	for attempt := 1; ; attempt++ {
+		missed := check()
+		if missed == "" {
+			return
+		}
+		missed = fmt.Sprintf("attempt %v: %v", attempt, missed)
+		is.True(t, attempt < attempts, missed)
+		t.Log(missed)
+	}
+}
 
 // sitting is what came of one run of the program with a real model.
 type sitting struct {
@@ -178,13 +191,13 @@ func readUsages(t *testing.T, model, log string) []usage {
 	return usages
 }
 
-// lastWords of the assistant, from the records, without the separators that a model may put in a number.
+// lastWords of the assistant, from the records, without the separators that a model may put in a number. If the
+// assistant did not end with an answer, it says so.
 func lastWords(t *testing.T, chain []record) string {
 	t.Helper()
 	last := chain[len(chain)-1]
-	is.Equal(t, partNSID+"#message", last.Kind.Type)
-	if last.Tools == nil || last.ClearContent == nil {
-		t.Fatalf("the last part is not an answer: %s", last.Value)
+	if last.Kind.Type != partNSID+"#message" || last.Tools == nil || last.ClearContent == nil {
+		return "(the last part is not an answer)"
 	}
 	return strings.NewReplacer(",", "", " ", "", "\u202f", "", "\u00a0", "", "_", "", "*", "").Replace(last.ClearContent.Text)
 }
@@ -275,75 +288,94 @@ func TestLiveAnotherModelContinues(t *testing.T) {
 			t.Parallel()
 			startServer(t, first)
 			startServer(t, second)
-			a := pdstest.NewAccount(t)
-			x, y := 100_000_000+rand.Int64N(100_000_000), 10_000_000+rand.Int64N(10_000_000)
-			product := fmt.Sprint(x * y)
+			try(t, func() string {
+				a := pdstest.NewAccount(t)
+				x, y := 100_000_000+rand.Int64N(100_000_000), 10_000_000+rand.Int64N(10_000_000)
+				product := fmt.Sprint(x * y)
 
-			before := sit(t, a, first,
-				fmt.Sprintf("My boat is called Tern. Use the calculator for %v * %v, and also list the primes up to 9000. Do not tell me the results. When you have both, say only: ready.", x, y),
-				puzzle)
-			space, records, half := readRecords(t, a)
-			result := slices.IndexFunc(half, func(r record) bool { return stored(t, a, space, r.ClearContent) == product })
-			is.True(t, result > 0 && half[result].Kind.Call != nil, "the calculator did not return the product")
-			for _, r := range half {
-				is.True(t, r.Kind.Type != partNSID+"#message" || !strings.Contains(stored(t, a, space, r.ClearContent), product), "the first model told the result")
-			}
-			checkRequest(t, a, space, records, half[:len(half)-answerParts(half)], first, before.requests[len(before.requests)-1])
-
-			between := sit(t, a, second, "Take what I ask from what is above, and use no tool. "+otherPuzzle+
-				" Give me three lines: the name of my boat, exactly what the calculator returned, and the boat that is second from the left.")
-			_, records, whole := readRecords(t, a)
-			is.Equal(t, 0, count(whole[len(half):], "#toolCall"), "the second model used a tool")
-			is.True(t, strings.Contains(lastWords(t, whole), product), "want "+product+" in: "+lastWords(t, whole))
-			is.True(t, strings.Contains(lastWords(t, whole), "Tern"), lastWords(t, whole))
-			checkRequest(t, a, space, records, whole[:len(half)+1], second, between.requests[0])
-			// The puzzle is there to be thought about, so another answer than the right one does no harm.
-			thirdLine := lastWords(t, whole)[strings.LastIndex(strings.TrimSpace(lastWords(t, whole)), "\n")+1:]
-			boat := regexp.MustCompile("Auk|Coot|Dunlin|Eider").FindString(thirdLine)
-			is.True(t, boat != "", "there is no boat in: "+lastWords(t, whole))
-
-			after := sit(t, a, first, "What did the calculator return, and which boat did the last answer say is second from the left? Take both from what is above, and use no tool.")
-			_, records, all := readRecords(t, a)
-			is.Equal(t, 0, count(all[len(whole):], "#toolCall"), "the first model used a tool")
-			is.True(t, strings.Contains(lastWords(t, all), product), "want "+product+" in: "+lastWords(t, all))
-			is.True(t, strings.Contains(lastWords(t, all), boat), "want "+boat+" in: "+lastWords(t, all))
-			checkRequest(t, a, space, records, all[:len(whole)+1], first, after.requests[0])
-
-			thoughts := func(chain []record) (thoughts, opaque int) {
-				for _, r := range chain {
-					if r.Kind.Type == partNSID+"#thought" {
-						thoughts++
-					}
-					// Google puts its opaque data on what comes after a thought.
-					if r.OpaqueContent != nil && (r.Kind.Type == partNSID+"#thought" || records[r.Model.URI].Provider == "google") {
-						opaque++
+				before := sit(t, a, first,
+					fmt.Sprintf("My boat is called Tern. Use the calculator for %v * %v, and also list the primes up to 9000. Do not tell me the results. When you have both, say only: ready.", x, y),
+					puzzle)
+				space, records, half := readRecords(t, a)
+				result := slices.IndexFunc(half, func(r record) bool { return stored(t, a, space, r.ClearContent) == product })
+				if result <= 0 || half[result].Kind.Call == nil {
+					return "the calculator did not return the product"
+				}
+				for _, r := range half {
+					if r.Kind.Type == partNSID+"#message" && strings.Contains(stored(t, a, space, r.ClearContent), product) {
+						return "the first model told the result"
 					}
 				}
-				return thoughts, opaque
-			}
-			firstThoughts, firstOpaque := thoughts(half)
-			secondThoughts, _ := thoughts(whole[len(half):])
-			is.True(t, firstThoughts > 0, "the first model had no thought to be sent again")
-			is.True(t, secondThoughts > 0, "the second model had no thought in between")
-			providerName, _, _ := strings.Cut(first, ":")
-			is.True(t, firstOpaque > 0 || providerName == "hetzner" || providerName == "modal", "the first model had no opaque data")
+				checkRequest(t, a, space, records, half[:len(half)-answerParts(half)], first, before.requests[len(before.requests)-1])
 
-			// All of what the first model was sent before is sent again, byte for byte, with more after it.
-			last := strings.TrimSuffix(before.requests[len(before.requests)-1], "]}")
-			is.True(t, strings.HasPrefix(after.requests[0], last), "the conversation did not start as before")
-			t.Logf("back at %v: read %v of %v tokens from the cache, after a prompt of %v", first, after.usages[0].cached, after.usages[0].input, before.usages[len(before.usages)-1].input)
-			read := after.usages[0].cached
-			if read == 0 && providerName == "google" {
-				// Google promises no more than to do its best.
-				again := sit(t, a, first, "Thank you. Say only: bye.")
-				read = again.usages[0].cached
-				t.Logf("once more at %v: read %v", first, read)
-			}
-			// Hetzner, and Modal where it hosts the model, often miss their cache, also for a request they have just had.
-			if providerName != "hetzner" && first != deepseek {
-				is.True(t, read > before.usages[len(before.usages)-1].input/3, "the cache was not read")
-			}
-			checkLexicons(t, records)
+				between := sit(t, a, second, "Take what I ask from what is above, and use no tool. "+otherPuzzle+
+					" Give me three lines: the name of my boat, exactly what the calculator returned, and the boat that is second from the left.")
+				_, records, whole := readRecords(t, a)
+				checkRequest(t, a, space, records, whole[:len(half)+1], second, between.requests[0])
+				if count(whole[len(half):], "#toolCall") > 0 {
+					return "the second model used a tool"
+				}
+				// There is no other attempt at these. A model that is not sent the product can work it out if it thinks for long.
+				is.True(t, strings.Contains(between.requests[0], `"`+product+`"`), "the result was not sent to the second model")
+				is.True(t, strings.Contains(lastWords(t, whole), product), "want "+product+" in: "+lastWords(t, whole))
+				is.True(t, strings.Contains(lastWords(t, whole), "Tern"), lastWords(t, whole))
+				// The puzzle is there to be thought about, so another answer than the right one does no harm.
+				thirdLine := lastWords(t, whole)[strings.LastIndex(strings.TrimSpace(lastWords(t, whole)), "\n")+1:]
+				boat := regexp.MustCompile("Auk|Coot|Dunlin|Eider").FindString(thirdLine)
+				if boat == "" {
+					return "there is no boat in: " + lastWords(t, whole)
+				}
+
+				after := sit(t, a, first, "What did the calculator return, and which boat did the last answer say is second from the left? Take both from what is above, and use no tool.")
+				_, records, all := readRecords(t, a)
+				checkRequest(t, a, space, records, all[:len(whole)+1], first, after.requests[0])
+
+				providerName, _, _ := strings.Cut(first, ":")
+				// All of what the first model was sent before is sent again, byte for byte, with more after it.
+				last := strings.TrimSuffix(before.requests[len(before.requests)-1], "]}")
+				is.True(t, strings.HasPrefix(after.requests[0], last), "the conversation did not start as before")
+				t.Logf("back at %v: read %v of %v tokens from the cache, after a prompt of %v", first, after.usages[0].cached, after.usages[0].input, before.usages[len(before.usages)-1].input)
+				read := after.usages[0].cached
+				if read == 0 && providerName == "google" {
+					// Google promises no more than to do its best.
+					again := sit(t, a, first, "Thank you. Say only: bye.")
+					read = again.usages[0].cached
+					t.Logf("once more at %v: read %v", first, read)
+				}
+				// Hetzner, and Modal where it hosts the model, often miss their cache, also for a request they have just had.
+				if providerName != "hetzner" && first != deepseek {
+					is.True(t, read > before.usages[len(before.usages)-1].input/3, "the cache was not read")
+				}
+				checkLexicons(t, records)
+
+				if count(all[len(whole):], "#toolCall") > 0 {
+					return "the first model used a tool"
+				}
+				is.True(t, strings.Contains(lastWords(t, all), product), "want "+product+" in: "+lastWords(t, all))
+				is.True(t, strings.Contains(lastWords(t, all), boat), "want "+boat+" in: "+lastWords(t, all))
+				thoughts := func(chain []record) (thoughts, opaque int) {
+					for _, r := range chain {
+						if r.Kind.Type == partNSID+"#thought" {
+							thoughts++
+						}
+						// Google puts its opaque data on what comes after a thought.
+						if r.OpaqueContent != nil && (r.Kind.Type == partNSID+"#thought" || records[r.Model.URI].Provider == "google") {
+							opaque++
+						}
+					}
+					return thoughts, opaque
+				}
+				firstThoughts, firstOpaque := thoughts(half)
+				secondThoughts, _ := thoughts(whole[len(half):])
+				if firstThoughts == 0 {
+					return "the first model had no thought to be sent again"
+				}
+				if secondThoughts == 0 {
+					return "the second model had no thought in between"
+				}
+				is.True(t, firstOpaque > 0 || providerName == "hetzner" || providerName == "modal", "the first model had no opaque data")
+				return ""
+			})
 		})
 	}
 }
@@ -403,7 +435,7 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 		t.Run(short(pair[0])+" then "+short(pair[1]), func(t *testing.T) {
 			t.Parallel()
 			// Each attempt is a new conversation, so that no wrong answer leads to the next one.
-			for attempt := 1; ; attempt++ {
+			try(t, func() string {
 				a := pdstest.NewAccount(t)
 				before := sit(t, a, pair[0], fmt.Sprintf("/file %q How many boats are there? Answer with a number only.", harbour))
 				_, _, half := readRecords(t, a)
@@ -417,12 +449,10 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 				checkLexicons(t, records)
 
 				if (strings.Contains(boats, "3") || strings.Contains(boats, "three")) && strings.Contains(colour, "yellow") {
-					return
+					return ""
 				}
-				said := fmt.Sprintf("attempt %v: %q boats, and %q", attempt, boats, colour)
-				is.True(t, attempt < attempts, said)
-				t.Log(said)
-			}
+				return fmt.Sprintf("%q boats, and %q", boats, colour)
+			})
 		})
 	}
 
@@ -448,7 +478,9 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 			t.Parallel()
 			startServer(t, model)
 			providerName, name, _ := strings.Cut(model, ":")
-			m, err := provider.Open(t.Context(), provider.Options{Provider: providerName, Name: name, Environ: liveEnviron(t, model)})
+			var sent string
+			m, err := provider.Open(t.Context(), provider.Options{Provider: providerName, Name: name, Environ: liveEnviron(t, model),
+				Sent: func(body []byte) { sent = string(body) }})
 			is.NotError(t, err)
 
 			var tools []llm.Tool
@@ -472,11 +504,12 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 			if isAfter {
 				parts[2], parts[3] = parts[3], parts[2]
 			}
-			for attempt := 1; ; attempt++ {
+			try(t, func() string {
 				pieces, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), parts, tools))
 				if !errors.Is(err, llm.ErrCutOff) {
 					is.NotError(t, err)
 				}
+				is.True(t, strings.Contains(sent, "the lamp on the pier is purple"), "the text was not sent")
 				answer := ""
 				for _, p := range pieces {
 					if p.Kind == llm.Message && p.Clear != nil {
@@ -484,12 +517,10 @@ func TestLiveATextBesideACallIsSeen(t *testing.T) {
 					}
 				}
 				if strings.Contains(strings.ToLower(answer), "purple") {
-					return
+					return ""
 				}
-				said := fmt.Sprintf("attempt %v: %q of %v pieces, error %v", attempt, answer, len(pieces), err)
-				is.True(t, attempt < attempts, said)
-				t.Log(said)
-			}
+				return fmt.Sprintf("%q of %v pieces, error %v", answer, len(pieces), err)
+			})
 		}
 		t.Run(short(model), func(t *testing.T) { ask(t, false) })
 		if model == ministral || model == deepseek {
