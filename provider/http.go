@@ -74,12 +74,12 @@ func (m *Model) do(ctx context.Context, method, url string, body []byte) ([]byte
 	m.authorize(req.Header, m.key)
 	res, err := m.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("error reaching %v: %w", m.info.Provider, &reachError{message: m.hideHost(err.Error()), err: err})
+		return nil, fmt.Errorf("error reaching %v: %w", m.info.Provider, m.clean(err))
 	}
 	defer func() { _ = res.Body.Close() }()
 	b, err := io.ReadAll(res.Body)
 	if err != nil {
-		return nil, fmt.Errorf("error reading the answer of %v: %w", m.info.Provider, err)
+		return nil, fmt.Errorf("error reading the answer of %v: %w", m.info.Provider, m.clean(err))
 	}
 
 	switch res.StatusCode {
@@ -111,15 +111,20 @@ func (m *Model) do(ctx context.Context, method, url string, body []byte) ([]byte
 	return nil, &apiError{status: res.StatusCode, message: message}
 }
 
-// reachError is why a provider was not reached, with a message that can be shown.
-type reachError struct {
+// cleanError has the message of another error, without what is not to be shown.
+type cleanError struct {
 	message string
 	err     error
 }
 
-func (e *reachError) Error() string { return e.message }
+func (e *cleanError) Error() string { return e.message }
 
-func (e *reachError) Unwrap() error { return e.err }
+func (e *cleanError) Unwrap() error { return e.err }
+
+// clean the message of the error of the key, and of the host of a server at Modal.
+func (m *Model) clean(err error) error {
+	return &cleanError{message: m.hideHost(m.redact(err.Error())), err: err}
+}
 
 // hideHost of a server at Modal.
 func (m *Model) hideHost(s string) string {

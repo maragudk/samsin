@@ -2,12 +2,14 @@ package provider_test
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -44,6 +46,7 @@ type response struct {
 	status   int
 	body     string
 	location string
+	broken   error // If set, reading the body fails.
 }
 
 func ok(body string) response { return response{status: http.StatusOK, body: body} }
@@ -74,7 +77,11 @@ func (w *wire) RoundTrip(req *http.Request) (*http.Response, error) {
 		res = w.responses[0]
 		w.responses = w.responses[1:]
 	}
-	return &http.Response{StatusCode: res.status, Header: http.Header{"Location": {res.location}}, Body: io.NopCloser(strings.NewReader(res.body)), Request: req}, nil
+	var body io.Reader = strings.NewReader(res.body)
+	if res.broken != nil {
+		body = iotest.ErrReader(res.broken)
+	}
+	return &http.Response{StatusCode: res.status, Header: http.Header{"Location": {res.location}}, Body: io.NopCloser(body), Request: req}, nil
 }
 
 func open(t *testing.T, w *wire, name string) *provider.Model {
@@ -320,6 +327,17 @@ func TestModel_Answer(t *testing.T) {
 		err := ask(t, open(t, w, model))
 		is.Equal(t, `error reaching modal: Post "https://[address]/v1/chat/completions": lookup [address]: no such host`, err.Error())
 		is.Error(t, w.failure, err)
+
+		// A port is not in the name that is looked up, and a name can be written with capitals.
+		m, err := provider.Open(t.Context(), provider.Options{Provider: "modal", Name: "tea/pot", Transport: w,
+			Environ: []string{"MODAL_SAMSIN_TOKEN=key-of-modal", "MODAL_TEA_POT_URL=https://Gemma4.example:443"}})
+		is.NotError(t, err)
+		err = ask(t, m)
+		is.True(t, !strings.Contains(strings.ToLower(err.Error()), "gemma4"), err.Error())
+
+		// The answer can also stop on its way.
+		w = &wire{responses: []response{{status: http.StatusOK, broken: errors.New("gemma4.example hung up on key-of-modal")}}}
+		is.Equal(t, "error reading the answer of modal: [address] hung up on [key]", ask(t, open(t, w, model)).Error())
 
 		err = ask(t, open(t, &wire{responses: []response{{status: http.StatusNotFound, body: "nothing at gemma4.example"}}}, model))
 		is.Equal(t, "the provider answered with status 404: nothing at [address]", err.Error())

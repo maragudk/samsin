@@ -61,10 +61,10 @@ func openModal(m *Model, address string) error {
 		format.callsLast = true
 		m.settings.effort = false
 		// It sometimes begins a tool call by mistake, and then thinks in the place of the tool's name until the limit. This
-		// makes the server allow only a call of a tool on offer. The prompt is the same with and without it.
+		// makes the server allow only a call of a tool on offer.
 		format.strict = true
-		// It can also think in circles. The server writes at least 18 tokens a second, so this many within the client's
-		// timeout. The answer is then cut off, which is a reason to ask again, and a timeout is not.
+		// It can also think in circles. The server writes at least 18 tokens a second for each of many requests, so it gets
+		// to this limit within the client's timeout, and the error is [llm.ErrCutOff].
 		format.maxOutput = 10_000
 	}
 	openChat(m, address+"/v1/", format)

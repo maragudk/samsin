@@ -99,7 +99,7 @@ func Open(ctx context.Context, opts Options) (*Model, error) {
 			return nil, err
 		}
 		open = func(_ context.Context, m *Model) error {
-			m.hiddenHost = strings.TrimPrefix(address, "https://")
+			m.hiddenHost, _, _ = strings.Cut(strings.TrimPrefix(address, "https://"), ":")
 			return openModal(m, address)
 		}
 	default:
@@ -169,7 +169,7 @@ func modalAddress(environ []string, model string) (string, error) {
 	if u, err := url.Parse(address); err != nil || u.Host == "" || address != "https://"+u.Host {
 		return "", fmt.Errorf("MODAL_%v_URL is not just https:// and a host", best)
 	}
-	return address, nil
+	return strings.ToLower(address), nil
 }
 
 // settings that not every model takes.
@@ -204,7 +204,7 @@ type Model struct {
 	askImages bool
 	// starts is set if the server may have to start first, and answers 503 until it has.
 	starts bool
-	// hiddenHost is the host of a server at Modal, which is left out of errors since it is nobody else's business.
+	// hiddenHost is the name of the host of a server at Modal, without its port. It is left out of errors.
 	hiddenHost string
 
 	mu       sync.Mutex
