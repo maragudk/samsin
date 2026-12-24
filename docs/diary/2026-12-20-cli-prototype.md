@@ -1622,3 +1622,59 @@ A second round, by OpenAI and Gemini, was on the final tests. Both saw that some
 ### Future work
 
 An answer of more than 10,000 tokens from Ministral 3 is now cut off, and the puzzles in Step 22 came close to that. A longer wait would need the server's `exit_grace_period` to be longer too. With `strict` the model still calls a tool that nobody asked for, about one time in seven for one request, and such a call is stored like any other.
+
+## Step 24: Ministral 3 out of the prototype
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-dropministral/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line.
+**Interpretation:** Take the model out of the code and the tests, remove its server, keep what it showed, make rule 17 say what is now agreed, and give one live check further attempts.
+**Inferred intent:** Runs with real models that are cheap and can be trusted. Markus: "Yes, remove Ministral."
+
+### What I did
+
+In `/provider/chat.go` the model's case is gone, and with it `system`, `strict`, and `maxOutput` in `chatFormat`, which no other model used. `callsLast` stays, since DeepSeek at Modal also refuses a text between a call and its result. In `/cmd/samsin/main_live_test.go` its nine cases are gone, and two allowances for a cut-off answer that came with it.
+
+Rule 17 in `/llm/llm.go` is no longer marked as undecided. It says what the spec says about a system message that a model needs from its maker, names the spec, and says that no model in the prototype needs one.
+
+I deleted `/experiments/modal/mistral_ministral3.py`. Every file in that folder is a server that runs, and the README tells the reader to deploy them. The research note names the commit that has it, `e1909fd`. At Modal, the app `samsin-mistral-ministral3` is stopped and its volume deleted. The variable `MODAL_MINISTRAL3_URL` is gone from both `.env` files. Its comment line is still there.
+
+### Why
+
+The small Ministral 3 models are probably not representative, and made the runs unreliable and expensive. What was measured on them stays in `/docs/research/open-weight-model-shapes-2026-12-23.md`, with a paragraph at the top of the section that says that the model is out.
+
+### What worked
+
+Two whole runs of `make test-live` passed, 95 of 95 cases each, in 8 minutes 9 seconds and 6 minutes 45 seconds. The first was before the last changes to the tests, and the second after them. One case needed a second attempt in the first run, and two in the second. `make test` and `make test-testnet` pass.
+
+### What didn't work
+
+My first version of the new attempts was too weak. It looked for the calculator's result anywhere in the request before it let the model try again. The review showed that a result in a place that the server ignores would get past that.
+
+Gemini could not review: `Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 128h35m8s.` A second Claude took its place.
+
+### What I learned
+
+A check that has further attempts needs a check of our own side that is as exact as the attempts are generous. With the result left out, Glimmer wrote 5,467 tokens, so it may well have worked the product out again. Only the look at the request catches that every time.
+
+### What was tricky
+
+`checkRequest` in `/cmd/samsin/main_live_test.go` now wants each result beside its call's ID, and each text by the person, in every test that uses it. The check for a lost thought now comes before every reason to try again.
+
+I planted faults and took them out again. With the first version: the result sent as an empty text, for Luna and then Glimmer. With the final one, for Haiku and then DeepSeek: the result empty, the result in a member that the API does not know, the person's last question left out, and the thought dropped from the answer. Each failed in the first attempt.
+
+Self-review had Claude fable twice and OpenAI gpt-6.3-astra at xhigh, with `.env` out of the worktree. All three found the weak check. OpenAI alone saw that the question itself was not looked for, and that a lost thought could hide behind a second attempt. Both Claudes disliked that rule 17 spoke of "no model here", and saw the allowances for cut-off answers.
+
+### What warrants review
+
+`checkRequest` and `TestLiveAnotherModelContinues` in `/cmd/samsin/main_live_test.go`, and rules 17 and 18 in `/llm/llm.go`. To run it: `make testnet-up && make test-live`.
+
+### Future work
+
+OpenAI's review also named three things that were there before. I read the code for each and changed nothing:
+
+- Gemma 4 26B drops a result without an error if a text stands between it and its call, by its template. Rule 18 is not used for Gemma, which can be opened in the prototype but is in no live test.
+- By rule 4, an unknown part with opaque data holds back all opaque data for its provider. Thoughts of that provider in plain text are still sent. No provider has both today.
+- In `/provider/openai.go`, a plain thought by another model directly before one by OpenAI would go into OpenAI's summary. It needs an answer that is only a thought, and then a change of model within the turn.
