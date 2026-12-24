@@ -20,6 +20,7 @@ This document holds only what Markus and maragubot have explicitly agreed to wri
 - **A tool call's ID is the record key of its part.** An app sends that ID to every provider, from the first time it sends the call back, and never another.
 - **A part's text is stored exactly as the provider sent it.** A tool call's arguments are the JSON text received, with its members in that order and its spacing. An app does not decode and re-encode them, and does not trim or shorten any text, a thought's included.
 - **A blob is sent as it is stored.** An app does not resize or re-encode an image for one request and not for the next. When a provider needs another format, the conversion gives the same bytes every time, where possible.
+- **A system message that a model needs from its maker is not stored.** An app sends it with each request to that model, word for word as the maker publishes it. It is a setting of the request, not part of the conversation.
 - **Changing model or provider continues the same conversation.** It is not a branch. Each provider is sent the parts it can use, in a form it accepts, and the rest are left out. The records stay whole. A conversation can be continued only with a model that can take every kind of content in it, such as images or audio.
 
 ## Lexicons
