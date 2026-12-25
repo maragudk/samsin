@@ -89,6 +89,23 @@ func Post(t *testing.T, token, nsid string, body any) (int, []byte) {
 	return do(t, token, req)
 }
 
+// Upload a blob to the account as the MIME type, and return the reference that the PDS answers with.
+func (a Account) Upload(t *testing.T, data []byte, mimeType string) map[string]any {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, a.Host+"/xrpc/com.atproto.repo.uploadBlob", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", mimeType)
+	status, body := do(t, a.Token, req)
+	if status != http.StatusOK {
+		t.Fatalf("uploading a blob got %v: %s", status, body)
+	}
+	var res struct{ Blob map[string]any }
+	unmarshal(t, body, &res)
+	return res.Blob
+}
+
 func do(t *testing.T, token string, req *http.Request) (int, []byte) {
 	t.Helper()
 	if token != "" {

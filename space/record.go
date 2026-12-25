@@ -1,6 +1,7 @@
 package space
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -110,6 +111,13 @@ type content struct {
 	Type string  `json:"$type"`
 	Text *string `json:"text,omitzero"`
 	Blob *blob   `json:"blob,omitzero"`
+	// MIMEType of the blob. It takes precedence over the one inside the blob, which is up to the PDS.
+	MIMEType string `json:"mimeType,omitzero"`
+}
+
+// mimeType of the blob, which must be there.
+func (c content) mimeType() string {
+	return cmp.Or(c.MIMEType, c.Blob.MIMEType)
 }
 
 type blob struct {
@@ -159,7 +167,7 @@ func (s *Space) prepare(collection, key string, value any) (Record, error) {
 var errUnknownOutcome = errors.New("it is not known whether it was stored")
 
 // write prepared records, all of them or none. If no answer comes back, the PDS is asked whether they are there. The error
-// is [errUnknownOutcome] if it does not answer that either.
+// is [errUnknownOutcome] if it does not answer that either, and a [blobTypeError] if it refuses the type in a blob.
 func (s *Space) write(ctx context.Context, records ...Record) error {
 	input := &agnostic.SpaceApplyWrites_Input{Repo: s.account.DID, Space: s.Address}
 	for _, r := range records {
@@ -174,7 +182,7 @@ func (s *Space) write(ctx context.Context, records ...Record) error {
 	res, err := agnostic.SpaceApplyWrites(ctx, s.account.client, input)
 	var apiErr *atclient.APIError
 	if errors.As(err, &apiErr) && apiErr.Name == "InvalidMimeType" {
-		return fmt.Errorf("error writing to the Space: %w, since the PDS disagrees about the type of a blob: %v", ErrUnstorable, apiErr.Message)
+		return fmt.Errorf("error writing to the Space: %w, since %w", ErrUnstorable, newBlobTypeError(apiErr.Message))
 	}
 	if err != nil && (apiErr == nil || apiErr.StatusCode >= http.StatusInternalServerError) {
 		stored, checkErr := s.isStored(ctx, records[0])

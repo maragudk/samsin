@@ -16,8 +16,11 @@ curl -q --noproxy '*' -sS --fail-with-body --max-time 20 -o /dev/null -H 'conten
 }
 
 export SAMSIN_PDS=$PDS_URL SAMSIN_HANDLE=$handle SAMSIN_PASSWORD=hunter2
-out=$(go run ./cmd/samsin -assistant Pip -person Robin << 'END'
+# A text that is too long for a record, and that the PDS takes for an image.
+cars="BMW makes cars.$(printf ' Beep beep.%.0s' {1..2500})"
+out=$(go run ./cmd/samsin -assistant Pip -person Robin << END
 Hello, Pip.
+$cars
 /file testdata/media/harbour.png
 time
 sums

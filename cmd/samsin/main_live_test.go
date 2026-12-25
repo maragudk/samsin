@@ -889,7 +889,7 @@ func TestLiveAModelMakesAnImage(t *testing.T) {
 	is.True(t, len(received) > 0, "the model made no image")
 	// The first message with an image is compared with the last image in the response, which are the same if there is one.
 	i := slices.IndexFunc(chain, func(r record) bool {
-		return r.Kind.Type == partNSID+"#message" && r.Tools != nil && r.ClearContent != nil && strings.HasPrefix(r.ClearContent.Blob.MIMEType, "image/")
+		return r.Kind.Type == partNSID+"#message" && r.Tools != nil && r.ClearContent != nil && strings.HasPrefix(r.ClearContent.MIMEType, "image/")
 	})
 	is.True(t, i > 0, "the image is not in the records")
 	is.True(t, stored(t, a, space, chain[i].ClearContent) == string(received), "the image is not as received")

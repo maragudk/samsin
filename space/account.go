@@ -127,6 +127,8 @@ func (a *Account) open(ctx context.Context, address string) (*Space, error) {
 		Personal: res.Policy != nil && res.Policy.PersonalspacePolicy != nil,
 		account:  a,
 		blobs:    map[string][]byte{},
+		// It is not read from the records. A blob that one of them names can be named with any type.
+		blobTypes: map[string]string{},
 	}
 
 	if s.AssistantName, err = s.readName(ctx, assistantCollection); err != nil {

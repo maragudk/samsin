@@ -305,6 +305,28 @@ func TestRun_commands(t *testing.T) {
 		is.Equal(t, 0, len(parts(t, a)))
 	})
 
+	t.Run("a text file is text, also when it starts like an image", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "notes.txt")
+		is.NotError(t, os.WriteFile(path, []byte("BMW makes cars."), 0o600))
+		p := &parrot{name: "polly", answer: says("Squawk.")}
+		run(t, options(t, pdstest.NewAccount(t), p), "/file "+path)
+		is.Equal(t, 1, len(p.sent))
+		is.Equal(t, "BMW makes cars.", p.sent[0].Messages[0].Parts[0].Clear.Text)
+	})
+
+	t.Run("an image has the type of its bytes, whatever its name says", func(t *testing.T) {
+		b, err := os.ReadFile(harbourPath)
+		is.NotError(t, err)
+		for _, name := range []string{"harbour.jpg", "harbour"} {
+			path := filepath.Join(t.TempDir(), name)
+			is.NotError(t, os.WriteFile(path, b, 0o600))
+			p := &parrot{name: "polly", answer: says("Squawk.")}
+			run(t, options(t, pdstest.NewAccount(t), p), "/file "+path)
+			is.Equal(t, 1, len(p.sent), name)
+			is.Equal(t, "image/png", p.sent[0].Messages[0].Parts[0].Clear.File.MIMEType)
+		}
+	})
+
 	t.Run("a file goes before the message with it", func(t *testing.T) {
 		a := pdstest.NewAccount(t)
 		p := &parrot{name: "polly", answer: says("Squawk.")}

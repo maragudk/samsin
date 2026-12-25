@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -237,22 +238,75 @@ func TestConversation_AppendAnswer(t *testing.T) {
 	})
 }
 
-// The PDS can give a long text the type of a file.
-func TestTextThatStartsLikeAFile(t *testing.T) {
-	long := "BM" + strings.Repeat("W", 20480)
+// blobForms in the record of a part or a tool set, each with what it says of its blob, wherever they are in it.
+func blobForms(value any) []map[string]any {
+	var forms []map[string]any
+	switch v := value.(type) {
+	case map[string]any:
+		if v["$type"] == "org.samsin.alpha.defs#blob" {
+			return []map[string]any{v}
+		}
+		for _, name := range slices.Sorted(maps.Keys(v)) {
+			forms = append(forms, blobForms(v[name])...)
+		}
+	case []any:
+		for _, item := range v {
+			forms = append(forms, blobForms(item)...)
+		}
+	}
+	return forms
+}
 
-	t.Run("is stored where the kind of the part says that it is text", func(t *testing.T) {
-		_, s, c := newConversation(t)
-		_, err := c.AppendAnswer(t.Context(), anvil, tools, []llm.Piece{
+// types that the last part gives each of its blobs: the record's own, and the one inside the blob.
+func types(t *testing.T, c *space.Conversation) string {
+	t.Helper()
+	_, value := lastPart(t, c)
+	var types []string
+	for _, form := range blobForms(value) {
+		types = append(types, fmt.Sprintf("%v, inside %v", form["mimeType"], form["blob"].(map[string]any)["mimeType"]))
+	}
+	return strings.Join(types, "; ")
+}
+
+// The PDS can give a long text the type of a file, and refuses a record that says otherwise of the blob itself. That the
+// text is read back in another process, for more texts, is tested with the program.
+func TestLongText(t *testing.T) {
+	accept := func([]llm.Part) error { return nil }
+	long := "BMW makes cars. " + strings.Repeat("W", 20480)
+
+	t.Run("can be the same in every place of a conversation, in one blob with one type at the PDS", func(t *testing.T) {
+		a, s, c := newConversation(t)
+		_, err := c.AppendByPerson(t.Context(), accept, *text(long))
+		is.NotError(t, err)
+		parts, err := c.AppendAnswer(t.Context(), anvil, []llm.Tool{{Name: "drop", Schema: long}}, []llm.Piece{
 			{Kind: llm.Thought, Clear: text(long), Opaque: long},
-			{Kind: llm.ToolCall, Tool: "drop", Clear: text(long)},
+			{Kind: llm.Message, Clear: text(long), Opaque: long},
+			{Kind: llm.ToolCall, Tool: "drop", Clear: text(long), Opaque: long},
 		})
 		is.NotError(t, err)
-		reopened, err := s.OpenConversation(t.Context(), c.Key)
+		is.Equal(t, "application/json, inside image/bmp; application/octet-stream, inside image/bmp", types(t, c))
+		_, err = c.AppendResult(t.Context(), parts[2].Key, long, false)
 		is.NotError(t, err)
-		is.Equal(t, long, reopened.Parts()[0].Clear.Text)
-		is.Equal(t, long, reopened.Parts()[0].Opaque)
-		is.Equal(t, long, reopened.Parts()[1].Clear.Text)
+		is.Equal(t, "text/plain, inside image/bmp", types(t, c))
+
+		spaces, err := logIn(t, a).Spaces(t.Context())
+		is.NotError(t, err)
+		reopened, err := spaces[0].OpenConversation(t.Context(), c.Key)
+		is.NotError(t, err)
+		is.Equal(t, 5, len(reopened.Parts()))
+		for i, p := range reopened.Parts() {
+			is.True(t, p.Clear.File == nil && p.Clear.Text == long, fmt.Sprint(i))
+			is.Equal(t, i >= 1 && i <= 3, p.Opaque == long)
+		}
+		is.Equal(t, s.Address, spaces[0].Address)
+	})
+
+	t.Run("can be the same in clear and opaque content, when the PDS takes each for what it is sent as", func(t *testing.T) {
+		_, _, c := newConversation(t)
+		same := strings.Repeat("s", 20481)
+		_, err := c.AppendAnswer(t.Context(), anvil, tools, []llm.Piece{{Kind: llm.Message, Clear: text(same), Opaque: same}})
+		is.NotError(t, err)
+		is.Equal(t, "text/plain, inside text/plain; application/octet-stream, inside text/plain", types(t, c))
 	})
 
 	t.Run("does not make a text of an image within a thought", func(t *testing.T) {
@@ -266,34 +320,145 @@ func TestTextThatStartsLikeAFile(t *testing.T) {
 		is.Equal(t, "image/png", reopened.Parts()[0].Clear.File.MIMEType)
 		is.Equal(t, string(clock), string(reopened.Parts()[0].Clear.File.Data))
 	})
+}
 
-	t.Run("is refused where it would be read as a file", func(t *testing.T) {
-		_, _, c := newConversation(t)
-		_, err := c.AppendAnswer(t.Context(), anvil, tools, []llm.Piece{{Kind: llm.Message, Clear: text(long)}})
-		is.True(t, errors.Is(err, space.ErrUnstorable))
-		is.Equal(t, 0, len(c.Parts()))
+// If the same bytes were uploaded before, as another type, and no record names them yet, the PDS keeps that type, and
+// answers the second upload with the new one.
+func TestBytesUploadedBeforeAsAnotherType(t *testing.T) {
+	accept := func([]llm.Part) error { return nil }
+	long := func(word string) string { return strings.Repeat(word+" ", 6000) }
+
+	t.Run("are named as the type that the PDS has", func(t *testing.T) {
+		a, s, c := newConversation(t)
+		a.Upload(t, []byte(long("hello")), "application/json")
+		is.Equal(t, "text/plain", a.Upload(t, []byte(long("hello")), "text/plain")["mimeType"].(string))
+		_, err := c.AppendByPerson(t.Context(), accept, *text(long("hello")))
+		is.NotError(t, err)
+		is.Equal(t, "text/plain, inside application/json", types(t, c))
+		reopened, err := s.OpenConversation(t.Context(), c.Key)
+		is.NotError(t, err)
+		is.Equal(t, long("hello"), reopened.Parts()[0].Clear.Text)
 	})
 
-	// The PDS refuses a record that gives the same blob two types.
-	t.Run("is refused when the same long text is both clear and opaque", func(t *testing.T) {
-		_, _, c := newConversation(t)
-		same := strings.Repeat("s", 20481)
-		_, err := c.AppendAnswer(t.Context(), anvil, tools, []llm.Piece{{Kind: llm.Message, Clear: text(same), Opaque: same}})
-		is.True(t, errors.Is(err, space.ErrUnstorable))
-		is.Equal(t, 0, len(c.Parts()))
+	t.Run("are told apart from the other blobs of the same answer", func(t *testing.T) {
+		a, s, c := newConversation(t)
+		a.Upload(t, []byte(long("two")), "text/markdown")
+		a.Upload(t, []byte(long("three")), "application/json")
+		a.Upload(t, []byte(long("five")), "text/markdown")
+		words := []string{"one", "two", "three", "four", "five"}
+		var pieces []llm.Piece
+		for _, word := range words {
+			pieces = append(pieces, llm.Piece{Kind: llm.Message, Clear: text(long(word))})
+		}
+		_, err := c.AppendAnswer(t.Context(), anvil, nil, pieces)
+		is.NotError(t, err)
+
+		records, err := c.Records(t.Context())
+		is.NotError(t, err)
+		is.Equal(t, 6, len(records))
+		for i, inside := range []string{"text/plain", "text/markdown", "application/json", "text/plain", "text/markdown"} {
+			var value map[string]any
+			is.NotError(t, json.Unmarshal(records[i+1].Value, &value))
+			form := blobForms(value)[0]
+			is.Equal(t, "text/plain", form["mimeType"].(string))
+			is.Equal(t, inside, form["blob"].(map[string]any)["mimeType"].(string))
+		}
+		reopened, err := s.OpenConversation(t.Context(), c.Key)
+		is.NotError(t, err)
+		is.Equal(t, 1, reopened.Ends)
+		for i, p := range reopened.Parts() {
+			is.Equal(t, long(words[i]), p.Clear.Text)
+		}
 	})
+
+	t.Run("can be a tool's schema, and that set is found again", func(t *testing.T) {
+		a, _, c := newConversation(t)
+		set := []llm.Tool{{Name: "drop", Schema: long("schema")}}
+		a.Upload(t, []byte(long("schema")), "text/markdown")
+		for range 2 {
+			_, err := c.AppendAnswer(t.Context(), anvil, set, []llm.Piece{{Kind: llm.Message, Clear: text("Clang.")}})
+			is.NotError(t, err)
+			spaces, err := logIn(t, a).Spaces(t.Context())
+			is.NotError(t, err)
+			c, err = spaces[0].OpenConversation(t.Context(), c.Key)
+			is.NotError(t, err)
+		}
+		var sets []string
+		for _, r := range a.Records(t, a.Space(t)) {
+			if r.Collection == "org.samsin.alpha.tools" {
+				sets = append(sets, string(r.Value))
+			}
+		}
+		is.Equal(t, 1, len(sets))
+		is.True(t, strings.Contains(sets[0], `"mimeType":"application/json"`) && strings.Contains(sets[0], `"mimeType":"text/markdown"`), sets[0])
+	})
+}
+
+// Records by another app, which can say something else of a blob than this program would, or nothing.
+func TestTheTypeOfABlob(t *testing.T) {
+	long := strings.Repeat("W", 20480)
+	clock, err := os.ReadFile("../standin/demo/clock.png")
+	is.NotError(t, err)
+
+	for _, test := range []struct {
+		name     string
+		kind     string
+		data     string
+		uploaded string
+		beside   any
+		want     string // The type of the file, or empty for text.
+	}{
+		{"is the one inside the blob if the record gives none, for text", "message", "Hello. " + long, "text/plain", nil, ""},
+		{"is the one inside the blob if the record gives none, for a thought", "thought", "Hello. " + long, "text/plain", nil, ""},
+		{"is the one inside the blob if the record gives none, for an image", "message", string(clock), "image/png", nil, "image/png"},
+		{"is the one inside the blob if the record gives none, also when that is wrong", "message", "BMW. " + long, "text/plain", nil, "image/bmp"},
+		{"is the one inside the blob if the record gives an empty one", "message", "Hello. " + long, "text/plain", "", ""},
+		{"is the one the record gives, for text", "message", "BMW. " + long, "text/plain", "text/plain", ""},
+		{"is the one the record gives, for a thought", "thought", "BMW. " + long, "text/plain", "text/plain", ""},
+		{"is the one the record gives, for a file", "message", "Hello. " + long, "text/plain", "text/csv", "text/csv"},
+		{"is the one the record gives, for a thought that is a drawing", "thought", "<svg/>" + long, "text/plain", "image/svg+xml", "image/svg+xml"},
+		{"can have parameters, and be in another case", "message", "BMW. " + long, "text/plain", "Text/Plain; charset=utf-8", ""},
+		{"is no text if the bytes are not", "message", "\xff" + long, "text/plain", "text/plain", "text/plain"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a, s, c := newConversation(t)
+			_, err := c.AppendAnswer(t.Context(), anvil, nil, []llm.Piece{{Kind: llm.Message, Clear: text("Here:")}})
+			is.NotError(t, err)
+			before, value := lastPart(t, c)
+			form := map[string]any{"$type": "org.samsin.alpha.defs#blob", "blob": a.Upload(t, []byte(test.data), test.uploaded)}
+			if test.beside != nil {
+				form["mimeType"] = test.beside
+			}
+			value["parent"] = map[string]any{"uri": before.URI, "cid": before.CID}
+			value["kind"] = map[string]any{"$type": "org.samsin.alpha.conversation.part#" + test.kind}
+			value["clearContent"] = form
+			writeRaw(t, a, "org.samsin.alpha.conversation.part", value)
+
+			c, err = s.OpenConversation(t.Context(), c.Key)
+			is.NotError(t, err)
+			clear := c.Parts()[1].Clear
+			if test.want == "" {
+				is.True(t, clear.File == nil && clear.Text == test.data)
+				return
+			}
+			is.True(t, clear.File != nil, "it was read as text")
+			is.Equal(t, test.want, clear.File.MIMEType)
+			is.True(t, string(clear.File.Data) == test.data)
+		})
+	}
 }
 
 func TestConversation_AppendByPerson(t *testing.T) {
 	accept := func([]llm.Part) error { return nil }
 
-	t.Run("takes the type of a file from the PDS, which looks at the bytes", func(t *testing.T) {
+	t.Run("keeps the type that a file is given, whatever the PDS makes of the bytes", func(t *testing.T) {
 		_, _, c := newConversation(t)
 		clock, err := os.ReadFile("../standin/demo/clock.png")
 		is.NotError(t, err)
-		parts, err := c.AppendByPerson(t.Context(), accept, llm.Content{File: &llm.File{MIMEType: "image/jpeg", Data: clock}})
+		parts, err := c.AppendByPerson(t.Context(), accept, llm.Content{File: &llm.File{MIMEType: "image/x-clock", Data: clock}})
 		is.NotError(t, err)
-		is.Equal(t, "image/png", parts[0].Clear.File.MIMEType)
+		is.Equal(t, "image/x-clock", parts[0].Clear.File.MIMEType)
+		is.Equal(t, "image/x-clock, inside image/png", types(t, c))
 	})
 
 	t.Run("refuses a file that is larger than the PDS allows, and writes nothing", func(t *testing.T) {

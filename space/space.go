@@ -26,7 +26,10 @@ type Space struct {
 	PersonName string
 
 	account *Account
-	blobs   map[string][]byte
+	// blobs that were uploaded or fetched, by their links.
+	blobs map[string][]byte
+	// blobTypes that the PDS has for the blobs that were uploaded, by their links, as far as it is known.
+	blobTypes map[string]string
 }
 
 // readName of the assistant or the persona, or an empty string if there is no such record.
@@ -73,8 +76,11 @@ func (s *Space) createNamed(ctx context.Context, collection, name string) error 
 
 // modelLink to the record of the model, which is written if there is none with the same content.
 func (s *Space) modelLink(ctx context.Context, info llm.Info) (strongRef, error) {
-	want := modelRecord{Type: modelCollection, Name: info.Name, DisplayName: info.DisplayName, Provider: info.Provider}
-	return findOrWrite(ctx, s, modelCollection, want, func(r *modelRecord) *string { return &r.CreatedAt })
+	want := modelRecord{Type: modelCollection, Name: info.Name, DisplayName: info.DisplayName, Provider: info.Provider, CreatedAt: now()}
+	return findOrWrite(ctx, s, modelCollection, want, func(r modelRecord) modelRecord {
+		r.CreatedAt = ""
+		return r
+	})
 }
 
 // toolsLink to the record of the tool set, which is written if there is none with the same content. It is nil if there
@@ -83,21 +89,47 @@ func (s *Space) toolsLink(ctx context.Context, tools []llm.Tool) (*strongRef, er
 	if len(tools) == 0 {
 		return nil, nil
 	}
-	want := toolsRecord{Type: toolsCollection}
+	want := toolsRecord{Type: toolsCollection, CreatedAt: now()}
+	var blobs []*blob
 	for _, t := range tools {
 		schema, err := s.textContent(ctx, t.Schema, "application/json", false)
 		if err != nil {
 			return nil, err
 		}
+		if schema.Blob != nil {
+			blobs = append(blobs, schema.Blob)
+		}
 		want.Tools = append(want.Tools, toolRecord{Name: t.Name, Description: t.Description, Schema: schema})
 	}
-	link, err := findOrWrite(ctx, s, toolsCollection, want, func(r *toolsRecord) *string { return &r.CreatedAt })
+
+	var link strongRef
+	err := s.agreeOnBlobs(blobs, func() error {
+		var err error
+		link, err = findOrWrite(ctx, s, toolsCollection, want, toolsRecord.essence)
+		return err
+	})
 	return &link, err
 }
 
-// findOrWrite a record that is the same as the one wanted, but for when it was created. The oldest is taken if there are
-// several.
-func findOrWrite[T any](ctx context.Context, s *Space, collection string, want T, createdAt func(*T) *string) (strongRef, error) {
+// essence of a tool set is what makes it another one than the next: not when it was created, nor what type the PDS gave
+// to a blob whose type the record says.
+func (r toolsRecord) essence() toolsRecord {
+	r.CreatedAt = ""
+	r.Tools = slices.Clone(r.Tools)
+	for i := range r.Tools {
+		schema := &r.Tools[i].Schema
+		if schema.Blob == nil {
+			continue
+		}
+		schema.MIMEType = schema.mimeType()
+		schema.Blob = new(*schema.Blob)
+		schema.Blob.MIMEType = ""
+	}
+	return r
+}
+
+// findOrWrite a record that has the same essence as the one wanted. The oldest is taken if there are several.
+func findOrWrite[T any](ctx context.Context, s *Space, collection string, want T, essence func(T) T) (strongRef, error) {
 	records, err := s.list(ctx, collection)
 	if err != nil {
 		return strongRef{}, err
@@ -108,13 +140,11 @@ func findOrWrite[T any](ctx context.Context, s *Space, collection string, want T
 		if err := json.Unmarshal(r.Value, &have, json.RejectUnknownMembers(true)); err != nil {
 			continue
 		}
-		*createdAt(&have) = ""
-		if reflect.DeepEqual(want, have) {
+		if reflect.DeepEqual(essence(want), essence(have)) {
 			return r.link(), nil
 		}
 	}
 
-	*createdAt(&want) = now()
 	r, err := s.prepare(collection, s.nextKey(), want)
 	if err != nil {
 		return strongRef{}, err

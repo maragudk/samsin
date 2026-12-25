@@ -4,6 +4,7 @@ package main_test
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"maragu.dev/samsin/lexicons"
 	"maragu.dev/samsin/llm"
 	"maragu.dev/samsin/pdstest"
+	"maragu.dev/samsin/space"
 	"maragu.dev/samsin/standin"
 )
 
@@ -205,8 +207,13 @@ type session struct {
 
 func newSession(t *testing.T) session {
 	t.Helper()
+	return newScriptedSession(t, script())
+}
+
+func newScriptedSession(t *testing.T, script standin.Script) session {
+	t.Helper()
 	dir := t.TempDir()
-	b, err := json.Marshal(script())
+	b, err := json.Marshal(script)
 	is.NotError(t, err)
 	s := session{account: pdstest.NewAccount(t), script: filepath.Join(dir, "script.json"), modelLog: filepath.Join(dir, "model.log")}
 	is.NotError(t, os.WriteFile(s.script, b, 0o600))
@@ -271,6 +278,8 @@ type content struct {
 		}
 		MIMEType string
 	}
+	// MIMEType of the blob, as the record gives it.
+	MIMEType string
 }
 
 type link struct{ URI, CID string }
@@ -344,7 +353,7 @@ func describe(t *testing.T, a pdstest.Account, space string, records map[string]
 			line += " " + quote(content.Text)
 			continue
 		}
-		line += " " + blob(content.Blob.MIMEType, a.Blob(t, space, content.Blob.Ref.Link))
+		line += " " + blob(content.MIMEType, a.Blob(t, space, content.Blob.Ref.Link))
 	}
 	return line
 }
@@ -580,6 +589,116 @@ func TestTheWholeSessionIsInTheRecords(t *testing.T) {
 		is.Equal(t, "Pip", records[space+"/"+s.account.DID+"/"+assistantNSID+"/self"].Name)
 		is.Equal(t, "Robin", records[space+"/"+s.account.DID+"/"+personaNSID+"/self"].Name)
 	})
+}
+
+// A text that is too long for a record is read back as it was in another process, whatever the PDS takes its first bytes
+// for, wherever it is in the conversation. The program writes the parts of the first turn, the test those that the
+// program's own tools do not give, and then the program is started again, and the model is sent all of it.
+func TestLongTextIsReadBackInAnotherProcess(t *testing.T) {
+	for _, test := range []struct{ start, atPDS string }{
+		{"BM", "image/bmp"},
+		{"GIF89a", "image/gif"},
+		{"%PDF-1.4", "application/pdf"},
+		{`<?xml version="1.0"?>`, "application/xml"},
+		{"BMW makes cars", "image/bmp"},
+		{"MAC addresses", "audio/ape"},
+		{"SQLite is", "application/x-sqlite3"},
+		{"The free tier", "video/quicktime"},
+		{"Hello", ""}, // The PDS keeps the type that it was sent as.
+	} {
+		t.Run(test.start, func(t *testing.T) {
+			t.Parallel()
+			long := func(place string) string {
+				return test.start + ", " + place + strings.Repeat(" \u00e6\"\\", 6000) + " \n"
+			}
+			typed := strings.TrimSuffix(long("typed"), "\n")
+			s := newScriptedSession(t, standin.Script{Turns: []standin.Turn{
+				{Person: typed, Answers: []standin.Answer{
+					{Pieces: []standin.Piece{
+						{Kind: llm.Thought, Text: text(long("thought")), Opaque: long("opaque thought")},
+						{Kind: llm.Message, Text: text(long("said")), Opaque: long("opaque message")},
+						{Kind: llm.ToolCall, Tool: "calculate", Text: text(long("arguments")), Opaque: long("opaque call")},
+					}},
+					{Pieces: []standin.Piece{{Kind: llm.Message, Text: text("So much.")}}},
+				}},
+				{Person: "Go on.", Answers: []standin.Answer{{Pieces: []standin.Piece{{Kind: llm.Message, Text: text("No.")}}}}},
+			}})
+			s.run(t, typed)
+
+			account, err := space.LogIn(t.Context(), space.LogInOptions{Host: s.account.Host, Handle: s.account.Handle, Password: s.account.Password})
+			is.NotError(t, err)
+			spaces, err := account.Spaces(t.Context())
+			is.NotError(t, err)
+			conversations, err := spaces[0].Conversations(t.Context())
+			is.NotError(t, err)
+			c, err := spaces[0].OpenConversation(t.Context(), conversations[0].Key)
+			is.NotError(t, err)
+			calls, err := c.AppendAnswer(t.Context(), llm.Info{Name: "clockwork-7b", DisplayName: "Clockwork 7B", Provider: "local"},
+				[]llm.Tool{{Name: "read", Schema: long("schema")}}, []llm.Piece{{Kind: llm.ToolCall, Tool: "read", Clear: &llm.Content{Text: "{}"}}})
+			is.NotError(t, err)
+			_, err = c.AppendResult(t.Context(), calls[0].Key, long("result"), false)
+			is.NotError(t, err)
+
+			s.run(t, "Go on.")
+			requests := slices.Collect(strings.Lines(string(readFile(t, s.modelLog))))
+			var request struct {
+				Messages []struct {
+					Parts []struct{ Kind, Text, MIMEType, Opaque string }
+				}
+			}
+			is.NotError(t, json.Unmarshal([]byte(requests[len(requests)-1]), &request))
+			var got [][3]string
+			for _, m := range request.Messages {
+				for _, p := range m.Parts {
+					is.Equal(t, "", p.MIMEType, "a text was sent as a file")
+					got = append(got, [3]string{p.Kind, p.Text, p.Opaque})
+				}
+			}
+			want := [][3]string{
+				{"message", typed, ""},
+				{"thought", long("thought"), long("opaque thought")},
+				{"message", long("said"), long("opaque message")},
+				{"toolCall", long("arguments"), long("opaque call")},
+				{"toolResult", got[4][1], ""}, // The program's calculator says what is wrong with the arguments.
+				{"message", "So much.", ""},
+				{"toolCall", "{}", ""},
+				{"toolResult", long("result"), ""},
+				{"message", "Go on.", ""},
+			}
+			is.Equal(t, len(want), len(got))
+			for i := range want {
+				is.True(t, want[i] == got[i], fmt.Sprintf("part %v: want %.60q, got %.60q", i, want[i], got[i]))
+			}
+
+			// As someone sees it who has only the records: the type in the record, and the bytes in the blob.
+			spaceAddress, records, chain := readRecords(t, s.account)
+			is.Equal(t, 10, len(chain))
+			stored := map[string]int{}
+			check := func(c content, data string) {
+				is.Equal(t, cmp.Or(test.atPDS, c.MIMEType), c.Blob.MIMEType)
+				is.True(t, string(s.account.Blob(t, spaceAddress, c.Blob.Ref.Link)) == data, "the blob does not have the text")
+				stored[c.MIMEType]++
+			}
+			for i, part := range want {
+				if len(part[1]) > 20480 {
+					check(*chain[i].ClearContent, part[1])
+				}
+				if part[2] != "" {
+					check(*chain[i].OpaqueContent, part[2])
+				}
+			}
+			for _, r := range records {
+				if r.Collection != toolsNSID || !strings.Contains(string(r.Value), `"read"`) {
+					continue
+				}
+				var set struct{ Tools []struct{ Schema content } }
+				is.NotError(t, json.Unmarshal(r.Value, &set))
+				check(set.Tools[0].Schema, long("schema"))
+			}
+			// The message typed, the thought, the message said, and the result. Then the arguments and the schema.
+			is.Equal(t, fmt.Sprint(map[string]int{"text/plain": 4, "application/json": 2, "application/octet-stream": 3}), fmt.Sprint(stored))
+		})
+	}
 }
 
 // Check 4 of the prototype's verification.

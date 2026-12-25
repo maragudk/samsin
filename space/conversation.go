@@ -161,24 +161,23 @@ func (c *Conversation) add(ctx context.Context, p part, models map[strongRef]llm
 	if err := json.Unmarshal(p.value.Kind, &k); err != nil {
 		return fail(err)
 	}
-	reading := textByType
+	isText := false
 	switch k.Type {
 	case messageType:
 		p.Kind = llm.Message
 	case thoughtType:
 		// A model that makes images can have some among its thoughts.
 		p.Kind = llm.Thought
-		reading = textByBytes
 	case toolCallType:
 		p.Kind = llm.ToolCall
-		reading = textAlways
+		isText = true
 	case toolResultType:
 		p.Kind = llm.ToolResult
 	default:
 		// A kind from another app, or from a later version. It keeps its place in the chain, and all that is known is
 		// whether it has opaque data.
 		p.Kind = llm.Kind(k.Type)
-		opaque, err := c.space.readContent(ctx, p.value.OpaqueContent, textAlways)
+		opaque, err := c.space.readContent(ctx, p.value.OpaqueContent, true)
 		if err != nil {
 			return fail(err)
 		}
@@ -206,10 +205,10 @@ func (c *Conversation) add(ctx context.Context, p part, models map[strongRef]llm
 	}
 
 	var err error
-	if p.Clear, err = c.space.readContent(ctx, p.value.ClearContent, reading); err != nil {
+	if p.Clear, err = c.space.readContent(ctx, p.value.ClearContent, isText); err != nil {
 		return fail(err)
 	}
-	opaque, err := c.space.readContent(ctx, p.value.OpaqueContent, textAlways)
+	opaque, err := c.space.readContent(ctx, p.value.OpaqueContent, true)
 	if err != nil {
 		return fail(err)
 	}
@@ -345,7 +344,7 @@ func (s *Space) content(ctx context.Context, c llm.Content, kind llm.Kind) (*con
 	var err error
 	switch {
 	case c.File != nil:
-		stored, err = s.fileContent(ctx, *c.File)
+		stored, err = s.blobContent(ctx, c.File.Data, c.File.MIMEType)
 	case kind == llm.ToolCall:
 		stored, err = s.textContent(ctx, c.Text, "application/json", false)
 	default:
@@ -372,6 +371,26 @@ func (c *Conversation) append(ctx context.Context, accept func([]llm.Part) error
 	if c.unsettled {
 		return nil, fmt.Errorf("error writing to the conversation %v: %w. Open the conversation again to see", c.Key, errUnknownOutcome)
 	}
+
+	var blobs []*blob
+	for _, d := range drafts {
+		for _, stored := range []*content{d.clear, d.opaque} {
+			if stored != nil && stored.Blob != nil {
+				blobs = append(blobs, stored.Blob)
+			}
+		}
+	}
+	var added []llm.Part
+	err := c.space.agreeOnBlobs(blobs, func() error {
+		var err error
+		added, err = c.write(ctx, accept, drafts)
+		return err
+	})
+	return added, err
+}
+
+// write the drafts as they are. See [Conversation.append].
+func (c *Conversation) write(ctx context.Context, accept func([]llm.Part) error, drafts []draft) ([]llm.Part, error) {
 
 	var parent *strongRef
 	if n := len(c.parts); n > 0 {

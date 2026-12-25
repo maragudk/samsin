@@ -6,6 +6,8 @@ Markus asked on 2026-12-25 to "research in a subagent whether we can force the m
 
 **Verified** means read in source or documentation, or run; "run" says it was run on the test network. **Likely** means inferred, and says from what. **Unknown** means not found.
 
+**Since then**, on 2026-12-25: Markus agreed that a record says what a blob is, whatever type the PDS gave it, and `org.samsin.alpha.defs#blob` has an optional `mimeType` for it. The prototype writes and reads it, so what this note says of the prototype refusing a text no longer holds. It names a blob as the type the PDS has for it, and learns that type from the text of the `InvalidMimeType` error where the answer to the upload was wrong, since nothing else tells it (`space/content.go`).
+
 ## Summary
 
 - **The stored type cannot be forced on the reference PDS.** No header, parameter, or setting does it. If the PDS recognizes the first bytes, its type wins; the client's `Content-Type` is only the fallback.
