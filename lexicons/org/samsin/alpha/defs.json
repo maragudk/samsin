@@ -16,13 +16,18 @@
     },
     "blob": {
       "type": "object",
-      "description": "A blob beside the record: longer text, an image, audio, video, or any other file. Its MIME type says what it is.",
+      "description": "A blob beside the record: longer text, an image, audio, video, or any other file.",
       "required": ["blob"],
       "properties": {
         "blob": {
           "type": "blob",
           "description": "The blob.",
           "accept": ["*/*"]
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "The blob's MIME type. If it differs from the type inside the blob, this takes precedence.",
+          "maxLength": 255
         }
       }
     }
