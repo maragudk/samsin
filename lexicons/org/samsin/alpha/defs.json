@@ -17,7 +17,7 @@
     "blob": {
       "type": "object",
       "description": "A blob beside the record: longer text, an image, audio, video, or any other file.",
-      "required": ["blob"],
+      "required": ["blob", "mimeType"],
       "properties": {
         "blob": {
           "type": "blob",
@@ -27,6 +27,7 @@
         "mimeType": {
           "type": "string",
           "description": "The blob's MIME type. If it differs from the type inside the blob, this takes precedence.",
+          "minLength": 1,
           "maxLength": 255
         }
       }
