@@ -50,9 +50,9 @@ The model files do not repeat these. Where a rule is also in the spec, it says s
 ### What goes to whom
 
 - **Opaque data goes only to the provider of the model that produced it**, exactly as received. This is in the spec. Anthropic and OpenAI refuse opaque data with one changed byte; Google takes it without a word.
-- **A provider is sent all the reasoning that came from it, or none.** This is in the spec. All of it means the opaque data of every model of that provider: the provider leaves out what the model asked cannot read.
+- **A provider is sent all the reasoning that came from it, or none.** This is what the prototype does. All of it means the opaque data of every model of that provider: the provider leaves out what the model asked cannot read.
 - **A readable thought from Anthropic, OpenAI, or Google goes to no other provider.** It is at most a summary of the reasoning. This is the prototype's rule 3, and goes further than the spec.
-- **A thought in plain text goes to any model that takes reasoning as plain text**, whichever model thought it, as reasoning and not as text. This is in the spec. Anthropic, OpenAI, and Google take no such thoughts, and are sent none.
+- **A thought in plain text goes to any model that takes reasoning as plain text**, whichever model thought it, as reasoning and not as text. This is what the prototype does. Anthropic, OpenAI, and Google take no such thoughts, and are sent none.
 - **A model that cannot take a kind of content in the conversation cannot continue it.** This is in the spec. A file that a tool returned goes to no model yet.
 
 ### Bytes
