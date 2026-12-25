@@ -59,7 +59,7 @@ The model files do not repeat these. Where a rule is also in the spec, it says s
 
 - **Text, a call's arguments, and a tool's schema go back byte for byte.** They are not decoded and encoded again, trimmed, or shortened. This is in the spec. For most models a difference costs only the cache; for some it costs the reasoning or the request.
 - **Where an API takes arguments as JSON and not as text**, arguments that are not a JSON object go as `{"invalid": "<the text>"}`, and empty arguments as `{}`. The prototype does the same for Chat Completions servers, which read the text as JSON.
-- **A blob is sent as it is stored.** This is in the spec. Every model whose cache was tried with an image compares the file, not the picture: the same pixels in other bytes miss the cache from the image on.
+- **A blob is sent as it is stored.** This is what the prototype does. Every model whose cache was tried with an image compares the file, not the picture: the same pixels in other bytes miss the cache from the image on.
 - **The tools go in the order of their record**, and the tools, the reasoning effort, and any system message stay the same from one request to the next. A change misses the whole cache, and the models that check earlier history refuse the request or remove the reasoning.
 - **Two apps that follow the same rules produce the same bytes.** A builder in Go and one in Python made identical request bodies from the same records for Sonnet 5.6, Sol, Neon, Qwen4 35B, GLM 5.3 Flash, both Gemmas, and Inkling 2 Mini. **Measured**, 2026-12-22.
 
