@@ -45,27 +45,29 @@ The model files do not repeat these. Where a rule is also in the spec, it says s
   | The ID, sorted by the server | Ministral 3 on vLLM | **Measured**, 2026-12-23: swapped results stood in the order of their calls in the prompt |
   | **Unknown** | The others | Not asked |
 
-  In the order of the calls, every model asked was right, 10 of 10. This is a rule for building a request. The records may hold results in any order, and the spec does not say otherwise. It covers results that go in one request; a slow tool whose result comes after the conversation has gone on is an open question, in [slow-tools-and-multiple-results-2026-12-24.md](../research/slow-tools-and-multiple-results-2026-12-24.md).
+  In the order of the calls, every model asked was right, 10 of 10. This is a rule for building a request. It is the prototype's rule 5 and not in the spec, and the records may hold results in any order. It covers results that go in one request; a slow tool whose result comes after the conversation has gone on is an open question, in [slow-tools-and-multiple-results-2026-12-24.md](../research/slow-tools-and-multiple-results-2026-12-24.md).
 
 ### What goes to whom
 
 - **Opaque data goes only to the provider of the model that produced it**, exactly as received. This is in the spec. Anthropic and OpenAI refuse opaque data with one changed byte; Google takes it without a word.
-- **A provider is sent all the reasoning that came from it, or none.** This is what the prototype does. All of it means the opaque data of every model of that provider: the provider leaves out what the model asked cannot read.
-- **A readable thought from Anthropic, OpenAI, or Google goes to no other provider.** It is at most a summary of the reasoning. This is the prototype's rule 3, and goes further than the spec.
-- **A thought in plain text goes to any model that takes reasoning as plain text**, whichever model thought it, as reasoning and not as text. This is what the prototype does. Anthropic, OpenAI, and Google take no such thoughts, and are sent none.
+- **A provider is sent all the reasoning that came from it, or none.** This is the prototype's rule 4, and not in the spec. All of it means the opaque data of every model of that provider: the provider leaves out what the model asked cannot read.
+- **A readable thought from Anthropic, OpenAI, or Google goes to no other provider.** It is at most a summary of the reasoning. This is the prototype's rule 3, and not in the spec.
+- **A thought in plain text goes to any model that takes reasoning as plain text**, whichever model thought it, as reasoning and not as text. This is the prototype's rules 3 and 11, and not in the spec. Anthropic, OpenAI, and Google take no such thoughts, and are sent none.
 - **A model that cannot take a kind of content in the conversation cannot continue it.** This is in the spec. A file that a tool returned goes to no model yet.
 
 ### Bytes
 
 - **Text, a call's arguments, and a tool's schema go back byte for byte.** They are not decoded and encoded again, trimmed, or shortened. This is in the spec. For most models a difference costs only the cache; for some it costs the reasoning or the request.
 - **Where an API takes arguments as JSON and not as text**, arguments that are not a JSON object go as `{"invalid": "<the text>"}`, and empty arguments as `{}`. The prototype does the same for Chat Completions servers, which read the text as JSON.
-- **A blob is sent as it is stored.** This is what the prototype does. Every model whose cache was tried with an image compares the file, not the picture: the same pixels in other bytes miss the cache from the image on.
+- **A blob goes as the type that its record gives beside it**, whatever type the PDS gave the blob. This is in the spec. Every provider is told an image's type, and the prototype takes it from there. Only where a record gives none does it go by the type inside the blob.
+- **A blob's bytes are sent as they are stored.** This is what the prototype does, and not in the spec. Every model whose cache was tried with an image compares the file, not the picture: the same pixels in other bytes miss the cache from the image on.
 - **The tools go in the order of their record**, and the tools, the reasoning effort, and any system message stay the same from one request to the next. A change misses the whole cache, and the models that check earlier history refuse the request or remove the reasoning.
 - **Two apps that follow the same rules produce the same bytes.** A builder in Go and one in Python made identical request bodies from the same records for Sonnet 5.6, Sol, Neon, Qwen4 35B, GLM 5.3 Flash, both Gemmas, and Inkling 2 Mini. **Measured**, 2026-12-22.
 
 ### Answers
 
 - **An answer that was cut off is not stored**, and the app asks again. This is in the spec. Go by the reason the provider gives for the end of the answer, not by what the answer holds.
+- **An answer that the provider refused to finish is not stored**, and the app shows the refusal. A model that declines in its own words has given an answer, and that is stored. Both are in the spec. OpenAI marks a text as such a declining, and it is stored as a message.
 - **The prototype sends no system message.** A model that needs one from its maker would get it with each request, word for word as the maker publishes it. That it is not stored is in the spec. No model in the prototype needs one now.
 - **The prototype does not stream.** Muse Glimmer 1.5 loses text without streaming, as its file says.
 - **The prototype fails on content it does not know** in an answer, and stores nothing of it, so that nothing is lost without a word.
@@ -90,8 +92,8 @@ The model files do not repeat these. Where a rule is also in the spec, it says s
 | [Gemini 3.1 Flash Lite Image](gemini-3-1-flash-lite-image.md) | Google's API | Prototype | Makes images, whose opaque data can be larger than the image |
 | [Qwen4 35B](qwen4-35b.md) | Hetzner | Prototype, experiments | Plain reasoning; a cache that often misses in short conversations |
 | [GLM 5.3 Flash](glm-5-3-flash.md) | Hetzner | Experiments | As Qwen4 35B; space around a thought counts |
-| [Gemma 4 12B](gemma-4-12b.md) | Our own vLLM at Modal | Experiments | Drops the thoughts of finished turns, and needs those of an open turn |
-| [Gemma 4 26B A4B](gemma-4-26b.md) | Our own vLLM at Modal | Experiments | As the 12B, but does without the thoughts of an open turn |
+| [Gemma 4 12B](gemma-4-12b.md) | Our own vLLM at Modal | Prototype, one test; experiments | Drops the thoughts of finished turns, and needs those of an open turn; loses a result that does not follow its call |
+| [Gemma 4 26B A4B](gemma-4-26b.md) | Our own vLLM at Modal | Prototype, one test; experiments | As the 12B, but does without the thoughts of an open turn |
 | [Inkling 2 Mini](inkling-2-mini.md) | Our own vLLM at Modal | Prototype, experiments | Keeps and uses every thought; nothing is trimmed |
 | [Muse Glimmer 1.0](muse-glimmer-1-0.md) | Our own vLLM at Modal | Prototype | Is not shown a text sent in one message with a call |
 | [Muse Glimmer 1.5](muse-glimmer-1-5.md) | Our own vLLM at Modal | Prototype | Needs that text in one message with the call; today's date is in the prompt |

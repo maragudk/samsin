@@ -104,7 +104,7 @@ Ministral 3 Instruct, Kimi Linear, Aion, and Jamba2. An answer is text and calls
 
 **Verified** in DeepSeek's documentation: with `tools` in the request, "the `reasoning_content` must be fully passed back to the API in all subsequent requests — even for turns where the model did not perform a tool call", or "the API will return a 400 error". Without `tools`, reasoning sent back is ignored.
 
-- **Why it matters.** The spec lets an app send a provider all its reasoning or none. Here "none" fails when tools are on offer.
+- **Why it matters.** The spec lets an app send a provider all its reasoning or none. (It says nothing of that since 2026-12-25; it is the prototype's rule 4.) Here "none" fails when tools are on offer.
 - A conversation that began with Claude, GPT, or Gemini has no plain reasoning to send. Whether DeepSeek takes such turns, or takes them with an empty `reasoning_content`, is **Unknown**. This is the most useful thing to test.
 - The refusal is the API's. The published encoder does not require reasoning, so other hosts are **Likely** to accept its absence. Modal's endpoint does (**Verified**, see [Tried](#tried)).
 - Offering tools or not changes whether earlier thoughts are in the prompt, so it changes the cache too.
@@ -343,7 +343,7 @@ Two sizes were tried, both Apache 2.0 and unquantized, on vLLM 0.35.0 with an L4
 - **With the one that Mistral publishes beside the weights it does. Verified**: 130 of 130 and 180 of 180 first answers, with the example thought sent as a chunk of type `thinking`. As plain text with `[THINK]` in it, 11 of 12 each.
 - **With it, the model calls tools less often. Verified**: asked for two calls at once, it made none in 8 of 30 and 14 of 30 answers. Without it, or with "You are helpful.", it made both in 13 of 13 and 13 of 13.
 - **There is no setting for it.** Every `reasoning_effort`, `none` too, is refused with a 400. **Verified**, once for each of four values with each size.
-- **Samsin sent Mistral's message to this model, word for word, in every request, and did not store it.** The spec has since settled it so for any model that needs such a message from its maker. No model in the prototype needs one now, as rule 17 in `llm/llm.go` says. All apps have to do the same: one that sent another message, or none, would get no thoughts and lose the whole cache: 0 tokens read of about 1,690, 3 of 3.
+- **Samsin sent Mistral's message to this model, word for word, in every request, and did not store it.** The spec has since settled it so for any model that needs such a message from its maker. (Since 2026-12-25 it says only that the message is not stored; that it is sent word for word is the prototype's rule 17.) No model in the prototype needs one now, as rule 17 in `llm/llm.go` says. All apps have to do the same: one that sent another message, or none, would get no thoughts and lose the whole cache: 0 tokens read of about 1,690, 3 of 3.
 
 **Calls and IDs**
 

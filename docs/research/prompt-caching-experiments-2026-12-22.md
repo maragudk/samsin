@@ -781,6 +781,8 @@ All **Verified**. Google cached below its documented minimum, and always charged
 
 These are proposals for Markus. Nothing is changed. The quoted blocks are wording proposed for `docs/spec.md`. The open-weight model showed P2, P3, P5, and P6 to be too narrow; each is reworded below and says what changed. P9 and P10 are new. The third run adds a word to P3 and P5. To P9, which went into the spec in its first wording on 2026-12-22, it adds what was found and a proposed replacement. The fourth run adds P11 and P12, and evidence for P3, P6, P9, and P10. The fifth run adds P13 and P14, and evidence for P6, P9, and P12; P11 has been settled in the spec.
 
+**Since then**, on 2026-12-25: what P6 and P9 put into the spec has left it again. That an app sends a provider all the reasoning that came from it or none, and that a thought in plain text goes to any model that takes such reasoning, are now rules of the prototype only (3, 4, and 11 in `llm/llm.go`). Where this note quotes the spec on them, it quotes the spec of its day.
+
 **P1. A tool call's ID.** Under Data, after the entry on opaque data:
 
 > **A tool call's ID is the record key of its part.** An app sends that ID to every provider, from the first time it sends the call back, and never another.

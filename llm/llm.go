@@ -5,9 +5,11 @@
 //
 // A provider keeps nothing between requests, so each request holds the whole conversation. Two apps that continue the
 // same conversation must build the same request from the same records. Otherwise the provider's prompt cache misses, and
-// some providers refuse a request whose earlier content has changed. These are the rules. [NewRequest] follows 1 to 6,
-// and a [Model] follows 7 to 18 when it writes the request in its provider's own format. A [Part] has the text of a blob
-// that is text by rule 9, so a model sees a [File] only for the others.
+// some providers refuse a request whose earlier content has changed. These are the rules of this program. Some are also in
+// docs/spec.md, under "Data": 2, 7, that text is not re-encoded or trimmed in 8, that the type is the record's in 9, and
+// that the message in 17 is not stored. [NewRequest] follows 1 to 6, and a [Model] follows 7 to 18 when it writes the
+// request in its provider's own format. A [Part] has the text of a blob that is text by rule 9, so a model sees a [File]
+// only for the others.
 //
 //  1. The parts go in the order of the chain. None is moved, but the results in rule 5, and what rules 12 and 18 name.
 //  2. A part's opaque data goes only to the provider of the model that produced the part. For all others it is left out.
@@ -16,8 +18,8 @@
 //     its opaque data on what comes after the thought, and OpenAI on the last of several, so some of theirs have none. Any other thought
 //     is reasoning in plain text, and stays, whichever model thought it. A message that has nothing but opaque data is
 //     left out like a thought.
-//  4. A part whose kind is not known is left out. If it has opaque data, its provider is sent no opaque data at all, since
-//     a provider gets all the reasoning that came from it, or none. Rules 2 and 3 then go for that provider too. The same
+//  4. A part whose kind is not known is left out. If it has opaque data, its provider is sent no opaque data at all, so
+//     that it gets all the reasoning that came from it, or none. Rules 2 and 3 then go for that provider too. The same
 //     goes for opaque data in a form that this app cannot put back in its place.
 //  5. After that, consecutive parts with the same [Role] make one message. A message by the person ends where the
 //     assistant's begins, and the results of tools are a message of their own. In it they go in the order of their calls,
@@ -28,11 +30,11 @@
 //     stored, and never sent.
 //  8. Text, a tool call's arguments, and a tool's schema are sent as they are stored. They are not decoded and encoded
 //     again, trimmed, or shortened.
-//  9. A blob of type text/plain that is UTF-8 is text too long for the record, and goes as text. So does any blob that
-//     holds a tool call's arguments, or a thought that is UTF-8. Every other blob is a file, and goes with its bytes and
-//     its type as stored, in the place of its part. If the model cannot take the type, the conversation cannot go on with
-//     that model. That does not go for an image within a thought, which is sent to no other provider. A file that a tool
-//     returned goes to no model yet.
+//  9. A blob has the type that its record gives beside it, or else the one inside the blob, which is up to the PDS. One of
+//     type text/plain that is UTF-8 is text too long for the record, and goes as text. So does any blob that holds a tool
+//     call's arguments. Every other blob is a file, and goes with its bytes as stored and its type, in the place of its
+//     part. If the model cannot take the type, the conversation cannot go on with that model. That does not go for an
+//     image within a thought, which is sent to no other provider. A file that a tool returned goes to no model yet.
 //  10. A failed result is sent as failed where the provider has a way to say so. Its text says what went wrong either
 //     way.
 //  11. A model that does not take reasoning as plain text is not sent such thoughts. Anthropic, OpenAI, and Google do not,
@@ -52,9 +54,10 @@
 //     message of its own before the call. Muse Glimmer 1.0 needs that.
 //  17. There is no system message, but for a model that needs one from its maker, for example to think at all. That one goes
 //     with each request to the model, word for word as the maker publishes it. It is a setting of the request, and is not in
-//     the records. This is agreed in docs/spec.md, under "Data". No model in the prototype needs that.
+//     the records. No model in the prototype needs that.
 //  18. A text or a thought that came after a tool call in the same answer goes before the call, for a provider that refuses
-//     anything between the call and its result. DeepSeek's model at Modal needs that.
+//     anything between the call and its result, or then leaves the result out of the prompt. DeepSeek's model at Modal
+//     refuses it, and both sizes of Gemma 4 lose the result.
 package llm
 
 import (
@@ -135,6 +138,7 @@ type Content struct {
 
 // File with its bytes as stored.
 type File struct {
+	// MIMEType is what the file is taken for and sent as, whatever its bytes look like.
 	MIMEType string
 	Data     []byte
 }

@@ -16,7 +16,7 @@ The rules for every model are in the [README](README.md).
 - **No setting does the same.** Every `reasoning_effort`, `none` too, is refused with a 400.
 - **Every app has to send the same message.** One that sent another, or none, would get no thoughts and lose the whole cache: 0 tokens read of about 1,690, 3 of 3.
 
-The prototype sent Mistral's message word for word with every request, and did not store it. The spec has since settled it so for any model that needs such a message from its maker. The model's chat template would put the instruction in by itself, but Mistral's tokenizer, which vLLM is told to use, does not.
+The prototype sent Mistral's message word for word with every request, and did not store it. The spec has since settled that such a message is not stored. That it goes word for word with every request is the prototype's own rule 17. The model's chat template would put the instruction in by itself, but Mistral's tokenizer, which vLLM is told to use, does not.
 
 ## What Mistral's library refuses
 
