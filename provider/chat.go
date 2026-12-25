@@ -39,6 +39,8 @@ func openModal(m *Model, address string) error {
 		format.reasoning = "reasoning_content"
 		format.callsLast = true
 		m.starts = false
+	case "google/gemma-4-12B-it", "google/gemma-4-26B-A4B-it":
+		format.callsLast = true
 	case "meta-models/Muse-Glimmer-30B":
 		// This is 1.0, and none of it goes for 1.5. It is not shown the text of a message that has calls. An effort does
 		// nothing.
@@ -55,7 +57,8 @@ type chatFormat struct {
 	reasoning string
 	// textApart puts a text that comes before a call in a message of its own.
 	textApart bool
-	// callsLast puts what comes after a call before it, since the provider refuses it between the call and its result.
+	// callsLast puts what comes after a call before it, since the provider refuses it between the call and its result, or
+	// leaves the result out of the prompt.
 	callsLast bool
 }
 

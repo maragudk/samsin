@@ -43,7 +43,7 @@ Quotes:
 - **Google**: "When the API returns parallel function calls 'FC1 + signature, FC2', the user response expected is 'FC1+ signature, FC2, FR1, FR2'. If you have them interleaved as 'FC1 + signature, FR1, FC2, FR2' the API will return a 400 error."
 - **DeepSeek, Anthropic format**: "the immediately following message must have the `user` role and include a `tool_result` for every tool call".
 
-**Text after a call in the same answer.** With an OpenAI async tool this is the point: "The response can contain both the async call and an answer." **Verified** [o-async]. For ordinary calls no provider's rule was found. Samsin's rule 18 moves such a text before the call for DeepSeek's model at Modal, as it did for Ministral 3 until that was taken out of the prototype on 2026-12-24, and leaves it in place for the others.
+**Text after a call in the same answer.** With an OpenAI async tool this is the point: "The response can contain both the async call and an answer." **Verified** [o-async]. For ordinary calls no provider's rule was found. Samsin's rule 18 moves such a text before the call for DeepSeek's model at Modal, as it did for Ministral 3 until that was taken out of the prototype on 2026-12-24, and leaves it in place for the others. (On 2026-12-25 it was extended to both sizes of Gemma 4, see below the table.)
 
 ### Open-weight models
 
@@ -66,6 +66,8 @@ All **Verified** by running them. The 12 are Qwen3 8B, DeepSeek V3.1, DeepSeek V
 - **A call with no result is not accepted by every vLLM server**, as samsin had measured with other models: Mistral's validator refuses it.
 - **So Ministral's strictness is not a quirk of that one model.** The rules belong to the library, not to the 14B. **Likely** they apply to any Mistral model served with Mistral's own tokenizer. Whether Mistral's hosted API applies them is **Unknown**.
 - **A server can be stricter than the template.** DeepSeek's template shows a text between a call and its result; Modal's endpoint refuses it.
+
+**Measured on 2026-12-25, both sizes of Gemma 4 on our running servers**, with a call, a text by the assistant, and the result: the result was missing from the prompt in 6 of 6 requests to each, no error was given, and the model made up the answer every time. With nothing between, and with the text before the call, it was in the prompt and the answer was right, 6 of 6 each. The prototype now puts such a text before the call for Gemma 4 too ([Gemma 4 12B](../models/gemma-4-12b.md#tool-calls)).
 
 ## 2. What providers offer for slow tools
 
@@ -233,7 +235,7 @@ These are options, not a proposal. Nothing here is agreed.
 4. **Google**: a message or a text between a call and its result, and two results for one call, in `generateContent`.
 5. **Open models on our vLLM**, Inkling 2 Mini among them: whether a model makes up a result for an open call, and whether it uses a late one. The templates only show that the text arrives.
 6. **Placeholder and message everywhere**: whether each model uses the outcome, and whether it takes it as the person's words. This is the one shape that should work with all of them.
-7. **Gemma 4**: that a late result is really lost on a running server.
+7. **Gemma 4**: that a late result is really lost on a running server. Answered on 2026-12-25 for a text by the assistant between a call and its result: it is. A message by the person there, and a second result, were not tried.
 8. **DeepSeek's and Mistral's own APIs**: samsin has no account at either, so only Modal's endpoint and our own vLLM can be asked.
 
 ## Sources

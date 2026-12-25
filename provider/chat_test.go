@@ -64,11 +64,13 @@ func TestChat(t *testing.T) {
 		}
 	})
 
-	t.Run("puts what was said after a call before it, for a model that refuses it between the call and its result", func(t *testing.T) {
+	t.Run("puts what was said after a call before it, for a model that refuses it between the call and its result, or loses the result", func(t *testing.T) {
 		said, called := `{"role":"assistant","content":"2"`, `"tool_calls":[{"id":"1","type":"function","function":{"name":"boil","arguments":"{}"}}]}`
 		for name, want := range map[string]string{
 			"modal:deepseek-ai/DeepSeek-V4.1-Flash-1214": said + "," + called,
-			"modal:google/gemma-4-12B-it":                `{"role":"assistant",` + called + "," + said + "}",
+			"modal:google/gemma-4-12B-it":                said + "," + called,
+			"modal:google/gemma-4-26B-A4B-it":            said + "," + called,
+			"modal:thinkingmachines/Inkling-2-Mini":      `{"role":"assistant",` + called + "," + said + "}",
 		} {
 			w := &wire{responses: []response{ok(chatHello)}}
 			m := open(t, w, name)

@@ -4,7 +4,7 @@
 
 **Where it was tried.** A server of our own at Modal, the app `samsin-gemma4`: vLLM 0.35.0 on one L40S, with the parsers `gemma4` for reasoning and for tool calls, the model at revision `43c9d01` in bfloat16, and the chat template that comes with the model. Requests went to Chat Completions at `reasoning_effort` high. Nothing here was measured at a host, or through Google's own API.
 
-Only the caching experiments ran it, on 2026-12-22, in their fourth and fifth runs: about 1,100 requests, and 264 more by hand. The prototype can open it, as `modal:google/gemma-4-12B-it`, and none of its tests with real models does.
+Only the caching experiments ran it, on 2026-12-22, in their fourth and fifth runs: about 1,100 requests, and 264 more by hand. The prototype can open it, as `modal:google/gemma-4-12B-it`. One of its tests with real models does, since 2026-12-25: the one for a text between a call and its result.
 
 The rules for every model are in the [README](README.md). [Gemma 4 26B A4B](gemma-4-26b.md) has the same template, byte for byte, and points here.
 
@@ -30,7 +30,9 @@ The rules for every model are in the [README](README.md). [Gemma 4 26B A4B](gemm
 - **The order of results counts.** With two calls in one answer, the results in the other order were accepted, and the prompt parted at the first result. Hetzner's server sorts them, and this one does not. Whether the model then reads the wrong result was not asked. **Measured**, 2026-12-22.
 - **Call 1, result 1, call 2, result 2 is accepted**, 4 of 4.
 - **A text beside a call is moved behind the call and its result.** Gemma wrote such a text in 3 of about 95 answers with calls, and the prompt parted there each time. The parts are stored in the order they came. **Measured**, 2026-12-22.
-- **A result is dropped without an error if a text by the assistant, or a message by the person, stands between it and its call.** **Read** by running the template of the 26B, which is the same ([what may stand between][slow]). The prototype does not move such a text for Gemma.
+- **A result is dropped without an error if a text by the assistant stands between it and its call.** The prompt ended with the call and the text, and the model made up what the tool had said: asked which boat was on a page of a logbook, it named six different boats and never the right one. The result was lost in 6 of 6 requests, and there in 6 of 6 with nothing between, and in 6 of 6 with the text before the call. **Measured**, 2026-12-25, through the prototype at `reasoning_effort` low.
+- **So the prototype puts such a text before the call** (rule 18 in `llm/llm.go`). The result was then in the prompt, and the answer right, 6 of 6. **Measured**, 2026-12-25.
+- **A message by the person between the two does the same.** **Read** by running the template of the 26B, which is the same ([what may stand between][slow]). The prototype never sends one there.
 - **The template sorts a call's arguments**, so their order and spacing make no difference to the tokens.
 
 ## Images and sound

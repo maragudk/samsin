@@ -45,6 +45,8 @@ const (
 	glimmer   = "modal:meta-models/Muse-Glimmer-30B" // This is 1.0.
 	glimmer15 = "modal:meta-models/Muse-Glimmer-1.5-30B"
 	deepseek  = "modal:deepseek-ai/DeepSeek-V4.1-Flash-1214" // Hosted by Modal, not on a server of ours.
+	gemma12   = "modal:google/gemma-4-12B-it"
+	gemma26   = "modal:google/gemma-4-26B-A4B-it"
 
 	// These two check whether the earlier part of a conversation is as they left it, and haiku and luna do not.
 	sonnet = "anthropic:claude-sonnet-5-6"
@@ -81,6 +83,8 @@ var servers = map[string]func() error{
 	inkling:   sync.OnceValue(func() error { return sayOK(inkling) }),
 	glimmer:   sync.OnceValue(func() error { return sayOK(glimmer) }),
 	glimmer15: sync.OnceValue(func() error { return sayOK(glimmer15) }),
+	gemma12:   sync.OnceValue(func() error { return sayOK(gemma12) }),
+	gemma26:   sync.OnceValue(func() error { return sayOK(gemma26) }),
 }
 
 func sayOK(model string) error {
@@ -690,6 +694,32 @@ func TestLiveResultsBelongToTheirCalls(t *testing.T) {
 				}
 				return fmt.Sprintf("no boat in %q", answer)
 			})
+		})
+	}
+}
+
+// The template of both Gemmas leaves a tool's result out of the prompt if a text by the assistant stands between it and
+// its call. The server says nothing of it, and the model makes up what the tool said.
+func TestLiveAResultAfterATextIsInThePrompt(t *testing.T) {
+	for _, model := range []string{gemma12, gemma26} {
+		t.Run(short(model), func(t *testing.T) {
+			t.Parallel()
+			startServer(t, model)
+			var r promptReader
+			m := openLive(t, model, &r)
+			tools := []llm.Tool{{Name: "read_page", Description: "Read a page of the logbook.", Schema: `{"type":"object","properties":{"page":{"type":"integer"}},"required":["page"]}`}}
+			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{
+				{Key: "3n56a6b22252b", Kind: llm.Message, ByPerson: true, Clear: &llm.Content{Text: "Which boat is on page 7 of the logbook?"}},
+				{Key: "3n56a6b22262b", Kind: llm.ToolCall, Model: m.Info(), Tool: "read_page", Clear: &llm.Content{Text: `{"page":7}`}},
+				{Key: "3n56a6b22272b", Kind: llm.Message, Model: m.Info(), Clear: &llm.Content{Text: "I am looking it up."}},
+				{Key: "3n56a6b22322b", Kind: llm.ToolResult, Model: m.Info(), Tool: "read_page", Call: "3n56a6b22262b", Clear: &llm.Content{Text: "The boat is the Guillemot."}},
+			}, tools))
+			// What it answers does not count.
+			if !errors.Is(err, llm.ErrCutOff) {
+				is.NotError(t, err)
+			}
+			is.True(t, strings.Contains(r.prompt, "I am looking it up."), r.prompt)
+			is.True(t, strings.Contains(r.prompt, "The boat is the Guillemot."), r.prompt)
 		})
 	}
 }
