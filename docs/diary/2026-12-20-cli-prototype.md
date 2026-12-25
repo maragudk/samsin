@@ -1845,3 +1845,61 @@ The review was by OpenAI (gpt-6.3-astra) and two Claudes (fable), since Gemini's
 A record without `mimeType` is still read by the PDS's guess. Whether an app must always write the field is a question for Markus, and so is whether the note on the PDS goes upstream.
 
 An image in the HEIC format with the name of a JPEG is not recognized by Go's standard library, so it is stored under its wrong name's type. A message by the person between a call and its result was not tried with Gemma, since the prototype never writes one there.
+
+## Step 28: The type beside a blob is required, and the fallback is gone
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** "Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-blobrequired/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line."
+**Interpretation:** Markus had agreed that `mimeType` beside a blob is required and has at least one character, and the lead had changed `org.samsin.alpha.defs`. Bring the examples, the tests, the prototype, and the prose in line, take out the reading by the type inside the blob, and settle what the prototype does with a record that lacks the field.
+**Inferred intent:** The type inside the blob is the PDS's guess, so a reader that falls back to it hides a record that is wrong. With nothing published yet, it costs nothing to rule that out.
+
+### What I did
+
+Every blob in `/examples/` has its type beside it. The content hashes in the chain of parts changed from the second part on, since each part holds the hash of the one before. The second tool in `/examples/org.samsin.alpha.tools/blob-schema.json` was there only to show the field left out, so it is gone. In `/lexicons/lexicons_test.go`, a blob without the type and one with an empty type are now refused in a part's clear and opaque content and in a tool's schema. The property tests have a lower limit too, and faulty tools of both sorts. `/experiments/provider-tools/records.go` writes the field, since its test checks records against our Lexicons and failed.
+
+In `/space/content.go` a blob is read by the record's type alone. What the prototype does with a record that is not valid was already settled in the code, though written down nowhere: it does not run the validator on what it reads, but a part that it cannot read stops its own conversation from opening, with an error that names the record; other conversations open, and the list still shows both. A tool set that it cannot use is passed over, and a new one is written. A blob without a type, or with an empty one, now goes the same way, also where the type would not matter, as in a tool call's arguments or in opaque data. The error says that a field that the Lexicon requires is missing or empty, and says so for a text form without its text too, where it used to say that the form was not known.
+
+No records were moved over. Blobs stored before 2026-12-25 have no `mimeType`, a long thought among them, and a conversation that has one no longer opens. Such records exist only on test networks that were thrown away.
+
+### Why
+
+A conversation read by a guess can send a model a text as an image and nobody is told. An error that names the record is worse for that one conversation, and better for everything else.
+
+### What worked
+
+Red before green: the new tests in `/space/space_test.go` failed for the ten cases of a blob without a type or with an empty one, and for both tool sets, and passed for the forms without a blob or a text. That is how I knew what the prototype did with other records that are not valid.
+
+The planted faults in the Lexicon, `mimeType` taken out of `required` and `minLength` lowered to 0, are each caught by three record cases, one for each place. The fault "write a blob form without `mimeType`" makes 42 tests and subtests fail in `/space`, `/chat`, and `/cmd/samsin`, since the prototype checks each record before it writes it: `error validating record as org.samsin.alpha.conversation.part: required field missing: mimeType`. Bringing the fallback back fails 11, refusing only where the type is needed fails 7, and reading by the type inside the blob always fails 26.
+
+`make test` passes with 1,064 tests and subtests, `make test-testnet` with 1,215, `make testnet-smoke` with 41 checks, and a whole `make test-live` with 137, none failed or skipped. It took twelve minutes. In one check a model gave a wrong answer once and a right one on the second attempt, which the check allows. By the tokens it logged and their list prices it cost about 0.60 US dollars at the paid providers, and by the billing report 2.87 at Modal. `modal container list` was empty ten minutes after the last request.
+
+### What didn't work
+
+I missed a place at first. My search printed more than I read, and rule 9 in `/llm/llm.go` still told a reader to use the type inside the blob. All three reviewers found it.
+
+The smoke test uploads a PNG for the example that is a JPEG. With the type in the example, it wrote a PNG that the record called `image/jpeg`, and passed. It now gives the blob the type that it was sent as.
+
+To see which tests catch a change to the Lexicon, I changed `/lexicons/org/samsin/alpha/defs.json` in the worktree twice for a moment and put it back. A copy would have been the place for that, as the planted-fault test does it.
+
+### What I learned
+
+`make test` alone does not catch a blob form written without the type. Nearly everything that writes needs the test network.
+
+A file without a type never got as far as a record: the PDS answered `Request encoding (Content-Type) required but not provided`. The prototype now refuses it before the upload, and says why.
+
+### What was tricky
+
+The test helper `blobForm` used to leave the type out. When it gives the same type in both places, a case for an empty type inside the blob breaks two rules at once, so those cases now change the inner type alone.
+
+### What warrants review
+
+`readContent` in `/space/content.go`, and `TestContentThatIsNotValid` in `/space/space_test.go`, which holds the decision.
+
+The review was by OpenAI (gpt-6.3-astra) and two Claudes (fable), since Gemini's quota was used up. Apart from the above they led to a clearer comment on the field, a test with a part that names a tool set that is not valid, and narrower sentences in `/docs/models/README.md` and `/docs/TODO.md`. OpenAI called one thing serious, and I checked it in the real program: at the start it opens the latest conversation, and if that one cannot be read, it stops with the error, so that `/list`, `/open`, and `/new` cannot be reached. That holds for any part that cannot be read, and was so before. I left it, since what the program should do instead is a choice.
+
+### Future work
+
+What the prototype does at the start when the latest conversation cannot be read.
