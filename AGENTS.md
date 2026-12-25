@@ -53,3 +53,7 @@ When a test or experiment runs against real models, include Inkling 2 Mini on ou
 ### Only frontier open-weight models are worth testing
 
 When proposing open-weight models to test, propose current frontier ones only, and leave out older or small models even when their format is unusual. On 2026-12-24, offered gpt-oss-20b for its channel format, Markus said: "I don't want gpt-oss, way too old. I'm interested in frontier open weight models only." The same day he had Ministral 3 removed as "not representative", and declined more models at Fireworks: "I don't think we would learn much new." maragubot's reading: the aim is to know how the models people will actually use differ for stored conversations, so a quirk of an old or weak model is not a reason to test it.
+
+### Only Markus talks to other humans
+
+Never open, comment on, or react to an issue, pull request, or discussion in a project that is not ours, and never contact anyone outside on the project's behalf. On 2026-12-25, asking for research into a PDS behaviour that might call for an upstream issue, Markus said: "never open such an upstream issue yourself, that's impolite. Only I talk to other humans." When something upstream looks worth raising, keep a note of it in `docs/research/` or `docs/TODO.md`, with a draft he can use, and tell him. Sub-agents and builders are told the same. maragubot's reading: this covers anything a person outside would receive from us, such as issues, comments, emails, forum posts, and social posts; reading public pages is fine.

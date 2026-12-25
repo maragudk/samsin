@@ -6,6 +6,7 @@ This document holds only what Markus and maragubot have explicitly agreed to wri
 
 - **An assistant is named, long-lived, and belongs to a person.** It has no account of its own. Each assistant has one private Space in the person's account, and everything about that assistant lives there, including every conversation with it.
 - **A conversation is made of parts, and each part is its own record.** A part is one piece of one kind: a message, a thought, a tool call, or a tool result. More kinds can be added later. Its content takes one of two forms: text held in the record, or a blob beside it, which can be longer text, an image, audio, video, or any other file. A part is written once and never changed. There is no stored turn: a turn is a run of consecutive parts by the same participant.
+- **When text is too long for a record, the record still says that it is text.** It is held in a blob, and an app reads it as text whatever type the PDS gave the blob.
 - **An answer that was cut off is not stored.** The app asks again.
 - **An answer that the provider refused to finish is not stored.** The app shows the refusal. A model that declines in its own words has given an answer, and that is stored.
 - **Each part names the part before it.** That chain is the order of the conversation. Rewinding, editing, and regenerating all write a new part that names an earlier one, which starts a branch. Nothing is deleted to do so, and earlier branches stay readable.
