@@ -158,9 +158,9 @@ ok "a personal Space can be created: $space"
 
 echo '{}' > "$tmp/cids" # Content hash by record address.
 
-# upload FILE MIME-TYPE: leaves the blob object in $tmp/blob
+# upload FILE MIME-TYPE [SENT-AS]: leaves the blob object, with the MIME type, in $tmp/blob
 upload() {
-  request "$alice" com.atproto.repo.uploadBlob -H "content-type: $2" --data-binary "@$1"
+  request "$alice" com.atproto.repo.uploadBlob -H "content-type: ${3:-$2}" --data-binary "@$1"
   expect ".blob.mimeType == \"$2\"" "upload $1"
   jq .blob "$tmp/body" > "$tmp/blob"
 }
@@ -177,12 +177,13 @@ read_record() {
   get "$alice" com.atproto.space.getRecord "space=$space" "repo=$did" "collection=$1" "rkey=$2"
 }
 
-# round_trip EXAMPLE KEY [BLOB-FILE MIME-TYPE]: writes an example, and its blob, and reads both back
+# round_trip EXAMPLE KEY [BLOB-FILE MIME-TYPE [SENT-AS]]: writes an example, and its blob, and reads both back.
+# MIME-TYPE is the one that the PDS gives the blob, and SENT-AS the one it is uploaded as, if that is another.
 round_trip() {
   local collection=${1%/*} uri cid example_did=did:plc:k3m7q2xw5vjd4nrf6tyhb2lc
   uri=$space/$did/$collection/$2
   echo null > "$tmp/blob"
-  if [ $# -gt 2 ]; then upload "$3" "$4"; fi
+  if [ $# -gt 2 ]; then upload "${@:3}"; fi
   sed "s/$example_did/$did/g" "examples/$1" | jq -S --slurpfile cids "$tmp/cids" --slurpfile blob "$tmp/blob" '
     walk(
       if type == "object" and has("uri") and has("cid")
@@ -221,10 +222,12 @@ round_trip() {
 }
 
 # JSON, and bytes that mean nothing, like the content the examples stand for. The bytes do not start
-# at random, because the PDS goes by the first few to recognize a file's type.
+# at random, because the PDS goes by the first few to recognize a file's type. It takes this list for a film.
 jq -nc '{varieties: [range(2000) | "Grandad'"'"'s runner beans, packet \(.)"]}' > "$tmp/arguments.json"
 jq -nc '{type: "object", properties: ([range(400) | {key: "bed_\(.)", value: {type: "string", description: "What grows in bed \(.)."}}] | from_entries)}' > "$tmp/schema.json"
 { printf opaque; head -c 3166 /dev/urandom; } > "$tmp/opaque"
+{ printf opaque; head -c 2898 /dev/urandom; } > "$tmp/opaque2"
+{ printf 'The free seeds came today, with this list. '; printf 'Radish. %.0s' {1..3000}; } > "$tmp/list.txt"
 
 round_trip org.samsin.alpha.assistant/assistant.json self
 round_trip org.samsin.alpha.persona/persona.json self
@@ -242,13 +245,15 @@ round_trip $part/05-tool-call-blob.json 3n56a6dn6b22b "$tmp/arguments.json" appl
 round_trip $part/06-tool-result-failed.json 3n56a6ein622b
 round_trip $part/07-tool-result.json 3n56a6fh5q22b
 round_trip $part/08-message.json 3n56a6k7qk22b "$tmp/opaque" application/octet-stream
+round_trip $part/09-message-long.json 3n56a7mc3s22b "$tmp/list.txt" video/quicktime text/plain
+round_trip $part/10-message.json 3n56a7mkw222b "$tmp/opaque2" application/octet-stream
 
 get "$alice" com.atproto.space.listRecords "space=$space" "repo=$did"
 expect_ok "list the records in the Space"
 jq -e --slurpfile cids "$tmp/cids" --arg repo "$space/$did" \
-  '[.records[] | {key: "\($repo)/\(.collection)/\(.rkey)", value: .cid}] | length == 16 and from_entries == $cids[0]' \
-  "$tmp/body" > /dev/null || fail_response "the Space does not list the 16 records written"
-ok "the Space lists all 16 records"
+  '[.records[] | {key: "\($repo)/\(.collection)/\(.rkey)", value: .cid}] | length == 18 and from_entries == $cids[0]' \
+  "$tmp/body" > /dev/null || fail_response "the Space does not list the 18 records written"
+ok "the Space lists all 18 records"
 
 # A model has no links, and neither has a tool set whose schemas are all text, so their content
 # hashes are the same in every account.
@@ -345,7 +350,7 @@ done
 
 # Traces of the Space: names, its key, words from its records, and the hashes of its blobs.
 printf '%s\n' org.samsin "$space_key" Grandad "Found these in the shed" clockwork get_frost_dates > "$tmp/traces"
-[ "$(wc -l < "$tmp/blob_hashes")" -eq 4 ] || fail "not all four blobs were stored"
+[ "$(wc -l < "$tmp/blob_hashes")" -eq 6 ] || fail "not all six blobs were stored"
 
 # expect_no_trace FILE WHAT: a public file has both public records, and no trace of the Space
 expect_no_trace() {

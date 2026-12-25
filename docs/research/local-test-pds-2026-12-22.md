@@ -8,7 +8,7 @@ The smoke check repeats the main claims on every run: the round trips of records
 
 ```sh
 make testnet-up      # builds the image if needed, starts the network, returns when it takes requests
-make testnet-smoke   # 34 checks against the running network, about 8 seconds
+make testnet-smoke   # 41 checks against the running network, about 8 seconds
 make testnet-down    # stops it; all data is gone
 ```
 

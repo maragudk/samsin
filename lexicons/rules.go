@@ -20,6 +20,9 @@ import (
 // Rules that take more than the part itself are not checked, such as that a tool result names the same model and the
 // same tool set as its call.
 //
+// Nor is the MIME type that a record gives beside a blob. The schema lets it be left out, and no description says more of
+// its form than that it is one.
+//
 // CheckRules expects a record that [Validator.Validate] accepts, and does not repeat what the schema checks. The schema
 // alone accepts records that CheckRules rejects.
 func CheckRules(nsid string, record []byte) error {

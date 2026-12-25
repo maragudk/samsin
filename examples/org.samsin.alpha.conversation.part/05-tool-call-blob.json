@@ -27,7 +27,8 @@
       },
       "mimeType": "application/json",
       "size": 48211
-    }
+    },
+    "mimeType": "application/json"
   },
   "createdAt": "2026-12-21T09:32:17.100Z"
 }
