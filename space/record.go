@@ -115,7 +115,7 @@ type content struct {
 	MIMEType string `json:"mimeType,omitzero"`
 }
 
-// mimeType of the blob, which must be there.
+// mimeType that counts for the content, which must have a blob. An empty one in the record counts as none.
 func (c content) mimeType() string {
 	return cmp.Or(c.MIMEType, c.Blob.MIMEType)
 }

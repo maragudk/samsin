@@ -654,6 +654,7 @@ func TestLongTextIsReadBackInAnotherProcess(t *testing.T) {
 					got = append(got, [3]string{p.Kind, p.Text, p.Opaque})
 				}
 			}
+			is.Equal(t, 9, len(got))
 			want := [][3]string{
 				{"message", typed, ""},
 				{"thought", long("thought"), long("opaque thought")},
@@ -665,7 +666,6 @@ func TestLongTextIsReadBackInAnotherProcess(t *testing.T) {
 				{"toolResult", long("result"), ""},
 				{"message", "Go on.", ""},
 			}
-			is.Equal(t, len(want), len(got))
 			for i := range want {
 				is.True(t, want[i] == got[i], fmt.Sprintf("part %v: want %.60q, got %.60q", i, want[i], got[i]))
 			}

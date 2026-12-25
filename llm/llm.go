@@ -4,12 +4,12 @@
 // # From parts to a request
 //
 // A provider keeps nothing between requests, so each request holds the whole conversation. Two apps that continue the
-// same conversation must build the same request from the same records. Otherwise the provider's prompt cache misses, and
-// some providers refuse a request whose earlier content has changed. These are the rules of this program. Some are also in
-// docs/spec.md, under "Data": 2, 7, that text is not re-encoded or trimmed in 8, that the type is the record's in 9, and
-// that the message in 17 is not stored. [NewRequest] follows 1 to 6, and a [Model] follows 7 to 18 when it writes the
-// request in its provider's own format. A [Part] has the text of a blob that is text by rule 9, so a model sees a [File]
-// only for the others.
+// same conversation must build the same request from the same records. Otherwise the provider's prompt cache misses,
+// and some providers refuse a request whose earlier content has changed. These are the rules of this program. Some are
+// also in docs/spec.md, under "Data": 2, 7, that text is not re-encoded or trimmed in 8, that the type is the record's
+// and the model must take it in 9, and that the message in 17 is not stored. [NewRequest] follows 1 to 6, and a [Model]
+// follows 7 to 18 when it writes the request in its provider's own format. A [Part] has the text of a blob that is text
+// by rule 9, so a model sees a [File] only for the others.
 //
 //  1. The parts go in the order of the chain. None is moved, but the results in rule 5, and what rules 12 and 18 name.
 //  2. A part's opaque data goes only to the provider of the model that produced the part. For all others it is left out.
@@ -30,11 +30,12 @@
 //     stored, and never sent.
 //  8. Text, a tool call's arguments, and a tool's schema are sent as they are stored. They are not decoded and encoded
 //     again, trimmed, or shortened.
-//  9. A blob has the type that its record gives beside it, or else the one inside the blob, which is up to the PDS. One of
-//     type text/plain that is UTF-8 is text too long for the record, and goes as text. So does any blob that holds a tool
-//     call's arguments. Every other blob is a file, and goes with its bytes as stored and its type, in the place of its
-//     part. If the model cannot take the type, the conversation cannot go on with that model. That does not go for an
-//     image within a thought, which is sent to no other provider. A file that a tool returned goes to no model yet.
+//  9. A blob has the type that its record gives beside it, or if that is missing or empty, the one inside the blob,
+//     which is up to the PDS. One of type text/plain that is UTF-8 is text too long for the record, and goes as text.
+//     So does any blob that holds a tool call's arguments. Every other blob is a file, and goes with its bytes as
+//     stored and its type, in lower case and without parameters, in the place of its part. If the model cannot take the
+//     type, the conversation cannot go on with that model. That does not go for an image within a thought, which is
+//     sent to no other provider. A file that a tool returned goes to no model yet.
 //  10. A failed result is sent as failed where the provider has a way to say so. Its text says what went wrong either
 //     way.
 //  11. A model that does not take reasoning as plain text is not sent such thoughts. Anthropic, OpenAI, and Google do not,

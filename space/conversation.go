@@ -255,7 +255,8 @@ func (c *Conversation) OpenCalls() []llm.Part {
 }
 
 // AppendByPerson writes messages by the person at the end of the conversation, one part for each. accept is called with
-// the content as it will be stored, before anything is written, and an error from it stops the write.
+// the content as it will be stored, before anything is written, and an error from it stops the write. It is called again
+// for each new attempt, if the PDS disagrees about the type of a blob.
 func (c *Conversation) AppendByPerson(ctx context.Context, accept func([]llm.Part) error, contents ...llm.Content) ([]llm.Part, error) {
 	model, err := c.space.modelLink(ctx, llm.Info{Name: "brain", Provider: "human"})
 	if err != nil {
@@ -389,9 +390,8 @@ func (c *Conversation) append(ctx context.Context, accept func([]llm.Part) error
 	return added, err
 }
 
-// write the drafts as they are. See [Conversation.append].
+// write the drafts with the types that are in their blobs, if accept takes them. See [Conversation.append].
 func (c *Conversation) write(ctx context.Context, accept func([]llm.Part) error, drafts []draft) ([]llm.Part, error) {
-
 	var parent *strongRef
 	if n := len(c.parts); n > 0 {
 		parent = new(c.parts[n-1].link())

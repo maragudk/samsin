@@ -488,7 +488,7 @@ func (t *terminal) readLine() (string, error) {
 }
 
 // readFile at the path, with its MIME type by its name, or else by its first bytes. An image often has the name of another
-// format, which a provider refuses, so there the bytes count.
+// format, which a provider refuses, so there the bytes count, unless they are not recognized or can be a drawing in text.
 func readFile(path string) (llm.File, error) {
 	path, err := expandHome(path)
 	if err != nil {
@@ -499,7 +499,8 @@ func readFile(path string) (llm.File, error) {
 		return llm.File{}, fmt.Errorf("error reading the file: %w", err)
 	}
 	mimeType, byBytes := mime.TypeByExtension(filepath.Ext(path)), http.DetectContentType(data)
-	if mimeType == "" || strings.HasPrefix(mimeType, "image/") && strings.HasPrefix(byBytes, "image/") {
+	isRecognized := byBytes != "application/octet-stream" && !strings.HasPrefix(byBytes, "text/")
+	if mimeType == "" || strings.HasPrefix(mimeType, "image/") && isRecognized {
 		mimeType = byBytes
 	}
 	mimeType, _, err = mime.ParseMediaType(mimeType)

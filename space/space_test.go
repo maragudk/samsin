@@ -268,8 +268,7 @@ func types(t *testing.T, c *space.Conversation) string {
 	return strings.Join(types, "; ")
 }
 
-// The PDS can give a long text the type of a file, and refuses a record that says otherwise of the blob itself. That the
-// text is read back in another process, for more texts, is tested with the program.
+// The PDS can give a long text the type of a file, and refuses a record that says otherwise of the blob itself.
 func TestLongText(t *testing.T) {
 	accept := func([]llm.Part) error { return nil }
 	long := "BMW makes cars. " + strings.Repeat("W", 20480)
@@ -412,12 +411,15 @@ func TestTheTypeOfABlob(t *testing.T) {
 		{"is the one inside the blob if the record gives none, for a thought", "thought", "Hello. " + long, "text/plain", nil, ""},
 		{"is the one inside the blob if the record gives none, for an image", "message", string(clock), "image/png", nil, "image/png"},
 		{"is the one inside the blob if the record gives none, also when that is wrong", "message", "BMW. " + long, "text/plain", nil, "image/bmp"},
+		{"is the one inside the blob if the record gives none, also when that is wrong, for a thought", "thought", "BMW. " + long, "text/plain", nil, "image/bmp"},
 		{"is the one inside the blob if the record gives an empty one", "message", "Hello. " + long, "text/plain", "", ""},
 		{"is the one the record gives, for text", "message", "BMW. " + long, "text/plain", "text/plain", ""},
 		{"is the one the record gives, for a thought", "thought", "BMW. " + long, "text/plain", "text/plain", ""},
 		{"is the one the record gives, for a file", "message", "Hello. " + long, "text/plain", "text/csv", "text/csv"},
 		{"is the one the record gives, for a thought that is a drawing", "thought", "<svg/>" + long, "text/plain", "image/svg+xml", "image/svg+xml"},
 		{"can have parameters, and be in another case", "message", "BMW. " + long, "text/plain", "Text/Plain; charset=utf-8", ""},
+		{"is in lower case and without parameters, for a file", "message", string(clock), "image/png", "Image/PNG; name=clock", "image/png"},
+		{"is as the record gives it if it is no type", "message", string(clock), "image/png", "A clock", "A clock"},
 		{"is no text if the bytes are not", "message", "\xff" + long, "text/plain", "text/plain", "text/plain"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

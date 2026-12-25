@@ -39,7 +39,7 @@ func (s *Space) textContent(ctx context.Context, text, mimeType string, mustBeUT
 }
 
 // blobContent holds the data in a blob, and says that it is of the MIME type. The PDS can give the blob another, by its
-// first bytes. That one is in the blob itself, and a record that names the blob goes through [Space.agreeOnBlobs].
+// first bytes, and that one is in the blob itself.
 func (s *Space) blobContent(ctx context.Context, data []byte, mimeType string) (content, error) {
 	b, err := s.upload(ctx, data, mimeType)
 	if err != nil {
@@ -93,12 +93,16 @@ func (e *blobTypeError) Error() string {
 
 // agreeOnBlobs with the PDS: call write until it does not return a [blobTypeError], each time with the types in the blobs
 // that the PDS has for them, as far as it is known. The blobs are those in the records that write makes and writes, all of
-// them or none.
+// them or none. A record with a blob that was uploaded is refused without this, if the PDS has another type for the blob
+// than its answer to the upload said.
 //
 // The PDS keeps the type of the first upload of the same bytes, but answers a later one with the type that it would give
-// them now. Nothing else tells the type that it keeps, but for the error when a record names another. The error names the two types and not the blob. If several blobs have the type that is
-// wrong for one, each of them is given a parameter of its own for one attempt, as in "text/plain; blob=2". That attempt
-// cannot succeed, since the blob that is wrong is still among them, and its error tells which blob it is about.
+// them now. Nothing else tells the type that it keeps, but for the error when a record names another. The error names the
+// two types and not the blob. If several blobs have the type that is wrong for one, each of them is given a parameter of
+// its own for one attempt, as in "text/plain; blob=2". That attempt fails, since the blob that is wrong is still among
+// them, and its error tells which blob it is about. Only if another process writes a record with that blob right before
+// does it succeed, since the PDS then takes any type. The parameters are then in the blobs for good. That does no harm,
+// since the type that a record gives beside its blob is the one that counts.
 func (s *Space) agreeOnBlobs(blobs []*blob, write func() error) error {
 	learned := map[string]bool{}  // Links of the blobs whose type an error has told.
 	marked := map[string]string{} // Links, by the type with a parameter that the blob has for one attempt.
@@ -186,8 +190,8 @@ func (s *Space) readContent(ctx context.Context, value jsontext.Value, isText bo
 		if err != nil {
 			return nil, err
 		}
-		mimeType := c.mimeType()
-		if isText || isPlainText(mimeType) && utf8.Valid(data) {
+		mimeType := mediaType(c.mimeType())
+		if isText || mimeType == "text/plain" && utf8.Valid(data) {
 			return &llm.Content{Text: string(data)}, nil
 		}
 		return &llm.Content{File: &llm.File{MIMEType: mimeType, Data: data}}, nil
@@ -195,8 +199,12 @@ func (s *Space) readContent(ctx context.Context, value jsontext.Value, isText bo
 	return nil, fmt.Errorf("error reading content: %q is not a form this program knows", c.Type)
 }
 
-func isPlainText(mimeType string) bool {
+// mediaType of a MIME type is what it is in lower case and without parameters, or all of it if it is none.
+func mediaType(mimeType string) string {
 	// Parameters that cannot be read do not matter, and the type before them comes back with that error.
 	mediaType, _, err := mime.ParseMediaType(mimeType)
-	return (err == nil || errors.Is(err, mime.ErrInvalidMediaParameter)) && mediaType == "text/plain"
+	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
+		return mimeType
+	}
+	return mediaType
 }

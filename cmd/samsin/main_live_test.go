@@ -699,9 +699,10 @@ func TestLiveResultsBelongToTheirCalls(t *testing.T) {
 }
 
 // The template of both Gemmas leaves a tool's result out of the prompt if a text by the assistant stands between it and
-// its call. The server says nothing of it, and the model makes up what the tool said.
+// its call. The server says nothing of it, and the model makes up what the tool said. That of Inkling 2 Mini has both as
+// they come.
 func TestLiveAResultAfterATextIsInThePrompt(t *testing.T) {
-	for _, model := range []string{gemma12, gemma26} {
+	for _, model := range []string{inkling, gemma12, gemma26} {
 		t.Run(short(model), func(t *testing.T) {
 			t.Parallel()
 			startServer(t, model)

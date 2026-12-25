@@ -314,6 +314,17 @@ func TestRun_commands(t *testing.T) {
 		is.Equal(t, "BMW makes cars.", p.sent[0].Messages[0].Parts[0].Clear.Text)
 	})
 
+	t.Run("a sound with the name of an image is not taken for one", func(t *testing.T) {
+		b, err := os.ReadFile("../testdata/media/boats.wav")
+		is.NotError(t, err)
+		path := filepath.Join(t.TempDir(), "boats.png")
+		is.NotError(t, os.WriteFile(path, b, 0o600))
+		p := &parrot{name: "polly", answer: says("Squawk.")}
+		out := run(t, options(t, pdstest.NewAccount(t), p), "/file "+path)
+		contains(t, out, "cannot take a file of type audio/wave")
+		is.Equal(t, 0, len(p.sent))
+	})
+
 	t.Run("an image has the type of its bytes, whatever its name says", func(t *testing.T) {
 		b, err := os.ReadFile(harbourPath)
 		is.NotError(t, err)
