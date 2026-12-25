@@ -48,7 +48,7 @@ Keep details of the web app out of this repository: its code, design, plans, and
 
 ### Inkling 2 Mini on Modal is part of every real-model test
 
-When a test or experiment runs against real models, include Inkling 2 Mini on our own Modal server (`experiments/modal/`, app `samsin-inkling2-mini` in the `maragu` workspace) beside the paid providers. On 2026-12-23 Markus said: "I think we should always try Inkling 2 on Modal as part of all tests. Maybe set cooldown a little longer. I have 400 USD Modal credits that expire end of month." maragubot's reading: a model we run ourselves is the case the hosted providers cannot show, so it belongs in every run; the apps must still scale to zero; and the freedom to spend GPU time ends with those credits on 2026-12-31, so ask again after that.
+When a test or experiment runs against real models, include Inkling 2 Mini on our own Modal server (`experiments/modal/`, app `samsin-inkling2-mini` in the `maragu` workspace) beside the paid providers. On 2026-12-23 Markus said: "I think we should always try Inkling 2 on Modal as part of all tests. Maybe set cooldown a little longer. I have 400 USD Modal credits that expire end of month." maragubot's reading: a model we run ourselves is the case the hosted providers cannot show, so it belongs in every run; the apps must still scale to zero; and spend at Modal needs no asking, as the entry on Modal spend says.
 
 ### Only frontier open-weight models are worth testing
 
@@ -57,3 +57,7 @@ When proposing open-weight models to test, propose current frontier ones only, a
 ### Only Markus talks to other humans
 
 Never open, comment on, or react to an issue, pull request, or discussion in a project that is not ours, and never contact anyone outside on the project's behalf. On 2026-12-25, asking for research into a PDS behaviour that might call for an upstream issue, Markus said: "never open such an upstream issue yourself, that's impolite. Only I talk to other humans." When something upstream looks worth raising, keep a note of it in `docs/research/` or `docs/TODO.md`, with a draft he can use, and tell him. Sub-agents and builders are told the same. maragubot's reading: this covers anything a person outside would receive from us, such as issues, comments, emails, forum posts, and social posts; reading public pages is fine.
+
+### Do not ask about Modal spend
+
+Set no spending ceiling for Modal in a builder's brief, and do not stop to ask Markus before GPU time is used there. On 2026-12-25, after several briefs had told builders to stop and ask at a Modal ceiling, he said: "Don't ask for Modal spend, I have spending limits in place." The limits are his, in the Modal workspace. maragubot's reading: this is about asking, not about waste, so apps still scale to zero, nothing is left running, and builders still report what a round cost. It says nothing about the paid model providers, where briefs keep a ceiling.
