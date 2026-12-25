@@ -121,7 +121,6 @@ func (r toolsRecord) essence() toolsRecord {
 		if schema.Blob == nil {
 			continue
 		}
-		schema.MIMEType = schema.mimeType()
 		schema.Blob = new(*schema.Blob)
 		schema.Blob.MIMEType = ""
 	}

@@ -173,7 +173,8 @@ func blobCID(data []byte) (string, error) {
 }
 
 // readContent from a record, or nil if there is none. A blob is read as text if isText is set, or if its type is text/plain
-// and it is UTF-8, and otherwise as a file. Its type is the one that the record gives it, or else the one inside the blob.
+// and it is UTF-8, and otherwise as a file. Its type is the one that the record gives beside it. A blob without one is an
+// error even if isText is set, since the record is not valid.
 func (s *Space) readContent(ctx context.Context, value jsontext.Value, isText bool) (*llm.Content, error) {
 	if len(value) == 0 || value.Kind() == 'n' {
 		return nil, nil
@@ -185,12 +186,14 @@ func (s *Space) readContent(ctx context.Context, value jsontext.Value, isText bo
 	switch {
 	case c.Type == textType && c.Text != nil:
 		return &llm.Content{Text: *c.Text}, nil
+	case c.Type == blobType && c.Blob != nil && c.MIMEType == "":
+		return nil, errors.New("error reading content: the record does not say what type its blob is of")
 	case c.Type == blobType && c.Blob != nil:
 		data, err := s.blobData(ctx, c.Blob.Ref.Link)
 		if err != nil {
 			return nil, err
 		}
-		mimeType := mediaType(c.mimeType())
+		mimeType := mediaType(c.MIMEType)
 		if isText || mimeType == "text/plain" && utf8.Valid(data) {
 			return &llm.Content{Text: string(data)}, nil
 		}

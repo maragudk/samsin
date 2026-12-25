@@ -393,7 +393,7 @@ func TestBytesUploadedBeforeAsAnotherType(t *testing.T) {
 	})
 }
 
-// Records by another app, which can say something else of a blob than this program would, or nothing.
+// Records by another app, which can say something else of a blob than this program would.
 func TestTheTypeOfABlob(t *testing.T) {
 	long := strings.Repeat("W", 20480)
 	clock, err := os.ReadFile("../standin/demo/clock.png")
@@ -404,15 +404,9 @@ func TestTheTypeOfABlob(t *testing.T) {
 		kind     string
 		data     string
 		uploaded string
-		beside   any
+		beside   string
 		want     string // The type of the file, or empty for text.
 	}{
-		{"is the one inside the blob if the record gives none, for text", "message", "Hello. " + long, "text/plain", nil, ""},
-		{"is the one inside the blob if the record gives none, for a thought", "thought", "Hello. " + long, "text/plain", nil, ""},
-		{"is the one inside the blob if the record gives none, for an image", "message", string(clock), "image/png", nil, "image/png"},
-		{"is the one inside the blob if the record gives none, also when that is wrong", "message", "BMW. " + long, "text/plain", nil, "image/bmp"},
-		{"is the one inside the blob if the record gives none, also when that is wrong, for a thought", "thought", "BMW. " + long, "text/plain", nil, "image/bmp"},
-		{"is the one inside the blob if the record gives an empty one", "message", "Hello. " + long, "text/plain", "", ""},
 		{"is the one the record gives, for text", "message", "BMW. " + long, "text/plain", "text/plain", ""},
 		{"is the one the record gives, for a thought", "thought", "BMW. " + long, "text/plain", "text/plain", ""},
 		{"is the one the record gives, for a file", "message", "Hello. " + long, "text/plain", "text/csv", "text/csv"},
@@ -427,10 +421,7 @@ func TestTheTypeOfABlob(t *testing.T) {
 			_, err := c.AppendAnswer(t.Context(), anvil, nil, []llm.Piece{{Kind: llm.Message, Clear: text("Here:")}})
 			is.NotError(t, err)
 			before, value := lastPart(t, c)
-			form := map[string]any{"$type": "org.samsin.alpha.defs#blob", "blob": a.Upload(t, []byte(test.data), test.uploaded)}
-			if test.beside != nil {
-				form["mimeType"] = test.beside
-			}
+			form := map[string]any{"$type": "org.samsin.alpha.defs#blob", "blob": a.Upload(t, []byte(test.data), test.uploaded), "mimeType": test.beside}
 			value["parent"] = map[string]any{"uri": before.URI, "cid": before.CID}
 			value["kind"] = map[string]any{"$type": "org.samsin.alpha.conversation.part#" + test.kind}
 			value["clearContent"] = form
@@ -448,6 +439,83 @@ func TestTheTypeOfABlob(t *testing.T) {
 			is.True(t, string(clear.File.Data) == test.data)
 		})
 	}
+}
+
+// Records by another app that leave out what the Lexicon requires of a content, or have nothing in it.
+func TestContentThatIsNotValid(t *testing.T) {
+	inBlob := func(change func(form map[string]any)) func(*testing.T, pdstest.Account) map[string]any {
+		return func(t *testing.T, a pdstest.Account) map[string]any {
+			form := map[string]any{"$type": "org.samsin.alpha.defs#blob", "blob": a.Upload(t, []byte("Hello."), "text/plain"), "mimeType": "text/plain"}
+			change(form)
+			return form
+		}
+	}
+	forms := []struct {
+		name string
+		make func(*testing.T, pdstest.Account) map[string]any
+	}{
+		{"a blob without a type beside it", inBlob(func(form map[string]any) { delete(form, "mimeType") })},
+		{"a blob with an empty type beside it", inBlob(func(form map[string]any) { form["mimeType"] = "" })},
+		{"a blob form without a blob", inBlob(func(form map[string]any) { delete(form, "blob") })},
+		{"a text form without a text", func(*testing.T, pdstest.Account) map[string]any {
+			return map[string]any{"$type": "org.samsin.alpha.defs#text"}
+		}},
+	}
+
+	for _, form := range forms {
+		for _, place := range []struct{ name, kind, field string }{
+			{"the clear content of a message", "org.samsin.alpha.conversation.part#message", "clearContent"},
+			{"the clear content of a thought", "org.samsin.alpha.conversation.part#thought", "clearContent"},
+			{"the clear content of a tool call", "org.samsin.alpha.conversation.part#toolCall", "clearContent"},
+			{"the opaque content of a message", "org.samsin.alpha.conversation.part#message", "opaqueContent"},
+			{"the opaque content of a kind that is not known", "com.example.dance", "opaqueContent"},
+		} {
+			t.Run(form.name+" stops only its own conversation, in "+place.name, func(t *testing.T) {
+				a, s, c := newConversation(t)
+				other, err := s.StartConversation(t.Context(), "")
+				is.NotError(t, err)
+				for _, c := range []*space.Conversation{c, other} {
+					_, err := c.AppendAnswer(t.Context(), anvil, tools, []llm.Piece{{Kind: llm.Message, Clear: text("Here:")}})
+					is.NotError(t, err)
+				}
+				before, value := lastPart(t, c)
+				value["parent"] = map[string]any{"uri": before.URI, "cid": before.CID}
+				value["kind"] = map[string]any{"$type": place.kind, "name": "drop"}
+				value[place.field] = form.make(t, a)
+				key := writeRaw(t, a, "org.samsin.alpha.conversation.part", value)
+
+				_, err = s.OpenConversation(t.Context(), c.Key)
+				is.True(t, err != nil && strings.Contains(err.Error(), key), fmt.Sprint(err))
+				_, err = s.OpenConversation(t.Context(), other.Key)
+				is.NotError(t, err)
+				conversations, err := s.Conversations(t.Context())
+				is.NotError(t, err)
+				is.Equal(t, 2, len(conversations))
+			})
+		}
+	}
+
+	t.Run("a tool set with such a schema is not used again, and stops no conversation", func(t *testing.T) {
+		long := []llm.Tool{{Name: "drop", Schema: strings.Repeat("d", 20481)}}
+		for _, form := range forms[:2] {
+			t.Run(form.name, func(t *testing.T) {
+				a, s, c := newConversation(t)
+				schema := form.make(t, a)
+				schema["blob"] = a.Upload(t, []byte(long[0].Schema), "application/json")
+				writeRaw(t, a, "org.samsin.alpha.tools", map[string]any{
+					"$type": "org.samsin.alpha.tools", "createdAt": "2026-12-21T09:31:00.000Z",
+					"tools": []any{map[string]any{"name": "drop", "schema": schema}},
+				})
+				for range 2 {
+					_, err := c.AppendAnswer(t.Context(), anvil, long, []llm.Piece{{Kind: llm.Message, Clear: text("Clang.")}})
+					is.NotError(t, err)
+				}
+				is.Equal(t, 2, count(t, a, "org.samsin.alpha.tools"))
+				_, err := s.OpenConversation(t.Context(), c.Key)
+				is.NotError(t, err)
+			})
+		}
+	})
 }
 
 func TestConversation_AppendByPerson(t *testing.T) {

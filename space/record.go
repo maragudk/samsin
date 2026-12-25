@@ -1,7 +1,6 @@
 package space
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -111,13 +110,9 @@ type content struct {
 	Type string  `json:"$type"`
 	Text *string `json:"text,omitzero"`
 	Blob *blob   `json:"blob,omitzero"`
-	// MIMEType of the blob. It takes precedence over the one inside the blob, which is up to the PDS.
+	// MIMEType of the blob, which every record with a blob gives. The one inside the blob is up to the PDS, and does not
+	// count.
 	MIMEType string `json:"mimeType,omitzero"`
-}
-
-// mimeType that counts for the content, which must have a blob. An empty one in the record counts as none.
-func (c content) mimeType() string {
-	return cmp.Or(c.MIMEType, c.Blob.MIMEType)
 }
 
 type blob struct {
