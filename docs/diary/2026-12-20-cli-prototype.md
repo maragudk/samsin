@@ -1787,3 +1787,61 @@ The trial did not send opaque data back, since no model was asked again after pr
 ### Future work
 
 The design questions that the prototype raised are still to be settled one at a time: the order of results, text beside a call for a model the app does not know, refusals, summaries of thoughts, the known providers, long text in a blob, slow tools, and the rest of `/docs/TODO.md`.
+
+## Step 27: A record says what its blob is
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** "Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-blobtype/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line."
+**Interpretation:** The brief had four parts. Write and read the new optional `mimeType` of `org.samsin.alpha.defs#blob` everywhere, so that a long text comes back as text whatever the PDS takes it for. Make every comment and note say truly what the spec says, after several sentences had left it. Find out on the running servers whether Gemma 4 loses a tool's result when a text stands before it. Show it all with tests, planted faults, and a run with real models.
+**Inferred intent:** The spec now says "A record says what a blob is", and the prototype is the proof that the rule works against a real PDS, with prose as ordinary as "BMW makes cars".
+
+### What I did
+
+`/space/content.go` now has one way to make a blob form, `blobContent`, which always gives the type beside the blob. Reading goes by that type, and by the one inside the blob only if there is none. The refusal of long messages that look like files is gone. `agreeOnBlobs` wraps every write that names blobs and settles with the PDS which type each blob has there. `/space/space.go` compares tool sets without the PDS's type, so that the same set is found again. `/chat/chat.go` goes by the bytes where a file has the name of an image, since the PDS no longer corrects that.
+
+The examples show the field given and left out in all three places, with a new long message that the PDS takes for a film, and `/testnet/smoke.sh` writes them. `make testnet-example` has a message that starts "BMW makes cars".
+
+Rule 18 in `/llm/llm.go` now covers both sizes of Gemma 4 (`callsLast` in `/provider/chat.go`). The package doc of `llm` says which rules are in the spec, and `/docs/models/` says of each other rule that it is the prototype's own. Research notes that would mislead got a dated line.
+
+### Why
+
+The PDS decides a blob's type from its first bytes and refuses a record that names another, so the type inside the blob cannot say what the record means.
+
+### What worked
+
+Red before green showed each fault first. `TestLongTextIsReadBackInAnotherProcess` puts a text in every place there is, for eight beginnings that the PDS mistakes and one that it does not, and reads it back with the built program in a new process.
+
+I planted eleven faults, one at a time. Ten were caught. Reading by the blob's own type failed all eight beginnings in the new process; naming the blob with the type that the app meant failed with `Referenced Mimetype does not match stored blob. Expected: image/bmp, Got: text/plain`. The eleventh, taking the type of the latest upload and not the first, changed nothing that can be seen, so the condition it removed was not needed, and I took it out.
+
+Gemma: with a call, a text, and the result, the result was missing from the prompt in 6 of 6 requests to each size, and both made up a boat every time ("Sea Star", "Salty Dog"). With the text put before the call, both were right in 6 of 6. The new live test failed for both before the change and passes after it.
+
+`make test` passes with 1,060 tests and subtests, `make test-testnet` with 1,192, and a whole `make test-live` with 136, none failed or skipped. After the review I ran the live tests that touch the changed code again, 40 passes.
+
+### What didn't work
+
+My first `agreeOnBlobs` gave up on an answer with five blobs of which three were wrong: `it cannot be stored, since the PDS disagrees about the type of a blob: Referenced Mimetype does not match stored blob. Expected: text/markdown, Got: text/plain`. After it had learned one type, it suspected that blob again. It now remembers which types an error has told it. A property test with a scripted PDS then ran 2,000 cases of any blobs wrong in any order.
+
+My test data was also too short once: "one " 5,000 times is 20,000 bytes and fits in the record, so there was no blob to look at.
+
+### What I learned
+
+The PDS keeps the type of the first upload of the same bytes, but answers the second with the new one. `getBlob` in a Space does not know a blob that no record names, so the text of the `InvalidMimeType` error is the only place where the kept type can be read. It names two types and not the blob.
+
+### What was tricky
+
+If several blobs of one answer were named `text/plain`, the error does not say which is wrong. For one attempt each gets a parameter of its own, as in `text/plain; blob=2`. That attempt fails, and its error quotes the parameter. If another process writes a record with the same bytes in that moment, the attempt succeeds and the parameter stays inside the blob, where nobody goes by it.
+
+### What warrants review
+
+`agreeOnBlobs` in `/space/content.go`, above all that it depends on the wording of an error. If a PDS words it differently, the write fails as before with that message, and nothing is lost.
+
+The review was by OpenAI (gpt-6.3-astra) and two Claudes (fable), since Gemini's quota was used up. All three saw that `accept` is called again for each attempt, which its doc now says; that an attempt with parameters can succeed after all, which the comment now says; and that a long thought from a record without `mimeType` is now a file if the PDS took it for one. That last follows from the agreed rule, and a test holds it. OpenAI alone saw that a sound named `.png` was taken for an image, which I fixed. I also made a type count in lower case and without parameters, corrected a test that could panic, and added Inkling 2 Mini to the new live test. I left one point of OpenAI's: a PDS that checked blobs in another order each time could use up the attempts. The reference PDS goes in the order of the records.
+
+### Future work
+
+A record without `mimeType` is still read by the PDS's guess. Whether an app must always write the field is a question for Markus, and so is whether the note on the PDS goes upstream.
+
+An image in the HEIC format with the name of a JPEG is not recognized by Go's standard library, so it is stored under its wrong name's type. A message by the person between a call and its result was not tried with Gemma, since the prototype never writes one there.
