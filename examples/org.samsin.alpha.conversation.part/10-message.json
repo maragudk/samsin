@@ -3,7 +3,7 @@
   "conversation": "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.conversation.meta/3n56a5tdd222b",
   "parent": {
     "uri": "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.conversation.part/3n56a7mc3s22b",
-    "cid": "bafyreie2ngf7i66qdx6ghgn7lvz4vnym4s3rd4sf53eal66g73c6nybphe"
+    "cid": "bafyreibh3ugqp6l2wlc76nleljzbbxrfy4ce2dbkgup6oswhakbfloadia"
   },
   "by": "at:space/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.space.assistant/3n56a2av7k22b/did:plc:k3m7q2xw5vjd4nrf6tyhb2lc/org.samsin.alpha.assistant/self",
   "model": {
@@ -30,7 +30,8 @@
       },
       "mimeType": "application/octet-stream",
       "size": 2904
-    }
+    },
+    "mimeType": "application/octet-stream"
   },
   "createdAt": "2026-12-21T09:34:09.000Z"
 }

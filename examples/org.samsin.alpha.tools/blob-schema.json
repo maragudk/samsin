@@ -15,20 +15,6 @@
         },
         "mimeType": "application/json"
       }
-    },
-    {
-      "name": "print_bed_plan",
-      "schema": {
-        "$type": "org.samsin.alpha.defs#blob",
-        "blob": {
-          "$type": "blob",
-          "ref": {
-            "$link": "bafkreicn4a5n5mhnkkpox6aob3r4fajcsdzwryarwek2pzvfh2ch25kfke"
-          },
-          "mimeType": "application/json",
-          "size": 26418
-        }
-      }
     }
   ],
   "createdAt": "2026-12-21T09:31:15.000Z"

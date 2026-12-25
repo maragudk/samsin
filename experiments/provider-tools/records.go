@@ -125,7 +125,7 @@ func (s *store) content(text, mimeType string) (map[string]any, error) {
 	}
 	return map[string]any{"$type": s.ns + ".defs#blob", "blob": map[string]any{
 		"$type": "blob", "ref": map[string]any{"$link": hash}, "mimeType": mimeType, "size": len(text),
-	}}, nil
+	}, "mimeType": mimeType}, nil
 }
 
 // read the text of a content, from the record or from its blob. It is "" for no content.

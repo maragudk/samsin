@@ -92,8 +92,7 @@ func ruleCases(t *testing.T) []ruleCase {
 	reject("a part with neither clear nor opaque content", without(answer, "clearContent", "opaqueContent"))
 	accept("a part with content of a form the schema does not know", with(message, "clearContent", map[string]any{"$type": defsNSID + "#video"}))
 
-	// The schema lets a record leave out the type of its blob, and no rule says otherwise.
-	accept("a blob without a MIME type beside it", with(message, "clearContent", blobForm("image/bmp")))
+	// The schema sees to it that there is a type beside a blob, and no rule says which.
 	accept("a blob with another MIME type beside it", with(message, "clearContent", with(blobForm("image/bmp"), "mimeType", "text/plain")))
 
 	// by is the address of an assistant or a persona.
