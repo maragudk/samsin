@@ -30,12 +30,13 @@
 //     stored, and never sent.
 //  8. Text, a tool call's arguments, and a tool's schema are sent as they are stored. They are not decoded and encoded
 //     again, trimmed, or shortened.
-//  9. A blob has the type that its record gives beside it, or if that is missing or empty, the one inside the blob,
-//     which is up to the PDS. One of type text/plain that is UTF-8 is text too long for the record, and goes as text.
-//     So does any blob that holds a tool call's arguments. Every other blob is a file, and goes with its bytes as
-//     stored and its type, in lower case and without parameters, in the place of its part. If the model cannot take the
-//     type, the conversation cannot go on with that model. That does not go for an image within a thought, which is
-//     sent to no other provider. A file that a tool returned goes to no model yet.
+//  9. A blob has the type that its record gives beside it, whatever type is inside the blob, which is up to the PDS.
+//     A record that gives none is not valid, and its conversation cannot go on. A blob of type text/plain that is UTF-8
+//     is text too long for the record, and goes as text. So does any blob that holds a tool call's arguments. Every
+//     other blob is a file, and goes with its bytes as stored and its type, in lower case and without parameters, in the
+//     place of its part. If the model cannot take the type, the conversation cannot go on with that model. That does not
+//     go for an image within a thought, which is sent to no other provider. A file that a tool returned goes to no model
+//     yet.
 //  10. A failed result is sent as failed where the provider has a way to say so. Its text says what went wrong either
 //     way.
 //  11. A model that does not take reasoning as plain text is not sent such thoughts. Anthropic, OpenAI, and Google do not,

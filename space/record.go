@@ -110,8 +110,8 @@ type content struct {
 	Type string  `json:"$type"`
 	Text *string `json:"text,omitzero"`
 	Blob *blob   `json:"blob,omitzero"`
-	// MIMEType of the blob, which every record with a blob gives. The one inside the blob is up to the PDS, and does not
-	// count.
+	// MIMEType of the blob, which the Lexicon requires beside one. The type inside the blob is up to the PDS, and does
+	// not count.
 	MIMEType string `json:"mimeType,omitzero"`
 }
 

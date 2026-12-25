@@ -41,6 +41,9 @@ func (s *Space) textContent(ctx context.Context, text, mimeType string, mustBeUT
 // blobContent holds the data in a blob, and says that it is of the MIME type. The PDS can give the blob another, by its
 // first bytes, and that one is in the blob itself.
 func (s *Space) blobContent(ctx context.Context, data []byte, mimeType string) (content, error) {
+	if mimeType == "" {
+		return content{}, fmt.Errorf("error storing %v bytes: %w, since nothing says what type they are", len(data), ErrUnstorable)
+	}
 	b, err := s.upload(ctx, data, mimeType)
 	if err != nil {
 		return content{}, err
@@ -173,8 +176,8 @@ func blobCID(data []byte) (string, error) {
 }
 
 // readContent from a record, or nil if there is none. A blob is read as text if isText is set, or if its type is text/plain
-// and it is UTF-8, and otherwise as a file. Its type is the one that the record gives beside it. A blob without one is an
-// error even if isText is set, since the record is not valid.
+// and it is UTF-8, and otherwise as a file. Its type is the one that the record gives beside it. It is an error if a
+// field that the Lexicon requires is missing or empty, also the type of a blob that is read as text whatever its type.
 func (s *Space) readContent(ctx context.Context, value jsontext.Value, isText bool) (*llm.Content, error) {
 	if len(value) == 0 || value.Kind() == 'n' {
 		return nil, nil
@@ -186,9 +189,7 @@ func (s *Space) readContent(ctx context.Context, value jsontext.Value, isText bo
 	switch {
 	case c.Type == textType && c.Text != nil:
 		return &llm.Content{Text: *c.Text}, nil
-	case c.Type == blobType && c.Blob != nil && c.MIMEType == "":
-		return nil, errors.New("error reading content: the record does not say what type its blob is of")
-	case c.Type == blobType && c.Blob != nil:
+	case c.Type == blobType && c.Blob != nil && c.MIMEType != "":
 		data, err := s.blobData(ctx, c.Blob.Ref.Link)
 		if err != nil {
 			return nil, err
@@ -198,6 +199,8 @@ func (s *Space) readContent(ctx context.Context, value jsontext.Value, isText bo
 			return &llm.Content{Text: string(data)}, nil
 		}
 		return &llm.Content{File: &llm.File{MIMEType: mimeType, Data: data}}, nil
+	case c.Type == textType || c.Type == blobType:
+		return nil, fmt.Errorf("error reading content: a field that the Lexicon requires of %q is missing or empty", c.Type)
 	}
 	return nil, fmt.Errorf("error reading content: %q is not a form this program knows", c.Type)
 }

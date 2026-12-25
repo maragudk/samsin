@@ -450,19 +450,20 @@ func TestContentThatIsNotValid(t *testing.T) {
 			return form
 		}
 	}
-	forms := []struct {
+	withoutType := func(form map[string]any) { delete(form, "mimeType") }
+	withEmptyType := func(form map[string]any) { form["mimeType"] = "" }
+
+	for _, form := range []struct {
 		name string
 		make func(*testing.T, pdstest.Account) map[string]any
 	}{
-		{"a blob without a type beside it", inBlob(func(form map[string]any) { delete(form, "mimeType") })},
-		{"a blob with an empty type beside it", inBlob(func(form map[string]any) { form["mimeType"] = "" })},
+		{"a blob without a type beside it", inBlob(withoutType)},
+		{"a blob with an empty type beside it", inBlob(withEmptyType)},
 		{"a blob form without a blob", inBlob(func(form map[string]any) { delete(form, "blob") })},
 		{"a text form without a text", func(*testing.T, pdstest.Account) map[string]any {
 			return map[string]any{"$type": "org.samsin.alpha.defs#text"}
 		}},
-	}
-
-	for _, form := range forms {
+	} {
 		for _, place := range []struct{ name, kind, field string }{
 			{"the clear content of a message", "org.samsin.alpha.conversation.part#message", "clearContent"},
 			{"the clear content of a thought", "org.samsin.alpha.conversation.part#thought", "clearContent"},
@@ -485,7 +486,7 @@ func TestContentThatIsNotValid(t *testing.T) {
 				key := writeRaw(t, a, "org.samsin.alpha.conversation.part", value)
 
 				_, err = s.OpenConversation(t.Context(), c.Key)
-				is.True(t, err != nil && strings.Contains(err.Error(), key), fmt.Sprint(err))
+				is.True(t, err != nil && strings.Contains(err.Error(), key) && strings.Contains(err.Error(), "the Lexicon requires"), fmt.Sprint(err))
 				_, err = s.OpenConversation(t.Context(), other.Key)
 				is.NotError(t, err)
 				conversations, err := s.Conversations(t.Context())
@@ -497,12 +498,12 @@ func TestContentThatIsNotValid(t *testing.T) {
 
 	t.Run("a tool set with such a schema is not used again, and stops no conversation", func(t *testing.T) {
 		long := []llm.Tool{{Name: "drop", Schema: strings.Repeat("d", 20481)}}
-		for _, form := range forms[:2] {
-			t.Run(form.name, func(t *testing.T) {
+		for name, change := range map[string]func(map[string]any){"without a type": withoutType, "with an empty type": withEmptyType} {
+			t.Run(name, func(t *testing.T) {
 				a, s, c := newConversation(t)
-				schema := form.make(t, a)
-				schema["blob"] = a.Upload(t, []byte(long[0].Schema), "application/json")
-				writeRaw(t, a, "org.samsin.alpha.tools", map[string]any{
+				schema := map[string]any{"$type": "org.samsin.alpha.defs#blob", "blob": a.Upload(t, []byte(long[0].Schema), "application/json"), "mimeType": "application/json"}
+				change(schema)
+				key := writeRaw(t, a, "org.samsin.alpha.tools", map[string]any{
 					"$type": "org.samsin.alpha.tools", "createdAt": "2026-12-21T09:31:00.000Z",
 					"tools": []any{map[string]any{"name": "drop", "schema": schema}},
 				})
@@ -511,8 +512,19 @@ func TestContentThatIsNotValid(t *testing.T) {
 					is.NotError(t, err)
 				}
 				is.Equal(t, 2, count(t, a, "org.samsin.alpha.tools"))
-				_, err := s.OpenConversation(t.Context(), c.Key)
+
+				last, value := lastPart(t, c)
+				set := value["tools"].(map[string]any)
+				uri := set["uri"].(string)
+				is.True(t, !strings.HasSuffix(uri, "/"+key), "the set that is not valid was used")
+				records := a.Records(t, a.Space(t))
+				i := slices.IndexFunc(records, func(r pdstest.Record) bool { return r.RKey == key })
+				value["tools"] = map[string]any{"uri": uri[:strings.LastIndex(uri, "/")+1] + key, "cid": records[i].CID}
+				value["parent"] = map[string]any{"uri": last.URI, "cid": last.CID}
+				writeRaw(t, a, "org.samsin.alpha.conversation.part", value)
+				reopened, err := s.OpenConversation(t.Context(), c.Key)
 				is.NotError(t, err)
+				is.Equal(t, 3, len(reopened.Parts()))
 			})
 		}
 	})
@@ -529,6 +541,13 @@ func TestConversation_AppendByPerson(t *testing.T) {
 		is.NotError(t, err)
 		is.Equal(t, "image/x-clock", parts[0].Clear.File.MIMEType)
 		is.Equal(t, "image/x-clock, inside image/png", types(t, c))
+	})
+
+	t.Run("refuses a file without a type, and writes nothing", func(t *testing.T) {
+		a, _, c := newConversation(t)
+		_, err := c.AppendByPerson(t.Context(), accept, llm.Content{File: &llm.File{Data: []byte("What am I?")}})
+		is.True(t, errors.Is(err, space.ErrUnstorable), fmt.Sprint(err))
+		is.Equal(t, 0, count(t, a, "org.samsin.alpha.conversation.part"))
 	})
 
 	t.Run("refuses a file that is larger than the PDS allows, and writes nothing", func(t *testing.T) {

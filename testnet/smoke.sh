@@ -178,18 +178,21 @@ read_record() {
 }
 
 # round_trip EXAMPLE KEY [BLOB-FILE MIME-TYPE [SENT-AS]]: writes an example, and its blob, and reads both back.
-# MIME-TYPE is the one that the PDS gives the blob, and SENT-AS the one it is uploaded as, if that is another.
+# MIME-TYPE is the one that the PDS gives the blob, and SENT-AS the one it is uploaded as, if that is another. The record
+# says that the blob is what it was sent as.
 round_trip() {
   local collection=${1%/*} uri cid example_did=did:plc:k3m7q2xw5vjd4nrf6tyhb2lc
   uri=$space/$did/$collection/$2
   echo null > "$tmp/blob"
   if [ $# -gt 2 ]; then upload "${@:3}"; fi
-  sed "s/$example_did/$did/g" "examples/$1" | jq -S --slurpfile cids "$tmp/cids" --slurpfile blob "$tmp/blob" '
+  sed "s/$example_did/$did/g" "examples/$1" | jq -S --slurpfile cids "$tmp/cids" --slurpfile blob "$tmp/blob" --arg type "${5:-${4:-}}" '
     walk(
       if type == "object" and has("uri") and has("cid")
       then .cid = ($cids[0][.uri] // error("link to an unwritten record: \(.uri)"))
       elif type == "object" and .["$type"] == "blob"
       then $blob[0] // error("the example has a blob, and none was given")
+      elif type == "object" and .["$type"] == "org.samsin.alpha.defs#blob"
+      then .mimeType = $type
       else . end
     )' > "$tmp/record"
 
