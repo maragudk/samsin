@@ -155,8 +155,8 @@ func TestValidator_Validate(t *testing.T) {
 		})
 	}
 
-	// The identifier fields on the model, a tool's name and description, text held in a record, and the MIME type beside
-	// a blob have limits in bytes only, and a value is accepted exactly when it is within them, whatever the characters.
+	// The identifier fields on the model, a tool's name and description, text held in a record, and the MIME type and
+	// the name beside a blob have limits in bytes only, and a value is accepted exactly when it is within them, whatever the characters.
 	model := readExample(t, modelNSID, "local-model.json")
 	call := readExample(t, partNSID, "04-tool-call.json")
 	answer := readExample(t, partNSID, "08-message.json")
@@ -191,6 +191,15 @@ func TestValidator_Validate(t *testing.T) {
 		}, 2000},
 		{toolsNSID, "MIME type of a tool's schema", 1, 255, func(s string) map[string]any {
 			return withTool("schema", with(blobForm("image/bmp"), "mimeType", s))
+		}, 2000},
+		{partNSID, "name of the file of the clear content", 1, 255, func(s string) map[string]any {
+			return with(answer, "clearContent", with(blobForm("image/bmp"), "name", s))
+		}, 2000},
+		{partNSID, "name of the file of the opaque content", 1, 255, func(s string) map[string]any {
+			return with(answer, "opaqueContent", with(blobForm("image/bmp"), "name", s))
+		}, 2000},
+		{toolsNSID, "name of the file of a tool's schema", 1, 255, func(s string) map[string]any {
+			return withTool("schema", with(blobForm("image/bmp"), "name", s))
 		}, 2000},
 		{toolsNSID, "name of a tool", 0, 256, func(s string) map[string]any { return withTool("name", s) }, 2000},
 		{toolsNSID, "description of a tool", 0, 20480, func(s string) map[string]any { return withTool("description", s) }, 500},
@@ -521,13 +530,18 @@ func TestLexicons(t *testing.T) {
 			"tools[].schema as " + defsNSID + "#blob",
 			"tools[].schema as " + defsNSID + "#blob.blob",
 			"tools[].schema as " + defsNSID + "#blob.mimeType",
+			"tools[].schema as " + defsNSID + "#blob.name",
+			"tools[].schema as " + defsNSID + "#blob.name left out",
 		}, missing(full))
 		is.EqualSlice(t, []string{
 			"tools[].description",
+			"tools[].schema as " + defsNSID + "#blob.name",
 			"tools[].schema as " + defsNSID + "#text",
 			"tools[].schema as " + defsNSID + "#text.text",
 		}, missing(map[string]any{"name": "draw_bed_plan", "schema": blobForm("application/json")}))
-		is.Equal(t, 0, len(missing(full, map[string]any{"name": "draw_bed_plan", "schema": blobForm("application/json")})))
+		is.Equal(t, 0, len(missing(full,
+			map[string]any{"name": "draw_bed_plan", "schema": blobForm("application/json")},
+			map[string]any{"name": "draw_bed_plan", "schema": with(blobForm("application/json"), "name", "bed-plan.json")})))
 	})
 
 	// The part examples tell one small conversation, in the order of their file names, and link to each other and to
@@ -886,7 +900,7 @@ func partCases(t *testing.T) []recordCase {
 		reject(field+" as text with text as a number", with(answer, field, textForm(42)))
 		reject(field+" as a blob without blob", with(answer, field, without(blobForm("image/png"), "blob")))
 		reject(field+" as a blob with blob as a link to a record", with(answer, field, with(blobForm("image/png"), "blob", map[string]any{"$link": "bafkreicwyfdj2up3jeci2bjqc7fgvd24v2wruutsdlhsfoehlnbj5pplni"})))
-		for _, c := range mimeTypeCases() {
+		for _, c := range slices.Concat(mimeTypeCases(), nameCases()) {
 			cases = append(cases, recordCase{name: fmt.Sprintf("%v %v as a blob %v", partNSID, field, c.name), nsid: partNSID, record: with(answer, field, c.form), valid: c.valid})
 		}
 		reject(field+" without $type", with(answer, field, without(textForm("Sow broad beans in March."), "$type")))
@@ -984,7 +998,7 @@ func toolsCases(t *testing.T) []recordCase {
 	reject("a schema as a blob without blob", withSchema(without(blobForm("application/json"), "blob")))
 	schema := blobForm("application/json")
 	reject("a schema as a blob with an empty MIME type inside it", withSchema(with(schema, "blob", with(schema["blob"].(map[string]any), "mimeType", ""))))
-	for _, c := range mimeTypeCases() {
+	for _, c := range slices.Concat(mimeTypeCases(), nameCases()) {
 		cases = append(cases, recordCase{name: fmt.Sprintf("%v a schema as a blob %v", toolsNSID, c.name), nsid: toolsNSID, record: withSchema(c.form), valid: c.valid})
 	}
 	reject("a schema without $type", withSchema(without(textForm(`{"type":"object"}`), "$type")))
@@ -1010,9 +1024,8 @@ func blobForm(mimeType string) map[string]any {
 	}, "mimeType": mimeType}
 }
 
-// mimeTypeCase is a blob form of content that must be accepted or rejected for the MIME type that the record gives beside
-// the blob.
-type mimeTypeCase struct {
+// blobCase is a blob form of content that must be accepted or rejected for what the record says of the blob beside it.
+type blobCase struct {
 	name  string
 	form  map[string]any
 	valid bool
@@ -1020,9 +1033,9 @@ type mimeTypeCase struct {
 
 // mimeTypeCases with a blob that is an image by its own type. The schema does not check that the record's type has the
 // form of one.
-func mimeTypeCases() []mimeTypeCase {
+func mimeTypeCases() []blobCase {
 	form := blobForm("image/bmp")
-	return []mimeTypeCase{
+	return []blobCase{
 		{"with its own MIME type beside it", form, true},
 		{"with another MIME type beside it", with(form, "mimeType", "text/plain"), true},
 		{"with a MIME type with a parameter beside it", with(form, "mimeType", "text/plain; charset=utf-8"), true},
@@ -1035,6 +1048,25 @@ func mimeTypeCases() []mimeTypeCase {
 		{"with a number as the MIME type beside it", with(form, "mimeType", 42), false},
 		{"with null as the MIME type beside it", with(form, "mimeType", nil), false},
 		{"with a list as the MIME type beside it", with(form, "mimeType", []any{"text/plain"}), false},
+	}
+}
+
+// nameCases with the name of the file that the blob came from. The schema does not check that the name has no path, which
+// [lexicons.CheckRules] does.
+func nameCases() []blobCase {
+	form := blobForm("image/png")
+	return []blobCase{
+		{"without a name", form, true},
+		{"with a name", with(form, "name", "harbour.png"), true},
+		{"with a name with spaces and letters outside ASCII", with(form, "name", "Min bl\u00e5 b\u00e5d \u2693 (2).png"), true},
+		{"with a name of 1 byte", with(form, "name", "x"), true},
+		{"with an empty name", with(form, "name", ""), false},
+		{"with a name of 255 bytes", with(form, "name", strings.Repeat("x", 255)), true},
+		{"with a name of 256 bytes", with(form, "name", strings.Repeat("x", 256)), false},
+		{"with a name of 86 characters and 258 bytes", with(form, "name", strings.Repeat("\u6e2f", 86)), false},
+		{"with a name that has a path", with(form, "name", "photos/harbour.png"), true},
+		{"with a number as the name", with(form, "name", 42), false},
+		{"with null as the name", with(form, "name", nil), false},
 	}
 }
 
@@ -1168,6 +1200,12 @@ func offeredTools() hegel.Generator[offeredTool] {
 		{"a schema whose blob has an empty MIME type beside it", func(tool map[string]any) map[string]any {
 			return with(tool, "schema", with(blobForm("application/json"), "mimeType", ""))
 		}},
+		{"a schema whose blob has a name that is too long", func(tool map[string]any) map[string]any {
+			return with(tool, "schema", with(blobForm("application/json"), "name", strings.Repeat("x", 256)))
+		}},
+		{"a schema whose blob has an empty name", func(tool map[string]any) map[string]any {
+			return with(tool, "schema", with(blobForm("application/json"), "name", ""))
+		}},
 		{"a schema without its form", func(tool map[string]any) map[string]any {
 			return with(tool, "schema", map[string]any{"type": "object"})
 		}},
@@ -1183,6 +1221,9 @@ func offeredTools() hegel.Generator[offeredTool] {
 			tool["schema"] = blobForm("application/json")
 			if hegel.Draw(tc, hegel.Booleans()) {
 				tool["schema"] = with(blobForm("text/plain"), "mimeType", hegel.Draw(tc, hegel.Text().MinSize(1).MaxSize(255/4)))
+			}
+			if hegel.Draw(tc, hegel.Booleans()) {
+				tool["schema"] = with(tool["schema"].(map[string]any), "name", hegel.Draw(tc, hegel.Text().MinSize(1).MaxSize(255/4)))
 			}
 		}
 		if hegel.Draw(tc, hegel.Booleans()) {

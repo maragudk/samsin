@@ -17,6 +17,9 @@ import (
 // or a persona; that conversation, model, tools, parent, and a tool result's call each name a record of the type their
 // descriptions give; that a part by a persona names no tool set; and that a tool call and a tool result name one.
 //
+// For a part and a tool set, the rule is also that the name beside a blob has no path, which is a slash or a backslash
+// anywhere in it, whatever the platform. Other names that a file system can take for more than a file, such as "..", pass.
+//
 // Rules that take more than the part itself are not checked, such as that a tool result names the same model and the
 // same tool set as its call.
 //
@@ -26,11 +29,27 @@ import (
 // CheckRules expects a record that [Validator.Validate] accepts, and does not repeat what the schema checks. The schema
 // alone accepts records that CheckRules rejects.
 func CheckRules(nsid string, record []byte) error {
-	const partNSID = "org.samsin.alpha.conversation.part"
-	if nsid != partNSID {
-		return nil
+	var errs []error
+	var err error
+	switch nsid {
+	case partNSID:
+		errs, err = checkPart(record)
+	case "org.samsin.alpha.tools":
+		errs, err = checkTools(record)
 	}
+	if err != nil {
+		return fmt.Errorf("error parsing record: %w", err)
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("error checking rules of %v: %w", nsid, err)
+	}
+	return nil
+}
 
+const partNSID = "org.samsin.alpha.conversation.part"
+
+// checkPart returns the rules that a part breaks, or an error if it cannot be read.
+func checkPart(record []byte) ([]error, error) {
 	var p struct {
 		Conversation string     `json:"conversation"`
 		Parent       *strongRef `json:"parent"`
@@ -46,7 +65,7 @@ func CheckRules(nsid string, record []byte) error {
 		OpaqueContent jsontext.Value `json:"opaqueContent"`
 	}
 	if err := json.Unmarshal(record, &p); err != nil {
-		return fmt.Errorf("error parsing record: %w", err)
+		return nil, err
 	}
 
 	var errs []error
@@ -71,12 +90,54 @@ func CheckRules(nsid string, record []byte) error {
 	if p.Kind.Type == partNSID+"#toolResult" && !isAbsent(p.Kind.Call) {
 		var call strongRef
 		if err := json.Unmarshal(p.Kind.Call, &call); err != nil {
-			return fmt.Errorf("error parsing record: %w", err)
+			return nil, err
 		}
 		errs = append(errs, names("call", call.URI, partNSID))
 	}
-	if err := errors.Join(errs...); err != nil {
-		return fmt.Errorf("error checking rules of %v: %w", nsid, err)
+	errs = append(errs, namesNoPath("clearContent", p.ClearContent))
+	errs = append(errs, namesNoPath("opaqueContent", p.OpaqueContent))
+	return errs, nil
+}
+
+// checkTools returns the rules that a tool set breaks, or an error if it cannot be read.
+func checkTools(record []byte) ([]error, error) {
+	var set struct {
+		Tools []struct {
+			Schema jsontext.Value `json:"schema"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(record, &set); err != nil {
+		return nil, err
+	}
+	var errs []error
+	for i, tool := range set.Tools {
+		errs = append(errs, namesNoPath(fmt.Sprintf("tools[%v].schema", i), tool.Schema))
+	}
+	return errs, nil
+}
+
+// namesNoPath checks that the name of the file that the content in the field came from is without a path, if it is a blob
+// and has one. A form that the schema does not know may have anything for a name, so that is not read.
+func namesNoPath(field string, content jsontext.Value) error {
+	if isAbsent(content) {
+		return nil
+	}
+	var form struct {
+		Type string         `json:"$type"`
+		Name jsontext.Value `json:"name"`
+	}
+	if err := json.Unmarshal(content, &form); err != nil {
+		return fmt.Errorf("%v: %w", field, err)
+	}
+	if form.Type != "org.samsin.alpha.defs#blob" || isAbsent(form.Name) {
+		return nil
+	}
+	var name string
+	if err := json.Unmarshal(form.Name, &name); err != nil {
+		return fmt.Errorf("%v: %w", field, err)
+	}
+	if strings.ContainsAny(name, `/\\`) {
+		return fmt.Errorf("%v names the file %q, and the name of a file has no path", field, name)
 	}
 	return nil
 }

@@ -30,10 +30,12 @@ func TestCheckRules(t *testing.T) {
 			b, err := json.Marshal(c.record)
 			is.NotError(t, err)
 
-			// The schema accepts every case, so that a rejected one is rejected by the rule alone.
-			is.NotError(t, v.Validate(partNSID, b), "the schema rejects this case")
+			nsid := c.record["$type"].(string)
 
-			err = lexicons.CheckRules(partNSID, b)
+			// The schema accepts every case, so that a rejected one is rejected by the rule alone.
+			is.NotError(t, v.Validate(nsid, b), "the schema rejects this case")
+
+			err = lexicons.CheckRules(nsid, b)
 			if c.valid {
 				is.NotError(t, err)
 			} else {
@@ -46,8 +48,9 @@ func TestCheckRules(t *testing.T) {
 		is.NotError(t, lexicons.CheckRules(assistantNSID, []byte(`{"$type": "org.samsin.alpha.assistant"}`)))
 	})
 
-	t.Run("errors on a part that is not JSON", func(t *testing.T) {
+	t.Run("errors on a part or a tool set that is not JSON", func(t *testing.T) {
 		is.True(t, lexicons.CheckRules(partNSID, []byte(`not json`)) != nil)
+		is.True(t, lexicons.CheckRules(toolsNSID, []byte(`not json`)) != nil)
 	})
 
 	// The field in another case comes last, so that a decoder that matched names in any case would take it.
@@ -60,7 +63,7 @@ func TestCheckRules(t *testing.T) {
 	})
 }
 
-// ruleCase is a part that the schema accepts, and that must be accepted or rejected by samsin's rules. A rejected one
+// ruleCase is a part or a tool set that the schema accepts, and that must be accepted or rejected by samsin's rules. A rejected one
 // breaks exactly one rule.
 type ruleCase struct {
 	name   string
@@ -94,6 +97,32 @@ func ruleCases(t *testing.T) []ruleCase {
 
 	// The schema sees to it that there is a type beside a blob, and no rule says which.
 	accept("a blob with another MIME type beside it", with(message, "clearContent", with(blobForm("image/bmp"), "mimeType", "text/plain")))
+
+	// The name beside a blob is the bare name of a file, without a path, by the separators of any platform.
+	toolSet := readExample(t, toolsNSID, "allotment.json")
+	tool := toolSet["tools"].([]any)[0].(map[string]any)
+	for _, place := range []struct {
+		name string
+		in   func(form map[string]any) map[string]any
+	}{
+		{"the clear content", func(form map[string]any) map[string]any { return with(answer, "clearContent", form) }},
+		{"the opaque content", func(form map[string]any) map[string]any { return with(answer, "opaqueContent", form) }},
+		{"the schema of the last tool", func(form map[string]any) map[string]any {
+			return with(toolSet, "tools", []any{tool, with(tool, "schema", form)})
+		}},
+	} {
+		for _, name := range []string{"harbour.png", "My harbour (2).png", "harbour", ".harbour", "a:b", "~", "..", "\u2215"} {
+			accept(fmt.Sprintf("a blob named %q in %v", name, place.name), place.in(with(blobForm("image/png"), "name", name)))
+		}
+		for _, name := range []string{"photos/harbour.png", "/harbour.png", "harbour.png/", "../harbour.png", "/", `photos\harbour.png`, `C:\harbour.png`, `\`} {
+			reject(fmt.Sprintf("a blob named %q in %v", name, place.name), place.in(with(blobForm("image/png"), "name", name)))
+		}
+		for _, name := range []any{"photos/harbour.png", 42} {
+			accept(fmt.Sprintf("a name of %#v in a form the schema does not know in %v", name, place.name), place.in(map[string]any{"$type": defsNSID + "#video", "name": name}))
+		}
+	}
+	accept("a tool named with a slash, since that is no file", with(toolSet, "tools", []any{with(tool, "name", "shed/lamp")}))
+	accept("a tool set without tools in it", with(toolSet, "tools", []any{}))
 
 	// by is the address of an assistant or a persona.
 	for _, a := range []struct{ kind, address string }{
