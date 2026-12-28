@@ -113,13 +113,13 @@ func TestModel_Answer(t *testing.T) {
 
 	t.Run("reports everything it was sent, as it was sent", func(t *testing.T) {
 		m, sent := newModel(t)
-		req := request(sing, person(llm.Content{File: &llm.File{MIMEType: "image/png", Data: []byte("hi")}}), call, result)
+		req := request(sing, person(llm.Content{Name: "hi.png", File: &llm.File{MIMEType: "image/png", Data: []byte("hi")}}), call, result)
 		req.Tools = []llm.Tool{{Name: "tune", Description: "Find a tune.", Schema: `{ "type":"object" }`}}
 		_, _ = m.Answer(t.Context(), req)
 		is.EqualSlice(t, []string{`{"model":"kazoo-1",` +
 			`"tools":[{"name":"tune","description":"Find a tune.","schema":"{ \"type\":\"object\" }"}],` +
 			`"messages":[{"role":"person","parts":[{"kind":"message","text":"sing"}]},` +
-			`{"role":"person","parts":[{"kind":"message","mimeType":"image/png","data":"aGk="}]},` +
+			`{"role":"person","parts":[{"kind":"message","name":"hi.png","mimeType":"image/png","data":"aGk="}]},` +
 			`{"role":"assistant","parts":[{"kind":"toolCall","id":"3n56a424bc22b","tool":"tune","text":"{ \"key\": \"C\" }","opaque":"la"}]},` +
 			`{"role":"tools","parts":[{"kind":"toolResult","id":"3n56a424bc22b","tool":"tune","failed":true,"text":"off key"}]}]}`}, *sent)
 	})

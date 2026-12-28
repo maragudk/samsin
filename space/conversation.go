@@ -346,6 +346,7 @@ func (s *Space) content(ctx context.Context, c llm.Content, kind llm.Kind) (*con
 	switch {
 	case c.File != nil:
 		stored, err = s.blobContent(ctx, c.File.Data, c.File.MIMEType)
+		stored.Name = c.Name
 	case kind == llm.ToolCall:
 		stored, err = s.textContent(ctx, c.Text, "application/json", false)
 	default:

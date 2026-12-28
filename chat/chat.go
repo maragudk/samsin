@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"maragu.dev/samsin/llm"
 	"maragu.dev/samsin/space"
@@ -120,7 +121,11 @@ func (t *terminal) do(ctx context.Context, line string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		contents := []llm.Content{{File: &file}}
+		name := bareName(path)
+		if name == "" {
+			t.printf("(The name of the file is not stored, since a record cannot hold it.)\n")
+		}
+		contents := []llm.Content{{File: &file, Name: name}}
 		if message != "" {
 			contents = append(contents, llm.Content{Text: message})
 		}
@@ -221,6 +226,7 @@ func (t *terminal) do(ctx context.Context, line string) (bool, error) {
 
 /file <path> [message]   send a file, such as an image, and a message with it
 /again                   ask for an answer when there is none, for example after an error
+/save                    save the last file in the conversation here, under the name it was sent with
 /save <path>             save the last file from the assistant
 /model [name]            list the models, or go on with another one, by its name or as provider:name
 /new [title]             start another conversation
@@ -327,14 +333,20 @@ func (t *terminal) openSpace(ctx context.Context) error {
 	return nil
 }
 
-// openLatest conversation, or start the first.
+// openLatest conversation, or start the first. If the latest cannot be read, the person is told why, and a new one is
+// started, since from there they can reach the others.
 func (t *terminal) openLatest(ctx context.Context) error {
 	conversations, err := t.space.Conversations(ctx)
 	if err != nil {
 		return err
 	}
 	if len(conversations) > 0 {
-		return t.open(ctx, conversations[0].Key)
+		err := t.open(ctx, conversations[0].Key)
+		if err == nil {
+			return nil
+		}
+		t.printf("error: %v\n", err)
+		t.printf("(The latest conversation cannot be read, so this is a new one. /list shows the others, and /open goes on with one of them.)\n")
 	}
 	t.conversation, err = t.space.StartConversation(ctx, "")
 	return err
@@ -434,12 +446,10 @@ func (t *terminal) findModel(ctx context.Context, provider, name string) (llm.Mo
 	return m, nil
 }
 
-// save the last file from the assistant.
-func (t *terminal) save(path string) error {
-	if path == "" {
-		return errors.New("where to? For example: /save drawing.png")
-	}
-	path, rest := splitPath(path)
+// save the last file from the assistant at the path in args. If there is none, save the last file in the conversation,
+// whoever it is from, in the current folder and under the name that its record gives it.
+func (t *terminal) save(args string) error {
+	path, rest := splitPath(args)
 	if rest != "" {
 		return errors.New("a path with spaces goes in quotes")
 	}
@@ -448,19 +458,39 @@ func (t *terminal) save(path string) error {
 		return err
 	}
 	for _, p := range slices.Backward(t.conversation.Parts()) {
-		if p.ByPerson || p.Clear == nil || p.Clear.File == nil {
+		// A text with a name was a file too.
+		if p.Clear == nil || p.Clear.File == nil && p.Clear.Name == "" || args != "" && p.ByPerson {
 			continue
+		}
+		if args == "" {
+			hint := ""
+			if !p.ByPerson {
+				hint = ". Give it one, for example: /save drawing.png"
+			}
+			switch path = p.Clear.Name; {
+			case path == "":
+				return errors.New("the last file has no name" + hint)
+			case !isSafeName(path):
+				return fmt.Errorf("the last file is named %q, which is not safe as the name of a file here%v", path, hint)
+			}
+		}
+		file := p.Clear.File
+		if file == nil {
+			file = &llm.File{MIMEType: "text/plain", Data: []byte(p.Clear.Text)}
 		}
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return fmt.Errorf("error saving: %w", err)
 		}
-		_, err = f.Write(p.Clear.File.Data)
+		_, err = f.Write(file.Data)
 		if err := errors.Join(err, f.Close()); err != nil {
 			return fmt.Errorf("error saving: %w", err)
 		}
-		t.printf("Saved %v bytes of %v to %v\n", len(p.Clear.File.Data), p.Clear.File.MIMEType, path)
+		t.printf("Saved %v bytes of %v to %v\n", len(file.Data), file.MIMEType, path)
 		return nil
+	}
+	if args == "" {
+		return errors.New("there is no file in this conversation")
 	}
 	return errors.New("the assistant has not sent a file")
 }
@@ -485,6 +515,27 @@ func (t *terminal) readLine() (string, error) {
 		err = nil
 	}
 	return strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"), err
+}
+
+// bareName of the file at the path, without the folders before it, by the separators of any platform. It is empty if what
+// is left is not a name that a record can hold. It is not made shorter, since that would be the name of another file.
+func bareName(path string) string {
+	name := path[strings.LastIndexAny(path, `/\`)+1:]
+	const maxNameBytes = 255 // By the Lexicon.
+	if len(name) > maxNameBytes || !utf8.ValidString(name) {
+		return ""
+	}
+	return name
+}
+
+// isSafeName reports whether a name from a record can be that of a new file in the current folder. Any app may have
+// written it, so it can hold a path, hide the file, which a shell may then run at its start, or show as another name than
+// it is.
+func isSafeName(name string) bool {
+	isHarmful := func(r rune) bool {
+		return r == '/' || r == '\\' || unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+	}
+	return filepath.IsLocal(name) && !strings.HasPrefix(name, ".") && !strings.ContainsFunc(name, isHarmful)
 }
 
 // readFile at the path, with its MIME type by its name, or else by its first bytes. An image often has the name of another
@@ -555,7 +606,14 @@ func (t *terminal) show(p llm.Part) {
 	case p.Clear == nil:
 		text = fmt.Sprintf("[%v bytes that only %v can read]", len(p.Opaque), p.Model.Provider)
 	case p.Clear.File != nil:
-		text = fmt.Sprintf("[a file of type %v, %v bytes]", p.Clear.File.MIMEType, len(p.Clear.File.Data))
+		text = fmt.Sprintf("a file of type %v, %v bytes]", p.Clear.File.MIMEType, len(p.Clear.File.Data))
+		if p.Clear.Name != "" {
+			// In quotes, so that no name passes for something else that is printed.
+			text = fmt.Sprintf("%q, %v", p.Clear.Name, text)
+		}
+		text = "[" + text
+	case p.Clear.Name != "":
+		text = fmt.Sprintf("[%q] %v", p.Clear.Name, p.Clear.Text)
 	default:
 		text = p.Clear.Text
 	}

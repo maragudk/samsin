@@ -105,6 +105,29 @@ func parts(t *testing.T, a pdstest.Account) []llm.Part {
 	return c.Parts()
 }
 
+// writeAfter the last part of the account's latest conversation a part that is as that one, but for the change. It is
+// written as another app would, without samsin's checks.
+func writeAfter(t *testing.T, a pdstest.Account, change func(part map[string]any)) {
+	t.Helper()
+	spaces, err := options(t, a).Account.Spaces(t.Context())
+	is.NotError(t, err)
+	conversations, err := spaces[0].Conversations(t.Context())
+	is.NotError(t, err)
+	c, err := spaces[0].OpenConversation(t.Context(), conversations[0].Key)
+	is.NotError(t, err)
+	records, err := c.Records(t.Context())
+	is.NotError(t, err)
+	last := records[len(records)-1]
+	var part map[string]any
+	is.NotError(t, json.Unmarshal(last.Value, &part))
+	part["parent"] = map[string]any{"uri": last.URI, "cid": last.CID}
+	change(part)
+	status, body := pdstest.Post(t, a.Token, "com.atproto.space.createRecord", map[string]any{
+		"space": a.Space(t), "repo": a.DID, "collection": part["$type"], "record": part,
+	})
+	is.Equal(t, http.StatusOK, status, string(body))
+}
+
 func kinds(parts []llm.Part) string {
 	var b strings.Builder
 	for _, p := range parts {
@@ -169,6 +192,71 @@ func TestRun_setup(t *testing.T) {
 		out := run(t, opts, "Pip")
 		contains(t, out, "Who do you want to talk to?")
 		contains(t, out, "Robin: Hello, Pip.\nPip: Squawk.\n")
+	})
+}
+
+// A conversation with a part that cannot be read does not keep the person from the others.
+func TestRun_conversationThatCannotBeRead(t *testing.T) {
+	// unreadable makes the account's latest conversation so, and returns the error that it gives from then on.
+	unreadable := func(t *testing.T, a pdstest.Account) string {
+		t.Helper()
+		writeAfter(t, a, func(part map[string]any) {
+			part["clearContent"] = map[string]any{"$type": "org.samsin.alpha.defs#hologram"}
+		})
+		return `"org.samsin.alpha.defs#hologram" is not a form this program knows`
+	}
+
+	t.Run("does not stop the program at the start, which begins another one", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		opts := options(t, a, &parrot{name: "polly", answer: says("Squawk.")})
+		run(t, opts, "First things first.", "/new Second thoughts", "Hello again.")
+		reason := unreadable(t, a)
+
+		out := run(t, opts, "/list", "Is anyone there?", "/open 3")
+		contains(t, out, "error: error reading at:space/")
+		contains(t, out, reason)
+		contains(t, out, "The latest conversation cannot be read, so this is a new one. /list shows the others, and /open goes on with one of them.")
+		contains(t, out, ", 0 parts\n")
+		contains(t, out, "2 parts  First things first.")
+		contains(t, out, "3 parts  Second thoughts")
+		contains(t, out, "Robin: First things first.\nPip: Squawk.\n")
+
+		// What was said there is the latest now, and can be read, so the program goes on with it.
+		out = run(t, opts)
+		is.True(t, !strings.Contains(out, "error"), out)
+		contains(t, out, "Robin: Is anyone there?\nPip: Squawk.\n")
+		is.Equal(t, "person message, message", kinds(parts(t, a)))
+	})
+
+	t.Run("does not stop the program when its own record is what cannot be read", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		opts := options(t, a, &parrot{name: "polly", answer: says("Squawk.")})
+		run(t, opts, "First things first.")
+		status, body := pdstest.Post(t, a.Token, "com.atproto.space.createRecord", map[string]any{
+			"space": a.Space(t), "repo": a.DID, "collection": "org.samsin.alpha.conversation.meta",
+			"record": map[string]any{"$type": "org.samsin.alpha.conversation.meta", "title": 7},
+		})
+		is.Equal(t, http.StatusOK, status, string(body))
+
+		out := run(t, opts, "/list")
+		contains(t, out, "The latest conversation cannot be read")
+		contains(t, out, "2 parts  First things first.")
+	})
+
+	t.Run("leaves the person where they were when they open it", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		polly, molly := &parrot{name: "polly", answer: says("Squawk.")}, &parrot{name: "molly", answer: says("Tweet.")}
+		opts := options(t, a, polly, molly)
+		run(t, opts, "Hello again.")
+		reason := unreadable(t, a)
+
+		out := run(t, opts, "/model molly", "One.", "/list", "/open 2", "Two.")
+		is.Equal(t, 2, strings.Count(out, reason), out) // At the start, and at /open.
+		got := parts(t, a)
+		is.Equal(t, "person message, message, person message, message", kinds(got))
+		is.Equal(t, "One.", got[0].Clear.Text)
+		is.Equal(t, "Two.", got[2].Clear.Text)
+		is.Equal(t, "molly", got[3].Model.Name)
 	})
 }
 
@@ -438,6 +526,79 @@ func TestRun_commands(t *testing.T) {
 		saved, err := os.ReadFile(path)
 		is.NotError(t, err)
 		is.True(t, string(harbour) == string(saved))
+	})
+
+	t.Run("without a path, the last file in the conversation is saved under the name it has", func(t *testing.T) {
+		harbour, err := filepath.Abs(harbourPath)
+		is.NotError(t, err)
+		picture := llm.Piece{Kind: llm.Message, Clear: &llm.Content{File: &llm.File{MIMEType: "image/png", Data: []byte("a drawing")}}}
+		p := &parrot{name: "polly", answer: inOrder(says("Squawk."), func(llm.Request) ([]llm.Piece, error) { return []llm.Piece{picture}, nil })}
+		dir := t.TempDir()
+		opts := options(t, pdstest.NewAccount(t), p)
+		t.Chdir(dir)
+		out := run(t, opts, "/save", "/file "+harbour, "/save", "/save", "Draw.", "/save", "/save drawing.png")
+		contains(t, out, "error: there is no file in this conversation")
+		contains(t, out, "Saved 65966 bytes of image/png to harbour.png")
+		contains(t, out, "harbour.png: file exists")
+		contains(t, out, "error: the last file has no name. Give it one, for example: /save drawing.png")
+		contains(t, out, "Saved 9 bytes of image/png to drawing.png")
+		files, err := os.ReadDir(dir)
+		is.NotError(t, err)
+		is.Equal(t, 2, len(files))
+	})
+
+	t.Run("a name in a record that another app wrote does not lead out of the current folder", func(t *testing.T) {
+		harbour, err := filepath.Abs(harbourPath)
+		is.NotError(t, err)
+		a := pdstest.NewAccount(t)
+		opts := options(t, a, &parrot{name: "polly", answer: says("Squawk.")})
+		run(t, opts, "/file "+harbour)
+		blob := parts(t, a)[0].Clear.File.Data
+
+		outside := t.TempDir()
+		inside := filepath.Join(outside, "current", "folder")
+		is.NotError(t, os.MkdirAll(filepath.Join(inside, "photos"), 0o700))
+		t.Chdir(inside)
+		opts = options(t, a, &parrot{name: "polly", answer: says("Squawk.")})
+		// The files anywhere in the outer folder.
+		files := func() []string {
+			var files []string
+			is.NotError(t, filepath.WalkDir(outside, func(path string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					files = append(files, strings.TrimPrefix(path, outside))
+				}
+				return err
+			}))
+			return files
+		}
+		for _, name := range []string{
+			"../harbour.png", "../../harbour.png", filepath.Join(outside, "harbour.png"), "photos/harbour.png", `..\harbour.png`,
+			"..", ".", "...", ".zshenv", "harbour\n.png", "harbour\x1b[2J.png", "harbour\x00.png", "gnp.\u202eharbour",
+		} {
+			writeAfter(t, a, func(part map[string]any) {
+				part["clearContent"] = map[string]any{"$type": "org.samsin.alpha.defs#blob", "blob": a.Upload(t, blob, "image/png"), "mimeType": "image/png", "name": name}
+			})
+			out := run(t, opts, "/save")
+			contains(t, out, fmt.Sprintf("error: the last file is named %q, which is not safe as the name of a file here", name))
+			contains(t, out, fmt.Sprintf("Pip: [%q, a file of type image/png", name))
+			is.Equal(t, 0, len(files()), fmt.Sprintf("%q led to %v", name, files()))
+		}
+
+		out := run(t, opts, "/save harbour.png")
+		contains(t, out, "Saved 65966 bytes of image/png to harbour.png")
+		is.EqualSlice(t, []string{"/current/folder/harbour.png"}, files())
+	})
+
+	t.Run("a name that a record cannot hold is left out, and the person is told", func(t *testing.T) {
+		harbour, err := os.ReadFile(harbourPath)
+		is.NotError(t, err)
+		// All of it is the path of a folder on another platform.
+		path := filepath.Join(t.TempDir(), `harbour\`)
+		is.NotError(t, os.WriteFile(path, harbour, 0o600))
+		a := pdstest.NewAccount(t)
+		out := run(t, options(t, a, &parrot{name: "polly", answer: says("Squawk.")}), `/file "`+path+`"`)
+		contains(t, out, "(The name of the file is not stored, since a record cannot hold it.)")
+		is.Equal(t, "", parts(t, a)[0].Clear.Name)
 	})
 
 	t.Run("what could control the terminal is not printed", func(t *testing.T) {

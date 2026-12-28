@@ -133,6 +133,7 @@ type part struct {
 	Tool     string   `json:"tool,omitzero"`
 	Failed   bool     `json:"failed,omitzero"`
 	Text     *string  `json:"text,omitzero"`
+	Name     string   `json:"name,omitzero"` // Of the file.
 	MIMEType string   `json:"mimeType,omitzero"`
 	Data     []byte   `json:"data,omitzero"`
 	Opaque   string   `json:"opaque,omitzero"`
@@ -156,6 +157,7 @@ func encode(info llm.Info, req llm.Request) ([]byte, error) {
 			switch {
 			case p.Clear == nil:
 			case p.Clear.File != nil:
+				e.Name = p.Clear.Name
 				e.MIMEType, e.Data = p.Clear.File.MIMEType, p.Clear.File.Data
 			default:
 				e.Text = &p.Clear.Text

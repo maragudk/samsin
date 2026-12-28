@@ -136,6 +136,9 @@ func (k Kind) Known() bool {
 type Content struct {
 	Text string
 	File *File
+	// Name of the file that the content came from, or empty if it came from none, or nobody said. It is as its record has
+	// it, so it may be anything that another app wrote. A text has one if the file was a text.
+	Name string
 }
 
 // File with its bytes as stored.

@@ -49,7 +49,7 @@ func buildGoogle(_ string, req llm.Request, s settings) (raw, error) {
 			switch p.Kind {
 			case llm.Message:
 				if p.Clear != nil && p.Clear.File != nil {
-					parts = append(parts, obj(member{"inlineData", inlineData(p.Clear.File)}, member{"thoughtSignature", signature}))
+					parts = append(parts, obj(member{"inlineData", inlineData(p.Clear)}, member{"thoughtSignature", signature}))
 					continue
 				}
 				// A signature can come on an empty text. Without one, an empty text is not taken.
@@ -63,7 +63,7 @@ func buildGoogle(_ string, req llm.Request, s settings) (raw, error) {
 				}
 				content := member{"text", str(clearText(p))}
 				if p.Clear != nil && p.Clear.File != nil {
-					content = member{"inlineData", inlineData(p.Clear.File)}
+					content = member{"inlineData", inlineData(p.Clear)}
 				}
 				parts = append(parts, obj(content, member{"thought", "true"}, member{"thoughtSignature", signature}))
 			case llm.ToolCall:
@@ -114,8 +114,13 @@ func buildGoogle(_ string, req llm.Request, s settings) (raw, error) {
 	), nil
 }
 
-func inlineData(f *llm.File) raw {
-	return obj(member{"mimeType", str(f.MIMEType)}, member{"data", str(base64.StdEncoding.EncodeToString(f.Data))})
+// inlineData for a file, with its name if it has one. Google documents the name as what the model is told to call the file.
+func inlineData(c *llm.Content) raw {
+	return obj(
+		member{"mimeType", str(c.File.MIMEType)},
+		member{"data", str(base64.StdEncoding.EncodeToString(c.File.Data))},
+		member{"displayName", optional(c.Name)},
+	)
 }
 
 func parseGoogle(body []byte) (answer, error) {

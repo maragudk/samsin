@@ -181,8 +181,9 @@ func (s *Space) Conversations(ctx context.Context) ([]Summary, error) {
 	var summaries []*Summary
 	for _, r := range metas {
 		var meta conversationRecord
+		// One that cannot be read is listed without a title, and is an error once it is opened.
 		if err := json.Unmarshal(r.Value, &meta); err != nil {
-			return nil, fmt.Errorf("error reading %v: %w", r.URI, err)
+			meta = conversationRecord{}
 		}
 		summary := &Summary{Key: r.key, Title: meta.Title, latest: r.key}
 		byURI[r.URI] = summary

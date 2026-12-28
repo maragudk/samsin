@@ -178,6 +178,7 @@ func blobCID(data []byte) (string, error) {
 // readContent from a record, or nil if there is none. A blob is read as text if isText is set, or if its type is text/plain
 // and it is UTF-8, and otherwise as a file. Its type is the one that the record gives beside it. It is an error if a
 // field that the Lexicon requires is missing or empty, also the type of a blob that is read as text whatever its type.
+// The content has the name that the record gives its blob, unless isText is set.
 func (s *Space) readContent(ctx context.Context, value jsontext.Value, isText bool) (*llm.Content, error) {
 	if len(value) == 0 || value.Kind() == 'n' {
 		return nil, nil
@@ -195,10 +196,13 @@ func (s *Space) readContent(ctx context.Context, value jsontext.Value, isText bo
 			return nil, err
 		}
 		mimeType := mediaType(c.MIMEType)
-		if isText || mimeType == "text/plain" && utf8.Valid(data) {
+		switch {
+		case isText:
 			return &llm.Content{Text: string(data)}, nil
+		case mimeType == "text/plain" && utf8.Valid(data):
+			return &llm.Content{Text: string(data), Name: c.Name}, nil
 		}
-		return &llm.Content{File: &llm.File{MIMEType: mimeType, Data: data}}, nil
+		return &llm.Content{File: &llm.File{MIMEType: mimeType, Data: data}, Name: c.Name}, nil
 	case c.Type == textType || c.Type == blobType:
 		return nil, fmt.Errorf("error reading content: a field that the Lexicon requires of %q is missing or empty", c.Type)
 	}

@@ -113,6 +113,8 @@ type content struct {
 	// MIMEType of the blob, which the Lexicon requires beside one. The type inside the blob is up to the PDS, and does
 	// not count.
 	MIMEType string `json:"mimeType,omitzero"`
+	// Name of the file that the blob came from, if any.
+	Name string `json:"name,omitzero"`
 }
 
 type blob struct {

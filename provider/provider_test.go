@@ -101,6 +101,11 @@ func file(mimeType, data string) *llm.Content {
 	return &llm.Content{File: &llm.File{MIMEType: mimeType, Data: []byte(data)}}
 }
 
+func named(name string, c *llm.Content) *llm.Content {
+	c.Name = name
+	return c
+}
+
 var tools = []llm.Tool{
 	{Name: "boil", Description: "Boil water.", Schema: `{"type":"object", "properties":{"litres":{"type":"number"}}}`},
 	{Name: "whistle", Schema: `{"type":"object"}`},
@@ -117,14 +122,14 @@ func history() []llm.Part {
 	)
 	return []llm.Part{
 		{Key: "p01", Kind: llm.Message, ByPerson: true, Model: brain, Clear: text(" \"Tea\" <now> & \u00e9\u2028 ")},
-		{Key: "p02", Kind: llm.Message, ByPerson: true, Model: brain, Clear: file("image/png", "pot")},
+		{Key: "p02", Kind: llm.Message, ByPerson: true, Model: brain, Clear: named("My \"pot\".png", file("image/png", "pot"))},
 		{Key: "p03", Kind: llm.Thought, Model: claude, Clear: text("Claude's summary."), Opaque: "c2lnLWE="},
 		{Key: "p04", Kind: llm.Message, Model: claude, Clear: text("  Boiling.\n")},
 		{Key: "p05", Kind: llm.ToolCall, Model: claude, Tool: "boil", Clear: text(`{ "litres":1.0,  "a":"\u00e9\/" }`)},
 		{Key: "p06", Kind: llm.ToolResult, Model: claude, Tool: "boil", Call: "p05", Failed: true, Clear: text("No water.")},
 		{Key: "p07", Kind: llm.Thought, Model: gpt, Clear: text("GPT's summary."), Opaque: "c2lnLW8="},
 		{Key: "p08", Kind: llm.Message, Model: gpt, Clear: text("There is no water."), Opaque: `{"phase":"final_answer"}`},
-		{Key: "p09", Kind: llm.Message, ByPerson: true, Model: brain, Clear: text("Now there is.")},
+		{Key: "p09", Kind: llm.Message, ByPerson: true, Model: brain, Clear: named("water.txt", text("Now there is."))},
 		{Key: "p10", Kind: llm.Thought, Model: gemini, Clear: text("Gemini's summary.")},
 		{Key: "p11", Kind: llm.ToolCall, Model: gemini, Tool: "boil", Clear: text(`{"litres":2}`), Opaque: "c2lnLWc="},
 		{Key: "p12", Kind: llm.ToolCall, Model: gemini, Tool: "whistle", Clear: text(`{}`)},

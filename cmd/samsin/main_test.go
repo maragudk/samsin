@@ -141,7 +141,7 @@ func expectedParts(t *testing.T) []string {
 		person + "message " + quote("  Hello, <b>Pip</b> & co. \u00e6\u00f8\u00e5 \U0001F9ED "),
 		clock + "thought " + quote("\n A greeting. ") + " opaque " + quote("b3BhcXVlLTE="),
 		clock + "message " + quote("Hello, Robin. \n") + " opaque " + quote("b3BhcXVlLTI="),
-		person + "message " + blob("image/png", readFile(t, harbourPath)),
+		person + "message " + blob("image/png", readFile(t, harbourPath)) + ` named "harbour.png"`,
 		person + "message " + quote("How many boats?"),
 		clock + "thought none opaque " + quote("b3BhcXVlLTM="),
 		clock + "message " + quote("Three."),
@@ -226,6 +226,16 @@ func newScriptedSession(t *testing.T, script standin.Script) session {
 func (s session) run(t *testing.T, lines ...string) string {
 	t.Helper()
 	home := t.TempDir()
+	out := s.runIn(t, home, lines...)
+	files, err := os.ReadDir(home)
+	is.NotError(t, err)
+	is.Equal(t, 0, len(files), "the program left files in its home directory")
+	return out
+}
+
+// runIn is as [session.run], with the directory as the current one and as home, and says nothing of the files in it.
+func (s session) runIn(t *testing.T, home string, lines ...string) string {
+	t.Helper()
 	modelLog := filepath.Join(t.TempDir(), "model.log")
 	cmd := exec.CommandContext(t.Context(), program,
 		"-script", s.script, "-model-log", modelLog, "-assistant", "Pip", "-person", "Robin")
@@ -242,10 +252,6 @@ func (s session) run(t *testing.T, lines ...string) string {
 	_, err = all.Write(readFile(t, modelLog))
 	is.NotError(t, err)
 	is.NotError(t, all.Close())
-
-	files, err := os.ReadDir(home)
-	is.NotError(t, err)
-	is.Equal(t, 0, len(files), "the program left files in its home directory")
 	return string(out)
 }
 
@@ -278,8 +284,8 @@ type content struct {
 		}
 		MIMEType string
 	}
-	// MIMEType of the blob, as the record gives it.
-	MIMEType string
+	// MIMEType of the blob, and Name of its file, as the record gives them.
+	MIMEType, Name string
 }
 
 type link struct{ URI, CID string }
@@ -354,6 +360,9 @@ func describe(t *testing.T, a pdstest.Account, space string, records map[string]
 			continue
 		}
 		line += " " + blob(content.MIMEType, a.Blob(t, space, content.Blob.Ref.Link))
+		if content.Name != "" {
+			line += " named " + quote(content.Name)
+		}
 	}
 	return line
 }
@@ -498,7 +507,7 @@ func TestRecordsAreTheOnlyState(t *testing.T) {
 
 	t.Run("and the requests hold the whole conversation", func(t *testing.T) {
 		last := want[len(want)-1]
-		for _, s := range []string{longText, longOpaque, "b3BhcXVlLTM=", "Not Clockwork.", `{ \"expression\":\"6 * 7\" }`} {
+		for _, s := range []string{longText, longOpaque, "b3BhcXVlLTM=", "Not Clockwork.", `{ \"expression\":\"6 * 7\" }`, `"name":"harbour.png"`} {
 			is.True(t, strings.Contains(last, s), s[:min(len(s), 40)])
 		}
 	})
@@ -697,6 +706,44 @@ func TestLongTextIsReadBackInAnotherProcess(t *testing.T) {
 			}
 			// The message typed, the thought, the message said, and the result. Then the arguments and the schema.
 			is.Equal(t, fmt.Sprint(map[string]int{"text/plain": 4, "application/json": 2, "application/octet-stream": 3}), fmt.Sprint(stored))
+		})
+	}
+}
+
+// A file is stored under its bare name, wherever it was, and another process shows that name and saves the file under it.
+func TestAFileKeepsItsName(t *testing.T) {
+	const secret = "a folder that says too much"
+	for _, test := range []struct {
+		name, path string
+		data       []byte
+		shown      string
+	}{
+		{"an image", "Harbour at 3.15\u202fPM.png", readFile(t, harbourPath), `Robin: ["Harbour at 3.15\u202fPM.png", a file of type image/png, 65966 bytes]`},
+		{"a text", "notes.txt", []byte("BMW makes cars.\r\n"), `Robin: ["notes.txt"] BMW makes cars.`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := newScriptedSession(t, standin.Script{Turns: []standin.Turn{{Answers: []standin.Answer{{Pieces: []standin.Piece{{Kind: llm.Message, Text: text("Nice.")}}}}}}})
+			folder := filepath.Join(t.TempDir(), secret, "photos")
+			is.NotError(t, os.MkdirAll(folder, 0o700))
+			is.NotError(t, os.WriteFile(filepath.Join(folder, test.path), test.data, 0o600))
+			s.run(t, `/file "`+filepath.Join(folder, test.path)+`" What is this?`)
+
+			_, records, chain := readRecords(t, s.account)
+			is.Equal(t, test.path, chain[0].ClearContent.Name)
+			for uri, r := range records {
+				is.True(t, !strings.Contains(string(r.Value), secret), uri+" has the path")
+			}
+			is.True(t, !strings.Contains(string(readFile(t, s.modelLog)), secret), "the model was sent the path")
+
+			home := t.TempDir()
+			out := s.runIn(t, home, "/raw", "/save")
+			is.True(t, strings.Contains(out, test.shown), out)
+			is.True(t, strings.Contains(out, `"name": "`+test.path+`"`), out)
+			files, err := os.ReadDir(home)
+			is.NotError(t, err)
+			is.Equal(t, 1, len(files), out)
+			is.Equal(t, test.path, files[0].Name())
+			is.True(t, bytes.Equal(test.data, readFile(t, filepath.Join(home, test.path))), "the file is not as it was")
 		})
 	}
 }

@@ -136,7 +136,7 @@ func namesNoPath(field string, content jsontext.Value) error {
 	if err := json.Unmarshal(form.Name, &name); err != nil {
 		return fmt.Errorf("%v: %w", field, err)
 	}
-	if strings.ContainsAny(name, `/\\`) {
+	if strings.ContainsAny(name, `/\`) {
 		return fmt.Errorf("%v names the file %q, and the name of a file has no path", field, name)
 	}
 	return nil

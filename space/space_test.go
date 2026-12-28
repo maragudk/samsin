@@ -543,6 +543,45 @@ func TestConversation_AppendByPerson(t *testing.T) {
 		is.Equal(t, "image/x-clock, inside image/png", types(t, c))
 	})
 
+	t.Run("keeps the name of a file, also of one that is text, and gives none to a long text", func(t *testing.T) {
+		_, s, c := newConversation(t)
+		_, err := c.AppendByPerson(t.Context(), accept,
+			llm.Content{Name: "My cl\u00f6ck.png", File: &llm.File{MIMEType: "image/png", Data: []byte("tick")}},
+			llm.Content{Name: "notes.txt", File: &llm.File{MIMEType: "text/plain", Data: []byte("tock")}},
+			llm.Content{File: &llm.File{MIMEType: "image/png", Data: []byte("cuckoo")}},
+			llm.Content{Text: strings.Repeat("W", 20481)})
+		is.NotError(t, err)
+		reopened, err := s.OpenConversation(t.Context(), c.Key)
+		is.NotError(t, err)
+		for _, c := range []*space.Conversation{c, reopened} {
+			var names []string
+			for _, p := range c.Parts() {
+				names = append(names, p.Clear.Name)
+			}
+			is.EqualSlice(t, []string{"My cl\u00f6ck.png", "notes.txt", "", ""}, names)
+			is.Equal(t, "tock", c.Parts()[1].Clear.Text)
+		}
+
+		records, err := c.Records(t.Context())
+		is.NotError(t, err)
+		for i, want := range []any{"My cl\u00f6ck.png", "notes.txt", nil, nil} {
+			var value map[string]any
+			is.NotError(t, json.Unmarshal(records[i+1].Value, &value))
+			name, isThere := blobForms(value)[0]["name"]
+			is.Equal(t, want, name)
+			is.Equal(t, want != nil, isThere)
+		}
+	})
+
+	t.Run("refuses a name that has a path or is too long, and writes nothing", func(t *testing.T) {
+		a, _, c := newConversation(t)
+		for _, name := range []string{"photos/clock.png", `photos\clock.png`, strings.Repeat("x", 256)} {
+			_, err := c.AppendByPerson(t.Context(), accept, llm.Content{Name: name, File: &llm.File{MIMEType: "image/png", Data: []byte("tick")}})
+			is.True(t, err != nil, name)
+		}
+		is.Equal(t, 0, count(t, a, "org.samsin.alpha.conversation.part"))
+	})
+
 	t.Run("refuses a file without a type, and writes nothing", func(t *testing.T) {
 		a, _, c := newConversation(t)
 		_, err := c.AppendByPerson(t.Context(), accept, llm.Content{File: &llm.File{Data: []byte("What am I?")}})
@@ -870,6 +909,20 @@ func TestSpace_OpenConversation(t *testing.T) {
 }
 
 func TestSpace_Conversations(t *testing.T) {
+	t.Run("lists one whose own record cannot be read, which cannot be opened", func(t *testing.T) {
+		a, s := newSpace(t)
+		_, err := s.StartConversation(t.Context(), "The first")
+		is.NotError(t, err)
+		key := writeRaw(t, a, "org.samsin.alpha.conversation.meta", map[string]any{"$type": "org.samsin.alpha.conversation.meta", "title": 7})
+
+		conversations, err := s.Conversations(t.Context())
+		is.NotError(t, err)
+		is.Equal(t, 2, len(conversations))
+		is.True(t, slices.ContainsFunc(conversations, func(c space.Summary) bool { return c.Key == key && c.Title == "" }))
+		_, err = s.OpenConversation(t.Context(), key)
+		is.True(t, err != nil && strings.Contains(err.Error(), key), fmt.Sprint(err))
+	})
+
 	t.Run("lists the one last written to first", func(t *testing.T) {
 		_, s := newSpace(t)
 		first, err := s.StartConversation(t.Context(), "The first")

@@ -21,7 +21,7 @@ func TestGoogle(t *testing.T) {
 			`{"tools":[{"functionDeclarations":[{"name":"boil","description":"Boil water.","parametersJsonSchema":{"type":"object", "properties":{"litres":{"type":"number"}}}},{"name":"whistle","parametersJsonSchema":{"type":"object"}}]}],`,
 			`"generationConfig":{"maxOutputTokens":16000,"thinkingConfig":{"thinkingLevel":"medium","includeThoughts":true}},`,
 			`"contents":[`,
-			"{\"role\":\"user\",\"parts\":[{\"text\":\" \\\"Tea\\\" <now> & \u00e9\u2028 \"},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"cG90\"}}]},",
+			"{\"role\":\"user\",\"parts\":[{\"text\":\" \\\"Tea\\\" <now> & \u00e9\u2028 \"},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"cG90\",\"displayName\":\"My \\\"pot\\\".png\"}}]},",
 			`{"role":"model","parts":[{"text":"  Boiling.\n"},{"functionCall":{"id":"p05","name":"boil","args":{ "litres":1.0,  "a":"\u00e9\/" }},"thoughtSignature":"skip_thought_signature_validator"}]},`,
 			`{"role":"user","parts":[{"functionResponse":{"id":"p05","name":"boil","response":{"error":"No water."}}}]},`,
 			`{"role":"model","parts":[{"text":"There is no water."}]},`,
