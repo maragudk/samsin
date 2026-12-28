@@ -1903,3 +1903,69 @@ The review was by OpenAI (gpt-6.3-astra) and two Claudes (fable), since Gemini's
 ### Future work
 
 What the prototype does at the start when the latest conversation cannot be read.
+
+## Step 29: The name of a file, and a start without the latest conversation
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** "Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-blobname/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line."
+**Interpretation:** Markus had agreed that a blob can carry the bare name of the file it came from, and the lead had added `name` to `org.samsin.alpha.defs#blob`. Make the examples, the tests, and the prototype hold and use it, find out what each provider can be told, treat a stored name as untrusted when saving, and have the program start although the latest conversation cannot be read.
+**Inferred intent:** A file that comes back out of a conversation should be the file that went in, name included, without a record written by another app being able to do harm.
+
+### What I did
+
+`/examples/` shows the name in each place where the blob form is used. `/lexicons/lexicons_test.go` holds both limits there, 1 and 255 bytes. `CheckRules` in `/lexicons/rules.go` refuses a slash or a backslash in the name, since a Lexicon cannot say that and the spec does. It lets `..` through, which has no path in it but is no file either.
+
+`/file` stores what follows the last slash or backslash of the path. A name of more than 255 bytes, or one that is not UTF-8, is left out, and the person is told. It is not shortened, since a shortened name is the name of another file and a part never changes. Long texts, answers, and images by a model have no name. `/save` without a path takes the last file in the conversation, whoever sent it, and writes it in the current folder under its stored name. It refuses a name with a slash or a backslash, one that begins with a dot, one that is not local to the folder, and one with characters that cannot be seen. The conversation shows the name in quotes, as in `Robin: ["harbour.png", a file of type image/png, 65966 bytes]`.
+
+Google is sent the name, as `displayName`. Nobody else has a field for the name of an image, and the prototype sends no other files.
+
+At the start, a latest conversation that cannot be read is an error on the screen and no longer the end of the program. A new conversation begins, and a line says that `/list` and `/open` reach the others. `Conversations` in `/space/space.go` lists a conversation whose own record cannot be read, where it used to fail for all of them. If the PDS fails or the connection breaks, the program stops as before.
+
+### Why
+
+The name in a record can be anything that any app wrote. Used as it stands, `/save` in a conversation from elsewhere could write `~/.zshenv`.
+
+### What worked
+
+Red before green, for each part. The planted faults that count most: with the whole path stored, 26 tests and subtests fail, the one that reads the records back in a new process among them. With the stored name unchecked, one fails, and says `"../harbour.png" led to [/current/harbour.png]`. With the start as it was, four fail. With a new conversation whatever the error, two.
+
+Asking the providers instead of only reading about them. Google documents `displayName` as "the name used to refer to this blob to the model", and takes it, but none of 13 answers by three models knew the name, and the prompt had as many tokens as without it. Anthropic and OpenAI each refuse a name on an image with a 400, and Hetzner takes it and ignores it.
+
+`make test` passes with 1,171 tests and subtests, `make test-testnet` with 1,341, `make testnet-smoke` with 41 checks, and a whole `make test-live` with 137, none failed or skipped. The live one took fifteen minutes. By the tokens it logged it cost about 0.45 US dollars at the paid providers, where the price for Gemini Helium is my estimate, and by the billing report 3.12 at Modal. `modal container list` was empty ten minutes after the last request.
+
+### What didn't work
+
+My first version began a new conversation whatever went wrong at the start. All three reviewers found it: one failed request for a blob would have left an empty conversation, which is then the latest, so the real one would not have come back by itself. The error `ErrUnavailable` in `/space/content.go` now tells the two apart.
+
+It also let `/save drawing.png` take a text with a name, which all three found too. That form should have stayed as it was.
+
+The first planted fault for `/save` failed on the message that the test looked for, and not on the file outside the folder, so the test now looks for the file first.
+
+Two requests to Gemini Helium timed out while I was trying the name, so I asked it 16 times more, half with a name and half without. One timed out, without a name, so the name is not the cause.
+
+### What I learned
+
+A name that is written as text in a record of the text form is no concern of ours, since the Lexicon gives a text no name. With the field in the struct that both forms are read into, `"name": 42` in a text would have closed the conversation. One reviewer saw that.
+
+`filepath.IsLocal` says yes to `..\harbour.png` on a Mac and no on Windows. A file saved here can be carried there, so the backslash is refused everywhere.
+
+macOS puts U+202F, a narrow space, into the names of screenshots, so a rule for safe names that allows only plain spaces would refuse common files. A name in Persian and many emojis need the two joiners, which cannot be seen either, so those two are allowed.
+
+### What was tricky
+
+A file of type `text/plain` is read back as text, since it goes to a model as text. It keeps its name beside the text, and `/save` makes a file of it again. When such a text is written into a conversation, it goes into a blob, since the other form cannot hold a name.
+
+### What warrants review
+
+`isSafeName`, `save`, and `openLatest` in `/chat/chat.go`, and `blobData` in `/space/content.go`, which takes a 400 from the PDS to mean that the blob is not there.
+
+The review was by Claude (fable), OpenAI (gpt-6.3-astra), and Gemini. Beyond the above it led to an error where a name that is not UTF-8 made the request to Google panic, to a narrower check in the live tests, and to a clearer comment on `save`. Two of them noted that `/chat/chat.go` and `org.samsin.alpha.conversation.part` still say that only the provider can read opaque data, where the spec now says that it is meant only for the provider. I left both, since the wording belongs with the Lexicon.
+
+A conversation that cannot be read and has a record key later than any that a clock gives would stay the latest, and each start would begin another one. One reviewer saw that. The PDS takes such keys, though the Lexicon does not. I left it.
+
+### Future work
+
+Whether `/save` with a path should also take the last file whoever sent it. Now a person's own file with a name that is not safe, or without one, cannot be saved.
