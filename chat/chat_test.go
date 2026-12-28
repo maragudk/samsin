@@ -579,9 +579,9 @@ func TestRun_commands(t *testing.T) {
 				part["clearContent"] = map[string]any{"$type": "org.samsin.alpha.defs#blob", "blob": a.Upload(t, blob, "image/png"), "mimeType": "image/png", "name": name}
 			})
 			out := run(t, opts, "/save")
+			is.Equal(t, 0, len(files()), fmt.Sprintf("%q led to %v", name, files()))
 			contains(t, out, fmt.Sprintf("error: the last file is named %q, which is not safe as the name of a file here", name))
 			contains(t, out, fmt.Sprintf("Pip: [%q, a file of type image/png", name))
-			is.Equal(t, 0, len(files()), fmt.Sprintf("%q led to %v", name, files()))
 		}
 
 		out := run(t, opts, "/save harbour.png")

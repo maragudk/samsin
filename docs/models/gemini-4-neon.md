@@ -38,9 +38,10 @@ The rules for every model are in the [README](README.md). The other Gemini files
 
 - **In**: JPEG, PNG, WebP, HEIC, and HEIF, as `inlineData`. The prototype takes every Google model to see images and does not ask.
 - **A file from the assistant can stand in a message by the assistant.** Google's is the only API of those tried that allows it.
+- **The name of a file** goes as `displayName` in `inlineData`. Neon takes it, and did not know the name when asked, 2 of 2. **Measured**, 2026-12-28 ([README](README.md#bytes)).
 - **Out**: from Google's image models, as in [Gemini 3.1 Flash Lite Image](gemini-3-1-flash-lite-image.md).
 
-Neither was tried on Neon.
+Of these, only the name was tried on Neon.
 
 ## The cache
 

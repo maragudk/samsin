@@ -61,6 +61,18 @@ The model files do not repeat these. Where a rule is also in the spec, it says s
 - **Where an API takes arguments as JSON and not as text**, arguments that are not a JSON object go as `{"invalid": "<the text>"}`, and empty arguments as `{}`. The prototype does the same for Chat Completions servers, which read the text as JSON.
 - **A blob goes as the type that its record gives beside it**, whatever type the PDS gave the blob. This is in the spec. Every record with a blob gives one, since the Lexicon requires it. Every provider is told an image's type, and the prototype takes it from there. A blob without one is an error when the prototype reads it, and that conversation does not open, as with any part that cannot be read.
 - **A blob's bytes are sent as they are stored.** This is what the prototype does, and not in the spec. Every model whose cache was tried with an image compares the file, not the picture: the same pixels in other bytes miss the cache from the image on.
+- **A file's name goes to a model only where the provider has a field for it**, as the record has it, and is never put into a text. This is the prototype's rule 9, and not in the spec, which says only that a blob can carry the name. The files that the prototype sends are images, and only Google has a field for the name of one. No model that was asked knew the name, whichever way it was sent. **Measured** on 2026-12-28, by asking for the name of the file:
+
+  | Provider | A name for an image | What came of it |
+  |---|---|---|
+  | Google | `displayName` in `inlineData`, which its [API description](https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta) says is what the model is told to call the file | Taken. The model did not know the name, and the prompt had as many tokens as without: Gemini Helium 9 of 9, Gemini 4 Neon 2 of 2, Gemini 3.1 Flash Lite Image 2 of 2. **The prototype sends it** |
+  | Anthropic | None | `title` or `name` on the image, and `filename` in its source, are each refused with a 400: "Extra inputs are not permitted" |
+  | OpenAI | None | `filename` and `name` in an `input_image` are each refused with a 400: "Unknown parameter" |
+  | Hetzner | None | `filename` and `name` are taken without an error, and change nothing |
+  | Modal, on our own vLLM | None | Not tried. **Read** in the source of vLLM 0.35.0: it uses an image's URL and an ID for its cache |
+  | Modal's hosted endpoint | None | Not tried. The format is that of Chat Completions, which has no such field. **Read** |
+
+  Other files can have a name at two of them: `title` on a `document` at Anthropic, and `filename` in an `input_file` at OpenAI. **Read**. The prototype sends no such files. A file of type `text/plain` goes as text, without its name.
 - **The tools go in the order of their record**, and the tools, the reasoning effort, and any system message stay the same from one request to the next. A change misses the whole cache, and the models that check earlier history refuse the request or remove the reasoning.
 - **Two apps that follow the same rules produce the same bytes.** A builder in Go and one in Python made identical request bodies from the same records for Sonnet 5.6, Sol, Neon, Qwen4 35B, GLM 5.3 Flash, both Gemmas, and Inkling 2 Mini. **Measured**, 2026-12-22.
 

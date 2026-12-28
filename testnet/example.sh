@@ -21,7 +21,6 @@ cars="BMW makes cars.$(printf ' Beep beep.%.0s' {1..2500})"
 out=$(go run ./cmd/samsin -assistant Pip -person Robin << END
 Hello, Pip.
 $cars
-/file testdata/media/harbour.png
 time
 sums
 fail
@@ -30,8 +29,11 @@ draw
 cut
 /model pendulum-2b
 Are you still there?
+/file testdata/media/harbour.png
 END
 )
+# The end of it as another run of the program reads it from the records, with the name of the file that was sent.
+out+=$(printf '\n\nOpened again:\n\n' && go run ./cmd/samsin < /dev/null)
 echo "$out"
 if grep -q 'error: ' <<< "$out"; then
   echo "The conversation is not complete, since something in it failed." >&2

@@ -482,8 +482,11 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 				after := sit(t, a, pair[1], lighthouse)
 				_, records, whole := readRecords(t, a)
 				colour := strings.ToLower(lastWords(t, whole))
-				for _, request := range []string{before.requests[0], after.requests[0]} {
+				for i, request := range []string{before.requests[0], after.requests[0]} {
 					is.True(t, strings.Contains(request, sent), "the image was not sent as it is")
+					// Google is the only one with a place for the name.
+					is.Equal(t, strings.HasPrefix(pair[i], "google:"), strings.Contains(request, `"displayName":"harbour.png"`))
+					is.Equal(t, strings.HasPrefix(pair[i], "google:"), strings.Contains(request, "harbour"))
 				}
 				checkLexicons(t, records)
 
