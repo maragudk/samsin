@@ -23,7 +23,7 @@
           "by": {
             "type": "string",
             "format": "at-uri",
-            "description": "The participant this part is by: the address of an org.samsin.alpha.assistant record or of an org.samsin.alpha.persona record."
+            "description": "The participant this part is by: the address of an org.samsin.alpha.assistant record or of an org.samsin.alpha.persona record. A tool call and its result are by the assistant that made the call."
           },
           "model": {
             "type": "ref",
