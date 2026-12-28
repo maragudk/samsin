@@ -29,7 +29,7 @@ func str(s string) raw {
 func checkText(req llm.Request) error {
 	for _, m := range req.Messages {
 		for _, p := range m.Parts {
-			if p.Clear != nil && !utf8.ValidString(p.Clear.Text) || !utf8.ValidString(p.Opaque) {
+			if p.Clear != nil && (!utf8.ValidString(p.Clear.Text) || !utf8.ValidString(p.Clear.Name)) || !utf8.ValidString(p.Opaque) {
 				return fmt.Errorf("the part %v holds text that is not UTF-8, which I cannot send as it is", p.Key)
 			}
 		}

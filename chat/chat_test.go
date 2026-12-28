@@ -72,11 +72,32 @@ func fails(err error) func(llm.Request) ([]llm.Piece, error) {
 	return func(llm.Request) ([]llm.Piece, error) { return nil, err }
 }
 
+const harbourPath = "../testdata/media/harbour.png"
+
 func options(t *testing.T, a pdstest.Account, models ...llm.Model) chat.Options {
 	t.Helper()
 	account, err := space.LogIn(t.Context(), space.LogInOptions{Host: a.Host, Handle: a.Handle, Password: a.Password, Log: slog.New(slog.DiscardHandler)})
 	is.NotError(t, err)
 	return chat.Options{Account: account, Models: models, Tools: tool.All(), Assistant: "Pip", Person: "Robin"}
+}
+
+// through a proxy to the PDS, which has the handler answer each request for a blob.
+func through(t *testing.T, a pdstest.Account, opts chat.Options, blob http.HandlerFunc) chat.Options {
+	t.Helper()
+	target, err := url.Parse(a.Host)
+	is.NotError(t, err)
+	forward := httputil.NewSingleHostReverseProxy(target)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasSuffix(req.URL.Path, "getBlob") {
+			blob(w, req)
+			return
+		}
+		forward.ServeHTTP(w, req)
+	}))
+	t.Cleanup(proxy.Close)
+	a.Host = proxy.URL
+	opts.Account = options(t, a).Account
+	return opts
 }
 
 // run with the lines typed, and return what was printed.
@@ -243,6 +264,41 @@ func TestRun_conversationThatCannotBeRead(t *testing.T) {
 		contains(t, out, "2 parts  First things first.")
 	})
 
+	t.Run("does not stop the program when the PDS no longer has one of its blobs", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		opts := options(t, a, &parrot{name: "polly", answer: says("Squawk.")})
+		run(t, opts, "/file "+harbourPath)
+		opts = through(t, a, opts, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"BlobNotFound","message":"Blob not found"}`))
+		})
+		out := run(t, opts, "/list")
+		contains(t, out, "The latest conversation cannot be read")
+		contains(t, out, "2 parts  Squawk.\n")
+	})
+
+	t.Run("is not taken for one that the PDS fails to give, which stops the program and writes nothing", func(t *testing.T) {
+		for name, answer := range map[string]http.HandlerFunc{
+			"an error at the PDS":      func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) },
+			"a connection that breaks": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+		} {
+			t.Run(name, func(t *testing.T) {
+				a := pdstest.NewAccount(t)
+				opts := options(t, a, &parrot{name: "polly", answer: says("Squawk.")})
+				run(t, opts, "/file "+harbourPath)
+				before := len(a.Records(t, a.Space(t)))
+
+				failing := through(t, a, opts, answer)
+				failing.In, failing.Out = strings.NewReader("Hello?"), io.Discard
+				err := chat.Run(t.Context(), failing)
+				is.True(t, errors.Is(err, space.ErrUnavailable), fmt.Sprint(err))
+				is.Equal(t, before, len(a.Records(t, a.Space(t))))
+				contains(t, run(t, opts), `Robin: ["harbour.png", a file of type image/png`)
+			})
+		}
+	})
+
 	t.Run("leaves the person where they were when they open it", func(t *testing.T) {
 		a := pdstest.NewAccount(t)
 		polly, molly := &parrot{name: "polly", answer: says("Squawk.")}, &parrot{name: "molly", answer: says("Tweet.")}
@@ -375,7 +431,6 @@ func TestRun_turns(t *testing.T) {
 }
 
 func TestRun_commands(t *testing.T) {
-	const harbourPath = "../testdata/media/harbour.png"
 
 	t.Run("a file is refused, and not stored, when the model cannot take it", func(t *testing.T) {
 		a := pdstest.NewAccount(t)
@@ -545,6 +600,21 @@ func TestRun_commands(t *testing.T) {
 		files, err := os.ReadDir(dir)
 		is.NotError(t, err)
 		is.Equal(t, 2, len(files))
+	})
+
+	t.Run("with a path, what is saved is a file from the assistant, and no text that was one", func(t *testing.T) {
+		a := pdstest.NewAccount(t)
+		opts := options(t, a, &parrot{name: "polly", answer: func(llm.Request) ([]llm.Piece, error) {
+			return []llm.Piece{{Kind: llm.Message, Clear: &llm.Content{File: &llm.File{MIMEType: "image/png", Data: []byte("a drawing")}}}}, nil
+		}})
+		run(t, opts, "Draw.")
+		writeAfter(t, a, func(part map[string]any) {
+			part["clearContent"] = map[string]any{"$type": "org.samsin.alpha.defs#blob", "blob": a.Upload(t, []byte("Boats: 3"), "text/plain"), "mimeType": "text/plain", "name": "notes.txt"}
+		})
+		t.Chdir(t.TempDir())
+		out := run(t, opts, "/save drawing.png", "/save")
+		contains(t, out, "Saved 9 bytes of image/png to drawing.png")
+		contains(t, out, "Saved 8 bytes of text/plain to notes.txt")
 	})
 
 	t.Run("a name in a record that another app wrote does not lead out of the current folder", func(t *testing.T) {

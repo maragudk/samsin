@@ -36,9 +36,8 @@
 //     call's arguments. Every other blob is a file, and goes with its bytes as stored and its type, in lower case and
 //     without parameters, in the place of its part. If its record gives it a name, that goes with it as it stands,
 //     where the provider has a field for the name of such a file, and otherwise not at all. It is never put into a
-//     text. Only Google has a field for that of an image, the one kind of file that any model is sent. If the model
-//     cannot take the type, the conversation cannot go on with that model. That does not go for an image within a
-//     thought, which is sent to no other provider. A file that a tool returned goes to no model yet.
+//     text. If the model cannot take the type, the conversation cannot go on with that model. That does not go for an
+//     image within a thought, which is sent to no other provider. A file that a tool returned goes to no model yet.
 //  10. A failed result is sent as failed where the provider has a way to say so. Its text says what went wrong either
 //     way.
 //  11. A model that does not take reasoning as plain text is not sent such thoughts. Anthropic, OpenAI, and Google do not,

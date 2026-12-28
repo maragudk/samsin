@@ -113,8 +113,8 @@ type content struct {
 	// MIMEType of the blob, which the Lexicon requires beside one. The type inside the blob is up to the PDS, and does
 	// not count.
 	MIMEType string `json:"mimeType,omitzero"`
-	// Name of the file that the blob came from, if any.
-	Name string `json:"name,omitzero"`
+	// Name of the file that the blob came from, a string, or nil. In a text it can be anything, since a text has none.
+	Name any `json:"name,omitzero"`
 }
 
 type blob struct {
@@ -224,7 +224,7 @@ func (s *Space) list(ctx context.Context, collection string) ([]Record, error) {
 	for {
 		res, err := agnostic.SpaceListRecords(ctx, s.account.client, collection, cursor, false, 100, s.account.DID, s.Address)
 		if err != nil {
-			return nil, fmt.Errorf("error listing the records in %v: %w", collection, err)
+			return nil, fmt.Errorf("error listing the records in %v: %w: %w", collection, ErrUnavailable, err)
 		}
 		for _, r := range res.Records {
 			if r.Value == nil {

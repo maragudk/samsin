@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bluesky-social/indigo/api/agnostic"
 
@@ -53,7 +54,8 @@ func (s *Space) StartConversation(ctx context.Context, title string) (*Conversat
 	return &Conversation{Key: r.key, Title: title, space: s, uri: r.URI}, nil
 }
 
-// OpenConversation with the key, and read its parts.
+// OpenConversation with the key, and read its parts. The error is [ErrUnavailable] if the PDS did not give all of it.
+// Any other error comes back each time.
 func (s *Space) OpenConversation(ctx context.Context, key string) (*Conversation, error) {
 	meta, err := s.readConversationRecord(ctx, key)
 	if err != nil {
@@ -88,7 +90,7 @@ func (s *Space) readConversationRecord(ctx context.Context, key string) (Record,
 		return Record{}, fmt.Errorf("there is no conversation %v", key)
 	}
 	if err != nil {
-		return Record{}, fmt.Errorf("error reading the conversation %v: %w", key, err)
+		return Record{}, fmt.Errorf("error reading the conversation %v: %w: %w", key, ErrUnavailable, err)
 	}
 	return Record{URI: res.Uri, CID: res.Cid, Value: []byte(*res.Value)}, nil
 }
@@ -346,11 +348,16 @@ func (s *Space) content(ctx context.Context, c llm.Content, kind llm.Kind) (*con
 	switch {
 	case c.File != nil:
 		stored, err = s.blobContent(ctx, c.File.Data, c.File.MIMEType)
-		stored.Name = c.Name
 	case kind == llm.ToolCall:
 		stored, err = s.textContent(ctx, c.Text, "application/json", false)
+	case c.Name != "" && utf8.ValidString(c.Text):
+		// It was a file, and only a blob can have the name.
+		stored, err = s.blobContent(ctx, []byte(c.Text), "text/plain")
 	default:
 		stored, err = s.textContent(ctx, c.Text, "text/plain", kind == llm.Message)
+	}
+	if stored.Blob != nil && c.Name != "" {
+		stored.Name = c.Name
 	}
 	return &stored, err
 }

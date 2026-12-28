@@ -13,6 +13,11 @@
 //     {"phase":"final_answer"}, and with "refusal":true if the text came as a refusal.
 //   - Google: the thoughtSignature, on the part it came with: a thought, a text, an image, or a tool call.
 //   - Hetzner and Modal: nothing, since their models think in plain text.
+//
+// # Who is sent the name of a file
+//
+// Google, with an image, as its displayName. The others have no field for the name of an image, and images are the only
+// files that are sent.
 package provider
 
 import (

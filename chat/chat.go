@@ -333,8 +333,8 @@ func (t *terminal) openSpace(ctx context.Context) error {
 	return nil
 }
 
-// openLatest conversation, or start the first. If the latest cannot be read, the person is told why, and a new one is
-// started, since from there they can reach the others.
+// openLatest conversation, or start the first. If something in the latest cannot be read, the person is told what, and a
+// new one is started, since from there they can reach the others.
 func (t *terminal) openLatest(ctx context.Context) error {
 	conversations, err := t.space.Conversations(ctx)
 	if err != nil {
@@ -342,8 +342,9 @@ func (t *terminal) openLatest(ctx context.Context) error {
 	}
 	if len(conversations) > 0 {
 		err := t.open(ctx, conversations[0].Key)
-		if err == nil {
-			return nil
+		// Another time it can be read, and would then no longer be the latest.
+		if err == nil || errors.Is(err, space.ErrUnavailable) {
+			return err
 		}
 		t.printf("error: %v\n", err)
 		t.printf("(The latest conversation cannot be read, so this is a new one. /list shows the others, and /open goes on with one of them.)\n")
@@ -446,7 +447,7 @@ func (t *terminal) findModel(ctx context.Context, provider, name string) (llm.Mo
 	return m, nil
 }
 
-// save the last file from the assistant at the path in args. If there is none, save the last file in the conversation,
+// save the last file from the assistant at the path in args. If args has no path, save the last file in the conversation,
 // whoever it is from, in the current folder and under the name that its record gives it.
 func (t *terminal) save(args string) error {
 	path, rest := splitPath(args)
@@ -458,8 +459,9 @@ func (t *terminal) save(args string) error {
 		return err
 	}
 	for _, p := range slices.Backward(t.conversation.Parts()) {
-		// A text with a name was a file too.
-		if p.Clear == nil || p.Clear.File == nil && p.Clear.Name == "" || args != "" && p.ByPerson {
+		// A text with a name was a file too, but none that a path is meant for.
+		isFile := p.Clear != nil && (p.Clear.File != nil || p.Clear.Name != "" && args == "")
+		if !isFile || args != "" && p.ByPerson {
 			continue
 		}
 		if args == "" {
@@ -520,6 +522,7 @@ func (t *terminal) readLine() (string, error) {
 // bareName of the file at the path, without the folders before it, by the separators of any platform. It is empty if what
 // is left is not a name that a record can hold. It is not made shorter, since that would be the name of another file.
 func bareName(path string) string {
+	path = path[len(filepath.VolumeName(path)):] // On Windows, "C:harbour.png" is a path too.
 	name := path[strings.LastIndexAny(path, `/\`)+1:]
 	const maxNameBytes = 255 // By the Lexicon.
 	if len(name) > maxNameBytes || !utf8.ValidString(name) {
@@ -529,11 +532,13 @@ func bareName(path string) string {
 }
 
 // isSafeName reports whether a name from a record can be that of a new file in the current folder. Any app may have
-// written it, so it can hold a path, hide the file, which a shell may then run at its start, or show as another name than
-// it is.
+// written it, so it can hold a path, hide the file, which a shell may then run at its start, or have characters that
+// cannot be seen.
 func isSafeName(name string) bool {
 	isHarmful := func(r rune) bool {
-		return r == '/' || r == '\\' || unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+		// Some scripts and emojis cannot be written without the two that join characters or keep them apart.
+		isJoiner := r == '\u200c' || r == '\u200d'
+		return r == '/' || r == '\\' || !unicode.IsGraphic(r) && !isJoiner
 	}
 	return filepath.IsLocal(name) && !strings.HasPrefix(name, ".") && !strings.ContainsFunc(name, isHarmful)
 }

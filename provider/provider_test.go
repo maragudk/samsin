@@ -369,6 +369,9 @@ func TestModel_Answer(t *testing.T) {
 			_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{p}, nil))
 			is.True(t, err != nil)
 		}
+		m = open(t, w, "google:kettle")
+		_, err := m.Answer(t.Context(), llm.NewRequest(m.Info(), []llm.Part{{Kind: llm.Message, ByPerson: true, Clear: named("a\xffb.png", file("image/png", "pot"))}}, nil))
+		is.True(t, err != nil)
 		is.Equal(t, 0, len(w.bodies))
 	})
 

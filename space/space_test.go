@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -562,6 +563,17 @@ func TestConversation_AppendByPerson(t *testing.T) {
 			is.Equal(t, "tock", c.Parts()[1].Clear.Text)
 		}
 
+		// What was read can be written into another conversation, and is the same there.
+		other, err := s.StartConversation(t.Context(), "")
+		is.NotError(t, err)
+		for _, p := range reopened.Parts() {
+			copies, err := other.AppendByPerson(t.Context(), accept, *p.Clear)
+			is.NotError(t, err)
+			is.True(t, reflect.DeepEqual(p.Clear, copies[0].Clear), p.Clear.Name)
+		}
+		_, err = other.AppendByPerson(t.Context(), accept, llm.Content{Name: "notes.txt", Text: "\xe6"})
+		is.True(t, errors.Is(err, space.ErrUnstorable), fmt.Sprint(err))
+
 		records, err := c.Records(t.Context())
 		is.NotError(t, err)
 		for i, want := range []any{"My cl\u00f6ck.png", "notes.txt", nil, nil} {
@@ -614,6 +626,28 @@ func TestConversation_AppendResult(t *testing.T) {
 		_, err = c.AppendResult(t.Context(), parts[0].Key, "\xe6", false)
 		is.True(t, errors.Is(err, space.ErrUnstorable))
 	})
+}
+
+// A text has no name by the Lexicon, so what another app puts there under that word is its own business.
+func TestTextWithANameOfAnotherKind(t *testing.T) {
+	a, s, c := newConversation(t)
+	_, err := c.AppendAnswer(t.Context(), anvil, nil, []llm.Piece{{Kind: llm.Message, Clear: text("Clang.")}})
+	is.NotError(t, err)
+	before, value := lastPart(t, c)
+	value["parent"] = map[string]any{"uri": before.URI, "cid": before.CID}
+	value["clearContent"] = map[string]any{"$type": "org.samsin.alpha.defs#text", "text": "Clong.", "name": 42}
+	writeRaw(t, a, "org.samsin.alpha.conversation.part", value)
+	reopened, err := s.OpenConversation(t.Context(), c.Key)
+	is.NotError(t, err)
+	is.True(t, reflect.DeepEqual(text("Clong."), reopened.Parts()[1].Clear))
+	conversations, err := s.Conversations(t.Context())
+	is.NotError(t, err)
+	is.Equal(t, "Clang.", conversations[0].Start)
+
+	value["clearContent"] = map[string]any{"$type": "org.samsin.alpha.defs#blob", "blob": a.Upload(t, []byte("Clong."), "text/plain"), "mimeType": "text/plain", "name": 42}
+	writeRaw(t, a, "org.samsin.alpha.conversation.part", value)
+	_, err = s.OpenConversation(t.Context(), c.Key)
+	is.True(t, err != nil && strings.Contains(err.Error(), "the name of the blob is not a text"), fmt.Sprint(err))
 }
 
 // The connection to the PDS can break after a write was sent, and then the program is not told what became of it.

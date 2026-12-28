@@ -486,7 +486,7 @@ func TestLiveAnotherModelSeesTheImage(t *testing.T) {
 					is.True(t, strings.Contains(request, sent), "the image was not sent as it is")
 					// Google is the only one with a place for the name.
 					is.Equal(t, strings.HasPrefix(pair[i], "google:"), strings.Contains(request, `"displayName":"harbour.png"`))
-					is.Equal(t, strings.HasPrefix(pair[i], "google:"), strings.Contains(request, "harbour"))
+					is.Equal(t, strings.HasPrefix(pair[i], "google:"), strings.Contains(request, "harbour.png"))
 				}
 				checkLexicons(t, records)
 

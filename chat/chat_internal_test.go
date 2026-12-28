@@ -29,13 +29,13 @@ func TestBareName(t *testing.T) {
 }
 
 func TestIsSafeName(t *testing.T) {
-	for _, name := range []string{"harbour.png", "harbour", "My harbour (2).png", "Harbour at 3.15\u202fPM.png", "b\u00e5d \u2693\ufe0f.png", "a..b", "~", "-", " "} {
+	for _, name := range []string{"harbour.png", "harbour", "My harbour (2).png", "Harbour at 3.15\u202fPM.png", "b\u00e5d \u2693\ufe0f.png", "a..b", "~", "-", " ", "\U0001f469\u200d\U0001f680.png", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.txt"} {
 		is.True(t, isSafeName(name), name)
 	}
 	for _, name := range []string{
 		"", ".", "..", "...", ".zshenv", "/harbour.png", "../harbour.png", "photos/harbour.png", "photos/..", "harbour.png/",
 		`\harbour.png`, `..\harbour.png`, `C:\harbour.png`, "harbour\n.png", "harbour\x00.png", "\x1b[2J", "\u009b2J", "harbour\x7f",
-		"gnp.\u202eharbour", "gnp.\u2067harbour",
+		"gnp.\u202eharbour", "gnp.\u2067harbour", "harbour.png\u200b", "\ufeffharbour.png", "har\u00adbour.png", "harbour.png\u2028",
 	} {
 		is.True(t, !isSafeName(name), name)
 	}

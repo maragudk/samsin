@@ -25,6 +25,9 @@ import (
 // ErrUnstorable means that the PDS cannot hold a content, however often it is tried.
 var ErrUnstorable = errors.New("it cannot be stored")
 
+// ErrUnavailable means that the PDS did not give what was asked for, and may do so another time.
+var ErrUnavailable = errors.New("the PDS did not give it")
+
 // textContent holds the text in the record, or in a blob of the MIME type if it is too long for that. If mustBeUTF8 is
 // set, it is an error if it is not, since it would then be read back as a file.
 func (s *Space) textContent(ctx context.Context, text, mimeType string, mustBeUTF8 bool) (content, error) {
@@ -155,8 +158,12 @@ func (s *Space) blobData(ctx context.Context, link string) ([]byte, error) {
 		return data, nil
 	}
 	data, err := comatproto.SpaceGetBlob(ctx, s.account.client, link, s.account.DID, s.Address)
-	if err != nil {
+	// The PDS refuses the request if it does not have the blob, or the link is none.
+	if apiErr, ok := errors.AsType[*atclient.APIError](err); ok && apiErr.StatusCode == http.StatusBadRequest {
 		return nil, fmt.Errorf("error fetching the blob %v: %w", link, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("error fetching the blob %v: %w: %w", link, ErrUnavailable, err)
 	}
 	if hash, err := blobCID(data); err != nil {
 		return nil, err
@@ -191,6 +198,10 @@ func (s *Space) readContent(ctx context.Context, value jsontext.Value, isText bo
 	case c.Type == textType && c.Text != nil:
 		return &llm.Content{Text: *c.Text}, nil
 	case c.Type == blobType && c.Blob != nil && c.MIMEType != "":
+		name, ok := c.Name.(string)
+		if c.Name != nil && !ok {
+			return nil, errors.New("error reading content: the name of the blob is not a text")
+		}
 		data, err := s.blobData(ctx, c.Blob.Ref.Link)
 		if err != nil {
 			return nil, err
@@ -200,9 +211,9 @@ func (s *Space) readContent(ctx context.Context, value jsontext.Value, isText bo
 		case isText:
 			return &llm.Content{Text: string(data)}, nil
 		case mimeType == "text/plain" && utf8.Valid(data):
-			return &llm.Content{Text: string(data), Name: c.Name}, nil
+			return &llm.Content{Text: string(data), Name: name}, nil
 		}
-		return &llm.Content{File: &llm.File{MIMEType: mimeType, Data: data}, Name: c.Name}, nil
+		return &llm.Content{File: &llm.File{MIMEType: mimeType, Data: data}, Name: name}, nil
 	case c.Type == textType || c.Type == blobType:
 		return nil, fmt.Errorf("error reading content: a field that the Lexicon requires of %q is missing or empty", c.Type)
 	}
