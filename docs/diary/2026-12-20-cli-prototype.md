@@ -2019,3 +2019,45 @@ The review was by Claude (fable), OpenAI (gpt-6.3-astra), and Gemini. OpenAI fou
 ### Future work
 
 `/examples/org.samsin.alpha.conversation.part/10-message.json` now has the same fields as `08-message.json`, so it is there for the story only. The made-up opaque data in `03-thought.json` holds, in base64, the words "bytes only the provider can read". I left it, since a change to it changes the hash in every part after it.
+
+## Step 31: The feature is closed
+
+**Author:** main
+
+### Prompt Context
+
+**Verbatim prompt:** "yes" to "Shall I run that last small round and then close the feature?", and on the servers at Modal: "Leave them, might come in handy".
+**Interpretation:** The Goal is met and all seven checks have passed, so after the last round of small fixes the feature ends: what is still open is written down, and the worktree, the branch, and the builders' tabs go. The apps at Modal stay deployed.
+**Inferred intent:** To end the prototype cleanly and take the two parked designs, providers' built-in tools and slow tools, as tasks of their own.
+
+### What I did
+
+After the trial (Step 26) Markus and I went through what the prototype had raised, one question at a time, from 2026-12-25 to 2026-12-29. He drew a line for `/docs/spec.md`: it holds what the data is and guarantees, and how to build a request for a model is guidance outside it. Out of the spec went the order of tool results (added and removed the same day), "all the reasoning or none" with the sentences on plain-text thoughts, and "A blob is sent as it is stored"; the entry on a maker's system message was cut to what is true of the data. Into it went: an answer that the provider refused to finish is not stored; a record says what a blob is; a blob can carry the bare name of its file; and opaque data is "meant only for" its provider. In `/lexicons/org/samsin/alpha/defs.json` the blob form got a required `mimeType` and an optional `name`; in `/lexicons/org/samsin/alpha/conversation/part.json` two descriptions changed. He decided against a field that groups the parts of one answer, against adding `hetzner` and `modal` to the known providers, and to keep a part's `tools` link optional for good. Per-model notes for implementers went into `/docs/models/`. Builders did the code for each (Steps 27 to 30), and I ran `make test`, `make test-testnet`, and, where requests changed, `make test-live` myself before each merge. At the end I added the open points to `/docs/TODO.md` and removed the worktree and the branch.
+
+### Why
+
+A feature that is met and merged should not linger as a worktree with a key file in it, and the open designs are large enough to deserve their own goal and verification.
+
+### What worked
+
+Taking one question per message, with the exact wording in a quote block, kept each change to the spec and the Lexicons Markus's own. Running the real-model tests myself before each merge found two things the builders' own runs had not: Ministral 3 running past the client's wait, and Muse Glimmer 1.0 missing a result that was in its request.
+
+### What didn't work
+
+Three of my proposals for the spec were request rules and not statements about the data, and Markus turned them down or had them taken out again: the order of results ("Then a very slow tool call can block a fast one just because it came first", and later "That's per-model implementation details"), a default for a text beside a call, and the longer wording on a maker's system message. I also proposed a marker and a third content form for long text before he found the simpler answer: "Maybe we should just store our own mime type with the blob in the record?"
+
+### What I learned
+
+Whether a sentence belongs in the spec is settled by asking if it is true of the records whatever model reads them. A rule that exists because of how some models read a request belongs in `/docs/models/`, with its measurement and its date. Markus prefers a general mechanism over a special case, and a required field over an optional one with a fallback, when reading the data rightly depends on it.
+
+### What was tricky
+
+Builders shared my worktree, so my own commits to the spec and the Lexicons sat under theirs, and I pushed only after verifying their work. A change to a Lexicon made the tests fail on purpose until a builder had added examples and cases, so those commits stayed local in between.
+
+### What warrants review
+
+The servers at Modal stay deployed at zero containers: `samsin-gemma4`, `samsin-gemma4-26b`, `samsin-inkling2-mini`, `samsin-glimmer1`, `samsin-glimmer15`, and the hosted endpoint `samsin-deepseek-flash-1214`; `make test-live` needs them and the keys in `/.env`. The way the prototype learns a blob's stored type, from the text of the PDS's refusal, depends on the reference PDS's wording.
+
+### Future work
+
+Providers' built-in tools and slow tools, each as a task of its own with a goal and a way to verify it. Deleting a conversation and reading an earlier branch, with whichever task next touches the program. Whether to raise the PDS's guess at a blob's type upstream is Markus's to decide; the draft is in `/docs/research/pds-blob-mime-type-2026-12-25.md`.
