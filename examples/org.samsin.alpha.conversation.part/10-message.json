@@ -31,8 +31,7 @@
       "mimeType": "application/octet-stream",
       "size": 2904
     },
-    "mimeType": "application/octet-stream",
-    "name": "sealed.bin"
+    "mimeType": "application/octet-stream"
   },
   "createdAt": "2026-12-21T09:34:09.000Z"
 }

@@ -461,10 +461,14 @@ func TestLexicons(t *testing.T) {
 	// A record type whose fields are all plain has one example with every field. One with a union field cannot show
 	// every choice in one record. So the examples of a record type together show every field, every choice in each
 	// union, and every field of each choice and of each object in a list. They also show every optional field left out.
+	// What the schema allows and nobody has a use for is not shown, and is listed here.
 	t.Run("every record Lexicon has an example with only the required fields, and examples with every field", func(t *testing.T) {
 		// minimalExtra fields in the minimal example, which a samsin rule requires and the schema cannot: a part has
 		// clear content, opaque content, or both.
 		minimalExtra := map[string][]string{partNSID: {"clearContent"}}
+		// withoutUse are the paths that no example shows. Opaque data comes from a provider and not from a file, so its
+		// blob has no name of one. The schema allows it, since every blob beside a record has the same form.
+		withoutUse := map[string][]string{partNSID: {"opaqueContent as " + defsNSID + "#blob.name"}}
 
 		catalog := newCatalog(t, "org")
 		for _, f := range files {
@@ -501,6 +505,12 @@ func TestLexicons(t *testing.T) {
 				showPaths(t, catalog, f.id, "", record, example, shown)
 			}
 			is.True(t, len(shown) >= len(record.Properties), f.id+": the fields were not walked")
+			for _, path := range withoutUse[f.id] {
+				isShown, ok := shown[path]
+				is.True(t, ok, fmt.Sprintf("%v has no %v", f.id, path))
+				is.True(t, !isShown, fmt.Sprintf("an example under %v has %v, which nobody has a use for", filepath.Join(examplesDir, f.id), path))
+				delete(shown, path)
+			}
 			for _, path := range slices.Sorted(maps.Keys(shown)) {
 				is.True(t, shown[path], fmt.Sprintf("add an example under %v with %v", filepath.Join(examplesDir, f.id), path))
 			}
