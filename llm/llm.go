@@ -156,7 +156,7 @@ type Piece struct {
 	// Tool is the name of the tool in a [ToolCall].
 	Tool string
 	// Clear content is what the message says, the text of the thought, or the arguments of the tool call as JSON. It is nil
-	// if the provider sent none, as for a thought that only the provider can read.
+	// if the provider sent none, as for a thought that came only as opaque data.
 	Clear *Content
 	// Opaque data exactly as received, or empty if the provider sent none.
 	Opaque string
@@ -218,7 +218,7 @@ type Request struct {
 func NewRequest(model Info, parts []Part, tools []Tool) Request {
 	req := Request{Tools: tools}
 	withholdOpaque := slices.ContainsFunc(parts, func(p Part) bool {
-		return !p.Kind.Known() && p.Opaque != "" && canReadOpaque(model, p)
+		return !p.Kind.Known() && p.Opaque != "" && mayGetOpaque(model, p)
 	})
 	for _, p := range parts {
 		if !p.Kind.Known() {
@@ -227,7 +227,7 @@ func NewRequest(model Info, parts []Part, tools []Tool) Request {
 		if p.Kind == Thought && givesSummaries(p.Model.Provider) && p.Model.Provider != model.Provider {
 			continue
 		}
-		if p.Opaque != "" && (withholdOpaque || !canReadOpaque(model, p)) {
+		if p.Opaque != "" && (withholdOpaque || !mayGetOpaque(model, p)) {
 			if p.Kind == Thought || p.Kind == Message && p.Clear == nil {
 				continue
 			}
@@ -264,8 +264,8 @@ func NewRequest(model Info, parts []Part, tools []Tool) Request {
 	return req
 }
 
-// canReadOpaque reports whether the part's opaque data may be sent to the model.
-func canReadOpaque(model Info, p Part) bool {
+// mayGetOpaque reports whether the part's opaque data may be sent to the model.
+func mayGetOpaque(model Info, p Part) bool {
 	return model.Provider == p.Model.Provider
 }
 

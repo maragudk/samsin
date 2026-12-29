@@ -609,7 +609,7 @@ func (t *terminal) show(p llm.Part) {
 	var text string
 	switch {
 	case p.Clear == nil:
-		text = fmt.Sprintf("[%v bytes that only %v can read]", len(p.Opaque), p.Model.Provider)
+		text = fmt.Sprintf("[%v bytes meant only for %v]", len(p.Opaque), p.Model.Provider)
 	case p.Clear.File != nil:
 		text = fmt.Sprintf("a file of type %v, %v bytes]", p.Clear.File.MIMEType, len(p.Clear.File.Data))
 		if p.Clear.Name != "" {

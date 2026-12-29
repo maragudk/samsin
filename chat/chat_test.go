@@ -685,6 +685,14 @@ func TestRun_commands(t *testing.T) {
 		contains(t, out, `"text": "\u009b2J"`)
 	})
 
+	t.Run("opaque data without clear content is shown as its size and the provider it is meant for", func(t *testing.T) {
+		p := &parrot{name: "polly", answer: func(llm.Request) ([]llm.Piece, error) {
+			return []llm.Piece{{Kind: llm.Thought, Opaque: "Feathers"}, message("Squawk.")}, nil
+		}}
+		out := run(t, options(t, pdstest.NewAccount(t), p), "Hello.")
+		contains(t, out, "  thought: [8 bytes meant only for local]\nPip: Squawk.\n")
+	})
+
 	t.Run("a part of an unknown kind is only mentioned", func(t *testing.T) {
 		a := pdstest.NewAccount(t)
 		opts := options(t, a, &parrot{name: "polly", answer: says("Squawk.")})
