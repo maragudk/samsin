@@ -662,13 +662,15 @@ func TestRun_commands(t *testing.T) {
 	t.Run("a name that a record cannot hold is left out, and the person is told", func(t *testing.T) {
 		harbour, err := os.ReadFile(harbourPath)
 		is.NotError(t, err)
-		// All of it is the path of a folder on another platform.
-		path := filepath.Join(t.TempDir(), `harbour\`)
-		is.NotError(t, os.WriteFile(path, harbour, 0o600))
-		a := pdstest.NewAccount(t)
-		out := run(t, options(t, a, &parrot{name: "polly", answer: says("Squawk.")}), `/file "`+path+`"`)
-		contains(t, out, "(The name of the file is not stored, since a record cannot hold it.)")
-		is.Equal(t, "", parts(t, a)[0].Clear.Name)
+		// Each is the path of a folder on another platform.
+		for _, name := range []string{`harbour\`, `harbour\..`} {
+			path := filepath.Join(t.TempDir(), name)
+			is.NotError(t, os.WriteFile(path, harbour, 0o600))
+			a := pdstest.NewAccount(t)
+			out := run(t, options(t, a, &parrot{name: "polly", answer: says("Squawk.")}), `/file "`+path+`"`)
+			contains(t, out, "(The name of the file is not stored, since a record cannot hold it.)")
+			is.Equal(t, "", parts(t, a)[0].Clear.Name)
+		}
 	})
 
 	t.Run("what could control the terminal is not printed", func(t *testing.T) {

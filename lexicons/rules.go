@@ -17,8 +17,9 @@ import (
 // or a persona; that conversation, model, tools, parent, and a tool result's call each name a record of the type their
 // descriptions give; that a part by a persona names no tool set; and that a tool call and a tool result name one.
 //
-// For a part and a tool set, the rule is also that the name beside a blob has no path, which is a slash or a backslash
-// anywhere in it, whatever the platform. Other names that a file system can take for more than a file, such as "..", pass.
+// For a part and a tool set, the rule is also that the name beside a blob is that of a file, without a path: it has no
+// slash or backslash anywhere in it, whatever the platform, and is not "." or "..", which name folders. A name that passes
+// can still be one that a file system or a shell treats in a way of its own, such as "~" or ".profile".
 //
 // Rules that take more than the part itself are not checked, such as that a tool result names the same model and the
 // same tool set as its call.
@@ -94,8 +95,8 @@ func checkPart(record []byte) ([]error, error) {
 		}
 		errs = append(errs, names("call", call.URI, partNSID))
 	}
-	errs = append(errs, namesNoPath("clearContent", p.ClearContent))
-	errs = append(errs, namesNoPath("opaqueContent", p.OpaqueContent))
+	errs = append(errs, namesFile("clearContent", p.ClearContent))
+	errs = append(errs, namesFile("opaqueContent", p.OpaqueContent))
 	return errs, nil
 }
 
@@ -111,14 +112,14 @@ func checkTools(record []byte) ([]error, error) {
 	}
 	var errs []error
 	for i, tool := range set.Tools {
-		errs = append(errs, namesNoPath(fmt.Sprintf("tools[%v].schema", i), tool.Schema))
+		errs = append(errs, namesFile(fmt.Sprintf("tools[%v].schema", i), tool.Schema))
 	}
 	return errs, nil
 }
 
-// namesNoPath checks that the name of the file that the content in the field came from is without a path, if it is a blob
-// and has one. A form that the schema does not know may have anything for a name, so that is not read.
-func namesNoPath(field string, content jsontext.Value) error {
+// namesFile checks that the name beside the blob in the field is the bare name of a file, if there is a blob and it has
+// one. A form that the schema does not know may have anything for a name, so that is not read.
+func namesFile(field string, content jsontext.Value) error {
 	if isAbsent(content) {
 		return nil
 	}
@@ -138,6 +139,9 @@ func namesNoPath(field string, content jsontext.Value) error {
 	}
 	if strings.ContainsAny(name, `/\`) {
 		return fmt.Errorf("%v names the file %q, and the name of a file has no path", field, name)
+	}
+	if name == "." || name == ".." {
+		return fmt.Errorf("%v names the file %q, which is the name of a folder", field, name)
 	}
 	return nil
 }

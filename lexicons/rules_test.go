@@ -98,7 +98,8 @@ func ruleCases(t *testing.T) []ruleCase {
 	// The schema sees to it that there is a type beside a blob, and no rule says which.
 	accept("a blob with another MIME type beside it", with(message, "clearContent", with(blobForm("image/bmp"), "mimeType", "text/plain")))
 
-	// The name beside a blob is the bare name of a file, without a path, by the separators of any platform.
+	// The name beside a blob is the bare name of a file, without a path, by the separators of any platform. "." and ".."
+	// name folders.
 	toolSet := readExample(t, toolsNSID, "allotment.json")
 	tool := toolSet["tools"].([]any)[0].(map[string]any)
 	for _, place := range []struct {
@@ -111,10 +112,10 @@ func ruleCases(t *testing.T) []ruleCase {
 			return with(toolSet, "tools", []any{tool, with(tool, "schema", form)})
 		}},
 	} {
-		for _, name := range []string{"harbour.png", "My harbour (2).png", "harbour", ".harbour", "a:b", "~", "..", "\u2215"} {
+		for _, name := range []string{"harbour.png", "My harbour (2).png", "harbour", ".harbour", "a:b", "~", "...", "..harbour", "harbour..", "\u2215"} {
 			accept(fmt.Sprintf("a blob named %q in %v", name, place.name), place.in(with(blobForm("image/png"), "name", name)))
 		}
-		for _, name := range []string{"photos/harbour.png", "/harbour.png", "harbour.png/", "../harbour.png", "/", `photos\harbour.png`, `C:\harbour.png`, `\`} {
+		for _, name := range []string{"photos/harbour.png", "/harbour.png", "harbour.png/", "../harbour.png", "/", `photos\harbour.png`, `C:\harbour.png`, `\`, ".", ".."} {
 			reject(fmt.Sprintf("a blob named %q in %v", name, place.name), place.in(with(blobForm("image/png"), "name", name)))
 		}
 		for _, name := range []any{"photos/harbour.png", 42} {

@@ -525,7 +525,7 @@ func bareName(path string) string {
 	path = path[len(filepath.VolumeName(path)):] // On Windows, "C:harbour.png" is a path too.
 	name := path[strings.LastIndexAny(path, `/\`)+1:]
 	const maxNameBytes = 255 // By the Lexicon.
-	if len(name) > maxNameBytes || !utf8.ValidString(name) {
+	if name == "." || name == ".." || len(name) > maxNameBytes || !utf8.ValidString(name) {
 		return ""
 	}
 	return name
