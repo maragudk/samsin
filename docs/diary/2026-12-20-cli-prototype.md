@@ -1969,3 +1969,53 @@ A conversation that cannot be read and has a record key later than any that a cl
 ### Future work
 
 Whether `/save` with a path should also take the last file whoever sent it. Now a person's own file with a name that is not safe, or without one, cannot be saved.
+
+## Step 30: Three leftovers: opaque data in the terminal, `.` and `..`, and an odd example
+
+**Author:** builder
+
+### Prompt Context
+
+**Verbatim prompt:** "Do not rename the Rex session. You are a builder for the lead maragubot. Read your brief at /private/tmp/claude-502/s/571610289843/scratchpad/handoff-leftovers/brief.md and carry it out. Write your report where the brief says, with STATUS on its first line."
+**Interpretation:** Three small things before the prototype is closed. Say in the terminal and the comments that opaque data is meant only for its provider, have `lexicons.CheckRules` refuse the names `.` and `..`, and take the name of a file off the opaque data in an example.
+**Inferred intent:** The code, the examples, and the rules should say what the spec says, and nothing that is not true or that nobody does.
+
+### What I did
+
+The terminal shows a part without clear content as `[8 bytes meant only for local]`, in `/chat/chat.go`. In `/llm/llm.go` a comment had the old phrase, and the function `canReadOpaque` is now `mayGetOpaque`. I found no other place in the prototype's packages.
+
+`CheckRules` in `/lexicons/rules.go` refuses `.` and `..` as the name beside a blob in clear content, in opaque content, and in a tool's schema. `bareName` in `/chat/chat.go` gives no name for them, so `/file` stores such a file without one and says so. The note in `/docs/TODO.md` on what validation does not catch follows.
+
+`/examples/org.samsin.alpha.conversation.part/10-message.json` has no `name` on its opaque content. The Lexicon tests then asked for one thing only: `opaqueContent as org.samsin.alpha.defs#blob.name`. That path is now listed in the test as one that no example shows, with the reason. The test fails if an example shows it after all, or if the Lexicon no longer has it. The name on a tool's schema, `bed-plan.schema.json`, stays, since a schema can come from a file.
+
+### Why
+
+OpenAI's phase is stored as plain JSON, so anyone with access can read it. `.` and `..` have no slash in them, but they name folders, and the spec says that the name is that of a file.
+
+### What worked
+
+Red before green for the terminal, the rule, and `bareName`. With `..` alone refused, the three tests for `.` fail, and the other way around. With any one of the three places unchecked, the two tests for that place fail. With every name that begins with a dot refused, the tests that accept `.harbour`, `...`, and `..harbour` fail. With the name back on the example, the example test fails.
+
+`make test` passes with 1,186 tests and subtests, `make test-testnet` with 1,357, and `make testnet-smoke` with 41 checks, none failed or skipped. No live test reads the text that changed, so I did not run `make test-live`.
+
+### What didn't work
+
+My first commits had the change to `bareName` in the one about opaque data, which a reviewer saw. I made the three commits again, before anything was pushed.
+
+### What I learned
+
+On a Mac, a file can be named `harbour\..`. What follows its last backslash is `..`, so without the change to `bareName`, `/file` with that file fails with `clearContent names the file "..", which is the name of a folder`. A reviewer took that change for one that nothing can reach. There is now a test in `/chat/chat_test.go` that sends such a file.
+
+### What was tricky
+
+Not much. The schema still allows a name on opaque data, and `CheckRules` accepts it, so the tests of the limits and of the rules still cover it there. Only the examples leave it out.
+
+### What warrants review
+
+`withoutUse` in `/lexicons/lexicons_test.go`, which is the only place where a test now asks for less than before.
+
+The review was by Claude (fable), OpenAI (gpt-6.3-astra), and Gemini. OpenAI found nothing, and the others only small things, none of them the same. Besides the commits and the test above, I changed a made-up value in a test that was base64 for a text of another length than the test names.
+
+### Future work
+
+`/examples/org.samsin.alpha.conversation.part/10-message.json` now has the same fields as `08-message.json`, so it is there for the story only. The made-up opaque data in `03-thought.json` holds, in base64, the words "bytes only the provider can read". I left it, since a change to it changes the hash in every part after it.
