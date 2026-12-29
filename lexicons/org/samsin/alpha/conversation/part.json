@@ -47,7 +47,7 @@
           },
           "opaqueContent": {
             "type": "union",
-            "description": "Data that only the provider of this part's model can read. It is kept exactly as received and sent back only to that provider.",
+            "description": "Data meant only for the provider of this part's model. It is kept exactly as received and sent back only to that provider.",
             "refs": ["org.samsin.alpha.defs#text", "org.samsin.alpha.defs#blob"]
           },
           "createdAt": {
